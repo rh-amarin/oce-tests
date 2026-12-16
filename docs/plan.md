@@ -331,3 +331,14 @@ sandbox runs on the hyp1 gateway, and the Agent answered "OCE_READY" (EnMaaS mod
 - Codex harness remains blocked by the SNI mismatch (needs the TLS proxy or an OCE change).
 - request.mts in the OCE snippets hides the error body; the t2 copy was patched to print it (local only).
 Open: set AGENT_HARNESS default; run the full `run` mode with it; test the default prefix; test uninstall.
+
+### 2026-12-16 evening: several installs side by side
+
+- OpenClaw (`AGENT_HARNESS=openclaw`) is now the default. A fresh `run` on prefix `t2` passed (agent answered `OCE_READY`, 12 steps, about 11 minutes).
+- Prefixes `t3` and `t4` were installed next to each other (and next to `t2` and the default `oce`) on `oce-test`. Both passed a full `run`.
+- Bug fixed: the Envoy proxy pods appear some time after `install`. `operator_session` and the `worker` step now wait for them (`wait_envoy_ready`, 5 minutes) instead of failing.
+- Bug fixed: a retried step no longer leaves the report on FAIL; only the latest attempt of each step counts.
+- Bug fixed: `uninstall all` now removes the Helm-kept `oce-installation-secrets-<hash>` namespace of its own release (it searched for the wrong name before).
+- `uninstall all` tested on `t3` and `t4`: namespaces, Postgres, bridge, routes, Helm release and local state all gone; `t2` and `oce` untouched.
+- Admin email in tests: `hypershell-oce@example.com`.
+- Another process was running `t2` runs at the same time (script copy under /private/tmp/claude-501); it was left alone.

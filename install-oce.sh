@@ -56,7 +56,7 @@ NS=${NS:-$OCE_PREFIX-system}
 DB_NS=${DB_NS:-$OCE_PREFIX-db}
 CLUSTER_NAME=${CLUSTER_NAME:-oce-test}
 STORAGE_CLASS=${STORAGE_CLASS:-ibmc-vpc-block-10iops-tier}
-ADMIN_EMAIL=${ADMIN_EMAIL:-}   # the OCE owner email; required by `render`
+ADMIN_EMAIL=${ADMIN_EMAIL:-hypershell-oce@example.com}   # the OCE admin sign-in name (must look like an email; no mail is sent)
 POSTGRES_IMAGE=${POSTGRES_IMAGE:-docker.io/library/postgres:18}  # OCE requires PostgreSQL 18.x
 # Public name sandboxes use to call OCE back. Empty = OCE's cluster-internal default
 # (sandboxes on hyp1 cannot reach it: enrollment will fail until this is set).
@@ -411,6 +411,15 @@ YAML
 # ---- operator session (OCE's own helpers) ---------------------------------------
 # Sets the variables OCE's operator-session.sh and platform-kubernetes.sh expect, stages their files
 # into $RUN_DIR and sources them. Called by the worker and agent stages.
+# The Envoy proxy pods appear some time after the install; wait until this install's set is Ready.
+wait_envoy_ready() {
+  local tries=0 sel="gateway.envoyproxy.io/owning-gateway-name=oce-agent-gateways,gateway.envoyproxy.io/owning-gateway-namespace=$NS"
+  until [ "$(k -n envoy-gateway-system get pods -l "$sel" -o json | jq '[.items[]|select(.metadata.deletionTimestamp==null)]|length>0 and all(.[]; .status.phase=="Running" and ([.status.containerStatuses[]?.ready]|all))')" = true ]; do
+    tries=$((tries+1)); [ $tries -le 60 ] || die "Envoy proxy pods for $NS not Ready after 5 minutes"
+    sleep 5
+  done
+}
+
 operator_session() {
   local src="$RUN_DIR/oce-src" cred
   export PLATFORM=kubernetes RELEASE PLATFORM_NS="$NS" CLUSTER_NAME RUN_DIR KUBECONFIG
@@ -422,6 +431,7 @@ operator_session() {
   export CONSOLE_ORIGIN; CONSOLE_ORIGIN=$(jq -er .auth.baseUrl "$VALUES_FILE")
   export NATIVE_ADMIN_DOMAIN; NATIVE_ADMIN_DOMAIN=$(jq -er .agentNativeAdmin.domain "$VALUES_FILE")
   export ENVOY_IMAGE
+  wait_envoy_ready
   ENVOY_IMAGE=$(k -n envoy-gateway-system get pods -l "gateway.envoyproxy.io/owning-gateway-name=oce-agent-gateways,gateway.envoyproxy.io/owning-gateway-namespace=$NS" \
     -o jsonpath='{.items[0].spec.containers[?(@.name=="envoy")].image}')
   # The newest credentials directory belongs to the installed release.
@@ -455,7 +465,12 @@ stage_worker() {
   [ -e "$RUN_DIR/install-receipt" ] || die "install OCE first"
   operator_session
   say "Envoy image: $ENVOY_IMAGE"
-  bash "$RUN_DIR/kubernetes/trusted-envoy-peers.sh" "$KUBECONFIG" > "$RUN_DIR/trusted-peers.json"
+  wait_envoy_ready
+  tries=0
+  until bash "$RUN_DIR/kubernetes/trusted-envoy-peers.sh" "$KUBECONFIG" > "$RUN_DIR/trusted-peers.json" 2>"$RUN_DIR/trusted-peers.err"; do
+    tries=$((tries+1)); [ $tries -le 12 ] || { cat "$RUN_DIR/trusted-peers.err" >&2; die "no verified Envoy peer set"; }
+    sleep 5
+  done
   jq --slurpfile peers "$RUN_DIR/trusted-peers.json" \
     '.drivers.compute.configuration.network.gatewayTrustedProxyCidrs=$peers[0]' \
     "$RUN_DIR/installation.json" > "$RUN_DIR/installation-with-peers.json"
@@ -940,7 +955,7 @@ stage_uninstall() {
       uninstall_oce; uninstall_postgres
       k delete namespace "$BRIDGE_NS" --ignore-not-found --wait=true >/dev/null
       k delete namespace "$NS" --ignore-not-found --wait=true >/dev/null
-      for t in $(k get ns -o name | sed 's#namespace/##' | grep "^$RELEASE-installation-secrets-" || true); do
+      for t in $(k get ns -o json | jq -r --arg r "$RELEASE" --arg n "$NS" '.items[]|select((.metadata.name|startswith("oce-installation-secrets-")) and .metadata.annotations["meta.helm.sh/release-name"]==$r and .metadata.annotations["meta.helm.sh/release-namespace"]==$n)|.metadata.name'); do
         k delete namespace "$t" --ignore-not-found --wait=false >/dev/null
       done
       # Shared pieces go only with the last install.
@@ -978,9 +993,13 @@ run_step() {
   return $rc
 }
 
+# A step counts as failed only if its latest row is FAIL (a resumed run retries it).
+last_failed_steps() {
+  awk -F'\t' '{st[$1]=$2; lg[$1]=$4} END{for(k in st) if(st[k]=="FAIL") print lg[k]}' "$STEPS_FILE"
+}
+
 stage_run() {
   preflight
-  : "${ADMIN_EMAIL:?Set ADMIN_EMAIL (the OCE owner email)}"
   : "${ENMAAS_API_KEY_FILE:?Set ENMAAS_API_KEY_FILE}"
   local self rc=0
   self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
@@ -1011,7 +1030,7 @@ stage_report() {
   mkdir -p "$RUN_DIR/reports"
   local out="$RUN_DIR/reports/report-$(date +%Y%m%d-%H%M%S).md" result=PASS
   [ -s "$RUN_DIR/versions.json" ] || die "nothing to report: no versions.json"
-  [ ! -s "${STEPS_FILE:-/nonexistent}" ] || ! grep -q FAIL "$STEPS_FILE" || result=FAIL
+  [ ! -s "${STEPS_FILE:-/nonexistent}" ] || [ -z "$(last_failed_steps)" ] || result=FAIL
   local agent_ok=no answer="" harness="" sbx=""
   if [ -s "$RUN_DIR/agent-result.json" ] && jq -e '.outcome.status=="ok"' "$RUN_DIR/agent-result.json" >/dev/null 2>&1; then
     agent_ok=yes; answer=$(jq -r '.outcome.terminalReply.text // ""' "$RUN_DIR/agent-result.json" | head -c 300)
@@ -1067,9 +1086,9 @@ stage_report() {
     echo "| Agent answered | $agent_ok |"
     [ -z "$answer" ] || echo "| Agent reply | \`$(printf '%s' "$answer" | tr '\n|' '  ')\` |"
     echo; echo "## Sandboxes on the gateway"; echo; echo "${sbx:-none listed}"; echo
-    if [ -s "${STEPS_FILE:-/nonexistent}" ] && grep -q FAIL "$STEPS_FILE"; then
+    if [ -s "${STEPS_FILE:-/nonexistent}" ] && [ -n "$(last_failed_steps)" ]; then
       echo "## Failure detail"; echo
-      awk -F'\t' '$2=="FAIL"{print $4}' "$STEPS_FILE" | while read -r lf; do
+      last_failed_steps | while read -r lf; do
         echo "Last lines of \`$lf\`:"; echo '```'; tail -15 "$lf" | cut -c1-300; echo '```'
       done
     fi
