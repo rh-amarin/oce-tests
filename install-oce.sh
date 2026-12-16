@@ -1,0 +1,1107 @@
+#!/usr/bin/env bash
+# Install the latest OCE release on the oce-test cluster, using OCE's own
+# Kubernetes installation (`occ installation install`, chart + jq templates from
+# the OCE source at the image revision), with OpenShell on the HyperShell
+# gateway on hyp1 instead of a gateway inside oce-test.
+#
+# STATUS: draft, never run. Written 2026-12-16 from OCE's guides:
+#   docs/guides/deploy/kubernetes-setup.md
+#   docs/snippets/openshell-quickstart/cluster-installation.md
+#   docs/guides/deploy/external-openshell-gateway.md
+# Lines marked UNVERIFIED are guesses to check on the first run.
+#
+# Stages (run one at a time, or `all`, which stops before `install`):
+#   images    resolve the OCE image pair for a channel; fetch the matching source; build occ
+#   postgres  create Postgres (in-cluster) and the OCE database roles, secrets, namespace
+#   render    render installation.json and values.json; no cluster writes
+#   install   run `occ installation install` and wait for the API
+#   worker    pin the trusted Envoy addresses and start the OCE worker (OCE's own helpers)
+#   api       ./install-oce.sh api GET /namespaces  (owner API call via OCE's helper)
+#   tenant    RoleBindings in the backing namespaces so the Namespace becomes ready
+#   model     EnMaaS as the model provider: Installation modelProvider, secret and Credential Source
+#   callback  public callback host for sandboxes on hyp1: IBM router + re-encrypt Route + local policies
+#   console   (optional) public HTTPS Route for the console and API
+#   agent     provision a Codex Agent on the EnMaaS Source and ask it one question
+#   route     optional: public callback host through an OpenShift Route
+#   uninstall oce|postgres|all  remove parts (CONFIRM=yes); the script can then be run again
+#   status    print the recorded version triple and the release state
+#
+# Everything is written to $RUN_DIR (default ~/.local/state/oce/oce-test), mode 0700.
+# Works on macOS bash 3.2.
+set -euo pipefail
+umask 077
+set +x
+
+# ---- inputs ----------------------------------------------------------------
+: "${KUBECONFIG:?Set KUBECONFIG to a private file for oce-test (ibmcloud ks cluster config --cluster oce-test --admin)}"
+OCE_REPO=${OCE_REPO:-$HOME/work/github/openclaw/oce/main}     # a git checkout; only read
+OCE_CHANNEL=${OCE_CHANNEL:-latest}                              # image tag: latest | stable | any tag
+OCE_COMMIT=${OCE_COMMIT:-}                                      # test one OCE commit: uses image tag sha-<commit>
+OCE_CONTROLLER_IMAGE=${OCE_CONTROLLER_IMAGE:-}                  # or name the images yourself (tag or digest)
+OCE_RUNTIME_IMAGE=${OCE_RUNTIME_IMAGE:-}
+# Newer Envoy data plane: ENVOY_IMAGE=<ref>, or ENVOY_VERSION=latest|v1.40.2 (resolved to a digest).
+ENVOY_VERSION=${ENVOY_VERSION:-}
+HYPERSHELL_REPO=${HYPERSHELL_REPO:-$HOME/work/github/hypershell/ushell/main}   # read for the OpenShell pin (report)
+GITOPS_REPO=${GITOPS_REPO:-$HOME/work/github/hypershell/hypershell-gitops/ugitops/main}
+SA_FILE=${SA_FILE:-$HOME/.config/hypershell/oce-test-sa.json}  # from `hsctl create serviceAccount`
+# OCE_PREFIX gives an install its own namespaces, Helm release, run directory and callback host,
+# so several installs can live side by side on oce-test. The default "oce" keeps the original names.
+OCE_PREFIX=${OCE_PREFIX:-oce}
+case "$OCE_PREFIX" in [a-z]*) ;; *) echo "error: OCE_PREFIX must start with a lowercase letter" >&2; exit 1;; esac
+[ "${#OCE_PREFIX}" -le 16 ] || { echo "error: OCE_PREFIX is too long (max 16)" >&2; exit 1; }
+RELEASE=$OCE_PREFIX
+if [ "$OCE_PREFIX" = oce ]; then RUN_DIR=${RUN_DIR:-$HOME/.local/state/oce/oce-test}
+else RUN_DIR=${RUN_DIR:-$HOME/.local/state/oce/oce-test.$OCE_PREFIX}; fi
+NS=${NS:-$OCE_PREFIX-system}
+DB_NS=${DB_NS:-$OCE_PREFIX-db}
+CLUSTER_NAME=${CLUSTER_NAME:-oce-test}
+STORAGE_CLASS=${STORAGE_CLASS:-ibmc-vpc-block-10iops-tier}
+ADMIN_EMAIL=${ADMIN_EMAIL:-}   # the OCE owner email; required by `render`
+POSTGRES_IMAGE=${POSTGRES_IMAGE:-docker.io/library/postgres:18}  # OCE requires PostgreSQL 18.x
+# Public name sandboxes use to call OCE back. Empty = OCE's cluster-internal default
+# (sandboxes on hyp1 cannot reach it: enrollment will fail until this is set).
+OCE_CALLBACK_HOST=${OCE_CALLBACK_HOST:-}
+# Envoy proxy image for the private routing data plane (OCE wants an immutable, patched image).
+ENVOY_IMAGE=${ENVOY_IMAGE:-}
+
+mkdir -p "$RUN_DIR"; chmod 700 "$RUN_DIR"
+k() { kubectl --kubeconfig "$KUBECONFIG" "$@"; }
+say() { printf '==> %s\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+need() { local c; for c in "$@"; do command -v "$c" >/dev/null || die "missing tool: $c"; done; }
+
+preflight() {
+  need kubectl helm jq yq skopeo git go node python3 openssl
+  # Refuse any cluster except oce-test. A wrong kubeconfig must never get a write.
+  local ctx; ctx=$(k config current-context)
+  case "$ctx" in *oce-test*|*dcghhsiw0ffa6kc095vg*) ;; *) die "context '$ctx' is not oce-test";; esac
+  k get clusterversion version -o name >/dev/null
+  [ -s "$SA_FILE" ] || die "service-account file missing: $SA_FILE"
+}
+
+# ---- images ----------------------------------------------------------------
+stage_images() {
+  preflight
+  local c r crev rrev ctag rtag cref rref envoy="" envoy_ref=""
+  if [ -n "$OCE_COMMIT" ]; then
+    OCE_COMMIT=$(git -C "$OCE_REPO" rev-parse "$OCE_COMMIT^{commit}" 2>/dev/null) || die "unknown OCE commit $OCE_COMMIT in $OCE_REPO"
+    ctag="sha-$OCE_COMMIT"
+  else
+    ctag=$OCE_CHANNEL
+  fi
+  cref=${OCE_CONTROLLER_IMAGE:-docker://ghcr.io/openclaw/openclaw-enterprise-controller:$ctag}
+  rref=${OCE_RUNTIME_IMAGE:-docker://ghcr.io/openclaw/openclaw-enterprise-runtime:$ctag}
+  case "$cref" in docker://*) ;; *) cref=docker://$cref;; esac
+  case "$rref" in docker://*) ;; *) rref=docker://$rref;; esac
+  skopeo inspect --override-os linux --override-arch amd64 --no-tags "$cref" > "$RUN_DIR/controller.inspect.json" || die "cannot read $cref"
+  skopeo inspect --override-os linux --override-arch amd64 --no-tags "$rref" > "$RUN_DIR/runtime.inspect.json" || die "cannot read $rref"
+  c="${cref#docker://}"; c="${c%%[@:]*}@$(jq -r .Digest "$RUN_DIR/controller.inspect.json")"
+  r="${rref#docker://}"; r="${r%%[@:]*}@$(jq -r .Digest "$RUN_DIR/runtime.inspect.json")"
+  crev=$(jq -r '.Labels["org.opencontainers.image.revision"]' "$RUN_DIR/controller.inspect.json")
+  rrev=$(jq -r '.Labels["org.opencontainers.image.revision"]' "$RUN_DIR/runtime.inspect.json")
+  [ "$crev" = "$rrev" ] || die "controller and runtime revisions differ ($crev vs $rrev); retry later"
+  [ -z "$OCE_COMMIT" ] || [ "$crev" = "$OCE_COMMIT" ] || die "image revision $crev is not the requested commit $OCE_COMMIT"
+  say "OCE $ctag = revision $crev"
+  # Envoy data plane image (digest-pinned). Default: leave OCE's own pin.
+  if [ -n "$ENVOY_IMAGE" ]; then envoy_ref=$ENVOY_IMAGE
+  elif [ -n "$ENVOY_VERSION" ]; then
+    local tag=$ENVOY_VERSION
+    if [ "$tag" = latest ]; then
+      tag=$(skopeo list-tags docker://docker.io/envoyproxy/envoy | jq -r '.Tags[]' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+    fi
+    envoy_ref=docker.io/envoyproxy/envoy:$tag
+  fi
+  if [ -n "$envoy_ref" ]; then
+    case "$envoy_ref" in *@sha256:*) envoy=$envoy_ref;; *)
+      envoy="${envoy_ref%%:*}@$(skopeo inspect --override-os linux --override-arch amd64 --no-tags "docker://$envoy_ref" | jq -r .Digest)"
+      envoy="docker.io/envoyproxy/envoy@${envoy#*@}" ;;
+    esac
+    say "Envoy data plane image: $envoy"
+  fi
+  # Source at exactly that revision (chart, jq templates, scripts). The checkout is not changed.
+  git -C "$OCE_REPO" cat-file -e "$crev^{commit}" 2>/dev/null || git -C "$OCE_REPO" fetch -q origin
+  rm -rf "$RUN_DIR/oce-src"; mkdir -p "$RUN_DIR/oce-src" "$RUN_DIR/bin"
+  git -C "$OCE_REPO" archive "$crev" | tar -x -C "$RUN_DIR/oce-src"
+  grep -q tlsMode "$RUN_DIR/oce-src/deploy/helm/openclaw-enterprise/templates/_gateway-routing.tpl" ||
+    die "OCE revision $crev predates gatewayRouting.private.tlsMode: no public callback certificate, so sandboxes on hyp1 cannot enroll. Use a newer commit."
+  ( cd "$RUN_DIR/oce-src" && go build -o "$RUN_DIR/bin/occ" ./cmd/occ )
+  jq -n --arg channel "$ctag" --arg rev "$crev" --arg c "$c" --arg r "$r" --arg envoy "$envoy" \
+    --arg created "$(jq -r .Created "$RUN_DIR/controller.inspect.json")" \
+    '{oce:{channel:$channel,revision:$rev,controller:$c,runtime:$r,image_created:$created},envoy:(if $envoy=="" then null else $envoy end)}' \
+    > "$RUN_DIR/versions.json"
+  say "wrote $RUN_DIR/versions.json"
+}
+
+# ---- cluster prerequisites + postgres ---------------------------------------
+stage_postgres() {
+  preflight
+  say "labelling the 3 workers oce-role=control (OCE node selectors; agents run on hyp1)"
+  for n in $(k get nodes -o name); do k label "$n" oce-role=control --overwrite >/dev/null; done
+  k create namespace "$NS" --dry-run=client -o yaml | k apply -f - >/dev/null
+  k create namespace "$DB_NS" --dry-run=client -o yaml | k apply -f - >/dev/null
+  # UNVERIFIED: the official postgres image runs as uid 999; OpenShift needs the nonroot-v2 SCC for it.
+  k -n "$DB_NS" create rolebinding postgres-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
+    --serviceaccount="$DB_NS:default" --dry-run=client -o yaml | k apply -f - >/dev/null
+
+  local s="$RUN_DIR/secrets"; mkdir -p "$s"
+  if [ ! -e "$RUN_DIR/database-ready" ]; then
+    [ ! -e "$s/application-url" ] || die "database setup was interrupted; inspect $s before retrying (do not regenerate)"
+    local appw migw pgw
+    appw=$(openssl rand -hex 32); migw=$(openssl rand -hex 32); pgw=$(openssl rand -hex 32)
+    # database CA + server certificate for sslmode=verify-full on the service name
+    # RSA (macOS openssl EC keys carry explicit params, which Node rejects), SHA-256 and proper CA/server extensions: macOS openssl defaults to SHA-1, which Node rejects.
+    cat > "$s/ca.cnf" <<'CNF'
+[req]
+distinguished_name=dn
+x509_extensions=v3_ca
+prompt=no
+[dn]
+CN=oce-db-ca
+[v3_ca]
+basicConstraints=critical,CA:TRUE
+keyUsage=critical,keyCertSign,cRLSign
+subjectKeyIdentifier=hash
+CNF
+    openssl req -x509 -sha256 -newkey rsa:3072 -nodes -days 3650 \
+      -config "$s/ca.cnf" -keyout "$s/db-ca.key" -out "$s/database-ca.pem" 2>/dev/null
+    openssl req -newkey rsa:3072 -nodes -sha256 \
+      -subj "/CN=postgres.$DB_NS.svc" -keyout "$s/db-server.key" -out "$s/db-server.csr" 2>/dev/null
+    printf 'subjectAltName=DNS:postgres,DNS:postgres.%s,DNS:postgres.%s.svc,DNS:postgres.%s.svc.cluster.local\nbasicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' \
+      "$DB_NS" "$DB_NS" "$DB_NS" > "$s/san.ext"
+    openssl x509 -req -sha256 -in "$s/db-server.csr" -CA "$s/database-ca.pem" -CAkey "$s/db-ca.key" \
+      -CAcreateserial -days 825 -extfile "$s/san.ext" -out "$s/db-server.crt" 2>/dev/null
+    local url_tail="postgres.$DB_NS.svc.cluster.local:5432/openclaw_oce?sslmode=verify-full&sslrootcert=/etc/openclaw/database-ca/ca.pem"
+    printf 'postgresql://occ_app:%s@%s' "$appw" "$url_tail" > "$s/application-url"
+    printf 'postgresql://occ_migrator:%s@%s' "$migw" "$url_tail" > "$s/migration-url"
+    printf '%s' "$(openssl rand -hex 32)" > "$s/auth-secret"
+    printf '%s' "$(openssl rand -hex 32)" > "$s/routing-key"     # exactly 64 hex, no newline
+    printf '%s' "$pgw" > "$s/postgres-admin-password"
+    printf '%s' "$appw" > "$s/.appw"; printf '%s' "$migw" > "$s/.migw"
+
+    k -n "$DB_NS" create secret generic postgres-admin --from-file=password="$s/postgres-admin-password" \
+      --dry-run=client -o yaml | k apply -f - >/dev/null
+    k -n "$DB_NS" create secret generic postgres-tls --from-file=tls.crt="$s/db-server.crt" \
+      --from-file=tls.key="$s/db-server.key" --dry-run=client -o yaml | k apply -f - >/dev/null
+    k apply -n "$DB_NS" -f - <<YAML >/dev/null
+apiVersion: v1
+kind: Service
+metadata: {name: postgres}
+spec:
+  selector: {app: postgres}
+  ports: [{port: 5432, targetPort: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: postgres}
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999}   # UNVERIFIED on OpenShift SCC
+      containers:
+      - name: postgres
+        image: $POSTGRES_IMAGE
+        args: [-c, ssl=on, -c, ssl_cert_file=/tls/tls.crt, -c, ssl_key_file=/tls/tls.key]
+        env:
+        - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: postgres-admin, key: password}}}
+        - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+        ports: [{containerPort: 5432}]
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        volumeMounts:
+        - {name: data, mountPath: /var/lib/postgresql/data}
+        - {name: tls, mountPath: /tls, readOnly: true}
+        readinessProbe: {exec: {command: [pg_isready, -U, postgres]}, periodSeconds: 5}
+      volumes:
+      - name: tls
+        secret: {secretName: postgres-tls, defaultMode: 0640}
+  volumeClaimTemplates:
+  - metadata: {name: data}
+    spec:
+      accessModes: [ReadWriteOnce]
+      storageClassName: $STORAGE_CLASS
+      resources: {requests: {storage: 10Gi}}
+YAML
+    k -n "$DB_NS" rollout status statefulset/postgres --timeout=5m
+    # Roles per OCE's guide: no superuser, no createdb/createrole, no replication, no RLS bypass.
+    k -n "$DB_NS" exec -i postgres-0 -- psql -U postgres -v ON_ERROR_STOP=1 -q <<SQL > "$s/database-setup.log" 2>&1
+CREATE ROLE occ_app LOGIN PASSWORD '$appw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE occ_migrator LOGIN PASSWORD '$migw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE DATABASE openclaw_oce;
+REVOKE CONNECT ON DATABASE openclaw_oce FROM PUBLIC;
+GRANT CONNECT ON DATABASE openclaw_oce TO occ_app, occ_migrator;
+GRANT CREATE ON DATABASE openclaw_oce TO occ_migrator;
+\connect openclaw_oce
+CREATE SCHEMA occ AUTHORIZATION occ_migrator;
+CREATE SCHEMA drizzle AUTHORIZATION occ_migrator;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+SQL
+    rm -f "$s/.appw" "$s/.migw"
+    touch "$RUN_DIR/database-ready"
+  fi
+
+  # OCE system secrets. The gateway client secret comes from the HyperShell service account.
+  say "creating OCE secrets in $NS"
+  k -n "$NS" create secret generic occ-database --from-file=application-url="$s/application-url" \
+    --from-file=migration-url="$s/migration-url" --dry-run=client -o yaml | k apply -f - >/dev/null
+  k -n "$NS" create secret generic occ-database-ca --from-file=ca.pem="$s/database-ca.pem" \
+    --dry-run=client -o yaml | k apply -f - >/dev/null
+  k -n "$NS" create secret generic occ-auth --from-file=secret="$s/auth-secret" \
+    --dry-run=client -o yaml | k apply -f - >/dev/null
+  k -n "$NS" create secret generic occ-private-gateway-key --from-file=occ="$s/routing-key" \
+    --dry-run=client -o yaml | k apply -f - >/dev/null
+  jq -j '.credential.client_secret' "$SA_FILE" > "$s/openshell-client-secret"
+  k -n "$NS" create secret generic occ-openshell-oidc --from-file=client-secret="$s/openshell-client-secret" \
+    --dry-run=client -o yaml | k apply -f - >/dev/null
+  # Trust bundle for the gateway and Keycloak: both use public certificates, so the system
+  # trust store applies and no CA Secret is needed (UNVERIFIED: hyp1 gateway cert is Let's Encrypt).
+}
+
+# ---- render ------------------------------------------------------------------
+stage_render() {
+  preflight
+  [ -s "$RUN_DIR/versions.json" ] || die "run the images stage first"
+  [ -n "$ADMIN_EMAIL" ] || die "set ADMIN_EMAIL to the OCE owner email"
+  local src="$RUN_DIR/oce-src" assets="$RUN_DIR/render-assets"
+  # OCE's templates and helpers name the example namespace "oce-system" and one example Envoy Service.
+  rm -rf "$assets"; cp -R "$src/docs/snippets/openshell-quickstart/kubernetes" "$assets"
+  for f in "$assets"/*; do [ -f "$f" ] && perl -pi -e "s/oce-system/$NS/g" "$f"; done
+  local controller runtime endpoint token_url client_id audience gwhost
+  controller=$(jq -er .oce.controller "$RUN_DIR/versions.json")
+  runtime=$(jq -er .oce.runtime "$RUN_DIR/versions.json")
+  endpoint=$(jq -er .credential.gateway_endpoint "$SA_FILE")
+  token_url=$(jq -er .credential.token_endpoint "$SA_FILE")
+  client_id=$(jq -er .credential.client_id "$SA_FILE")
+  audience=$(jq -er .credential.audience "$SA_FILE")
+  gwhost=$(printf '%s' "$endpoint" | sed -e 's#^https://##' -e 's#:[0-9]*$##')
+
+  # Approved egress destinations as /32 lists: database and the Kubernetes API.
+  local db_ip dbpod_ip api_ip api_eps api_port
+  db_ip=$(k -n "$DB_NS" get svc postgres -o jsonpath='{.spec.clusterIP}')
+  dbpod_ip=$(k -n "$DB_NS" get pod postgres-0 -o jsonpath='{.status.podIP}')
+  api_ip=$(k -n default get svc kubernetes -o jsonpath='{.spec.clusterIP}')
+  api_eps=$(k -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o json |
+    jq -c '[.items[].endpoints[].addresses[]]|unique')
+  api_port=$(k -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o json |
+    jq -r '[.items[].ports[].port]|unique|first')
+  local database_cidrs api_cidrs
+  database_cidrs=$(jq -nc --arg a "$db_ip" --arg b "$dbpod_ip" '[$a,$b]|map(.+"/32")')
+  api_cidrs=$(jq -nc --arg a "$api_ip" --argjson e "$api_eps" '([$a]+$e)|map(.+"/32")')
+
+  local cluster_domain os_ip_placeholder="0.0.0.0"
+  cluster_domain=$(k -n openshift-dns get cm dns-default -o jsonpath='{.data.Corefile}' 2>/dev/null |
+    sed -n 's/^[[:space:]]*kubernetes[[:space:]]\{1,\}\([^[:space:]{]*\).*/\1/p' | head -1)
+  cluster_domain=${cluster_domain:-cluster.local}
+  local route_host=${OCE_CALLBACK_HOST:-occ-gateway-362888b35fce.envoy-gateway-system.svc.$cluster_domain}
+  [ ! -s "$RUN_DIR/callback.json" ] || route_host=$(jq -er .host "$RUN_DIR/callback.json")
+
+  jq -n --arg cluster "$CLUSTER_NAME" --arg runtime "$runtime" --arg storageClass "$STORAGE_CLASS" \
+    --arg openshellIP "$os_ip_placeholder" --argjson proxyCidrs '["127.0.0.1/32"]' \
+    -f "$assets/installation.jq" > "$RUN_DIR/installation.base.json"
+  jq -n --arg cluster "$CLUSTER_NAME" --arg controller "$controller" --arg email "$ADMIN_EMAIL" \
+    --arg hostname "$route_host" --argjson databaseCidrs "$database_cidrs" \
+    --argjson apiCidrs "$api_cidrs" -f "$assets/values.jq" > "$RUN_DIR/values.base.json"
+
+  # Patch for an EXTERNAL gateway reached over OIDC (see external-openshell-gateway.md).
+  # Every patched field below is UNVERIFIED against a live run.
+  # The per-Agent gateway pod dials the sandbox over wss on 443. OCE maps that host to a
+  # fixed IP (hostAliases), so give it the IP the hyp1 gateway host resolves to. The peer
+  # selector is meaningless for a remote gateway; local egress policies carry the traffic.
+  local gw_host gw_ip
+  gw_host="$(printf '%s' "$endpoint" | sed -e 's#^https://##' -e 's#[:/].*$##')"
+  gw_ip="$(dig +short "x--y.$gw_host" | grep -E '^[0-9.]+$' | head -1)"
+  [ -n "$gw_ip" ] || die "cannot resolve x--y.$gw_host"
+  jq --arg gwip "$gw_ip" --arg ep "$endpoint" --arg tok "$token_url" --arg cid "$client_id" --arg aud "$audience" '
+      .backend[0].configuration |= (
+        .endpoint = $ep
+        | del(.rootCertificatePath)
+        | .auth = {mode:"oidcClientCredentials", tokenUrl:$tok, clientId:$cid,
+                   clientSecretPath:"/run/openclaw-development/openshell-client-secret", audience:$aud})
+      | .drivers.compute.configuration.network.providerHarness =
+          {namespace:"oce-system", podLabels:{"app.kubernetes.io/name":"openshell"},
+           address:$gwip, port:443}
+      | .drivers.compute.configuration.runtime.nodeSelector = {"oce-role":"control"}
+      | .drivers.compute.configuration.runtime.gatewayNodeSelector = {"oce-role":"control"}
+    ' "$RUN_DIR/installation.base.json" > "$RUN_DIR/installation.json"
+  # Older OCE charts do not accept gatewayRouting.envoyImage: say so instead of failing the install.
+  local envoy_value; envoy_value=$(jq -r '.envoy // ""' "$RUN_DIR/versions.json")
+  if [ -n "$envoy_value" ] && ! grep -q envoyImage "$RUN_DIR/oce-src/deploy/helm/openclaw-enterprise/templates/_gateway-routing.tpl"; then
+    say "WARNING: this OCE revision cannot set the Envoy image through the chart; using OCE's pinned image"
+    envoy_value=""; echo "envoy image not settable in this OCE revision" >> "$RUN_DIR/findings.txt"
+  fi
+  jq --argjson port "$api_port" --arg host "$route_host" --arg envoy "$envoy_value" '
+      .cluster.port = $port
+      | .backend.openshell = {oidcSecretName:"occ-openshell-oidc", oidcSecretKey:"client-secret",
+                              oidcFilePath:"/run/openclaw-development/openshell-client-secret"}
+      | .gatewayRouting.private.endpointPort = 443
+      | (if $envoy != "" then .gatewayRouting.envoyImage = $envoy | .channelEgress.image = $envoy else . end)
+      | .gatewayRouting.private.hostname = $host
+      | .auth.baseUrl = "https://console.'"$CLUSTER_NAME"'.oce.localhost:18443"
+    ' "$RUN_DIR/values.base.json" > "$RUN_DIR/values.json"
+  if [ -s "$RUN_DIR/console.json" ]; then
+    jq --slurpfile c "$RUN_DIR/console.json" '.auth.baseUrl = "https://" + $c[0].host | .agentNativeAdmin.domain = $c[0].agents
+      | .api.trustedProxy = {preset:"generic", cidrs:$c[0].cidrs, clientAddressHeader:"x-forwarded-for"}' \
+      "$RUN_DIR/values.json" > "$RUN_DIR/values.con.json" && mv "$RUN_DIR/values.con.json" "$RUN_DIR/values.json"
+  fi
+  if [ -s "$RUN_DIR/callback.json" ]; then
+    jq --slurpfile cb "$RUN_DIR/callback.json" '.gatewayRouting.private += {hostname:$cb[0].host,endpointPort:443,tlsMode:"existingSecret",tlsSecretName:$cb[0].tlsSecret}' \
+      "$RUN_DIR/values.json" > "$RUN_DIR/values.cb.json" && mv "$RUN_DIR/values.cb.json" "$RUN_DIR/values.json"
+  fi
+  say "rendered $RUN_DIR/installation.json and values.json (gateway host $gwhost)"
+  say "review both files before running the install stage"
+}
+
+# ---- install -----------------------------------------------------------------
+stage_install() {
+  preflight
+  [ -s "$RUN_DIR/values.json" ] || die "run the render stage first"
+  [ "${CONFIRM:-}" = "yes" ] || die "set CONFIRM=yes after reviewing $RUN_DIR/installation.json and values.json"
+  [ ! -e "$RUN_DIR/install-receipt" ] || die "already installed (receipt exists). Upgrades are a separate stage (not written yet)."
+  local controller; controller=$(jq -er .oce.controller "$RUN_DIR/versions.json")
+  # OpenShift: OCE pods use uid 1000 and fsGroup 1000, which restricted-v2 rejects. nonroot-v2 allows both.
+  k -n "$NS" create rolebinding oce-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
+    --group="system:serviceaccounts:$NS" --dry-run=client -o yaml | k apply -f - >/dev/null
+  k -n "$NS" create secret generic occ-installation-startup \
+    --from-file=installation.yaml="$RUN_DIR/installation.json" --dry-run=client -o yaml | k apply -f - >/dev/null
+  # OpenShift: DNS pods live in openshift-dns (port 5353 on the pod). OCE's own policies name kube-system only.
+  # Needed in the OCE namespace and for the Envoy proxy pods OCE creates in envoy-gateway-system.
+  for dns_ns in "$NS" envoy-gateway-system; do
+    k -n "$dns_ns" apply -f - <<YAML >/dev/null
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: oce-dns-openshift}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+  - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}}]
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}, {protocol: UDP, port: 5353}, {protocol: TCP, port: 5353}]
+YAML
+  done
+  # OCE guide: let the initialization hook reach the DNS Service VIP (OpenShift: openshift-dns/dns-default).
+  local dns_ip
+  dns_ip=$(k -n openshift-dns get svc dns-default -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
+  [ -n "$dns_ip" ] || dns_ip=$(k -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}')
+  jq -n --arg ns "$NS" --arg ip "$dns_ip" '{
+    apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",
+    metadata:{namespace:$ns,name:"oce-initialization-dns-vip"},
+    spec:{podSelector:{matchLabels:{"app.kubernetes.io/name":"openclaw-enterprise","app.kubernetes.io/instance":"'"$RELEASE"'","app.kubernetes.io/component":"initialization"}},
+      policyTypes:["Egress"],egress:[{to:[{ipBlock:{cidr:($ip+"/32")}}],
+        ports:[{protocol:"UDP",port:53},{protocol:"TCP",port:53}]}]}}' | k apply -f - >/dev/null
+  # The occ CLI generates the bootstrap credentials and Secret itself (no PVC helper in this OCE revision).
+  "$RUN_DIR/bin/occ" installation install --release "$RELEASE" \
+    --chart "$RUN_DIR/oce-src/deploy/helm/openclaw-enterprise" \
+    --kubeconfig "$KUBECONFIG" --context "$(k config current-context)" --kube-namespace "$NS" \
+    --values "$RUN_DIR/values.json" --receipt "$RUN_DIR/install-receipt" --wait-timeout 10m
+  k -n "$NS" rollout status deploy/openclaw-enterprise-api --timeout=5m
+  ls -dt "$HOME"/.local/state/occ/installation-credentials/*/ | head -1 > "$RUN_DIR/credentials-dir"
+  # OpenShift: the Envoy proxy pods OCE creates use a fixed uid; give them nonroot-v2.
+  for sa in $(k -n envoy-gateway-system get sa -o name | sed 's#serviceaccount/##' | grep -v '^\(default\|builder\|deployer\|pipeline\)$'); do
+    k -n envoy-gateway-system create rolebinding "nonroot-v2-$sa" \
+      --clusterrole=system:openshift:scc:nonroot-v2 --serviceaccount="envoy-gateway-system:$sa" \
+      --dry-run=client -o yaml | k apply -f - >/dev/null
+  done
+  say "OCE installed. The admin password and service key are in ~/.local/state/occ/installation-credentials/<id>/ (newest directory)."
+  say "Not done by this script: tenant RoleBindings, tenant policies on oce-test (OCE renders them), worker start (replicaCount), first Agent."
+}
+
+# ---- operator session (OCE's own helpers) ---------------------------------------
+# Sets the variables OCE's operator-session.sh and platform-kubernetes.sh expect, stages their files
+# into $RUN_DIR and sources them. Called by the worker and agent stages.
+operator_session() {
+  local src="$RUN_DIR/oce-src" cred
+  export PLATFORM=kubernetes RELEASE PLATFORM_NS="$NS" CLUSTER_NAME RUN_DIR KUBECONFIG
+  export CONTEXT; CONTEXT=$(k config current-context)
+  export OCE_CHART="$src/deploy/helm/openclaw-enterprise"
+  export INSTALLATION_FILE="$RUN_DIR/installation.yaml" VALUES_FILE="$RUN_DIR/values.live.json"
+  [ -s "$VALUES_FILE" ] || cp "$RUN_DIR/values.json" "$VALUES_FILE"
+  [ -s "$INSTALLATION_FILE" ] || cp "$RUN_DIR/installation.json" "$INSTALLATION_FILE"
+  export CONSOLE_ORIGIN; CONSOLE_ORIGIN=$(jq -er .auth.baseUrl "$VALUES_FILE")
+  export NATIVE_ADMIN_DOMAIN; NATIVE_ADMIN_DOMAIN=$(jq -er .agentNativeAdmin.domain "$VALUES_FILE")
+  export ENVOY_IMAGE
+  ENVOY_IMAGE=$(k -n envoy-gateway-system get pods -l "gateway.envoyproxy.io/owning-gateway-name=oce-agent-gateways,gateway.envoyproxy.io/owning-gateway-namespace=$NS" \
+    -o jsonpath='{.items[0].spec.containers[?(@.name=="envoy")].image}')
+  # The newest credentials directory belongs to the installed release.
+  if [ -s "$RUN_DIR/credentials-dir" ]; then cred=$(cat "$RUN_DIR/credentials-dir")
+  else cred=$(ls -dt "$HOME"/.local/state/occ/installation-credentials/*/ | head -1); fi
+  export OCC_SERVICE_KEY_FILE="${cred}bootstrap-client-key.json"
+  [ -s "$OCC_SERVICE_KEY_FILE" ] || die "no bootstrap client key in $cred"
+  ( cd "$src" && source docs/snippets/openshell-quickstart/stage-session.sh )
+  rm -rf "$RUN_DIR/kubernetes"; cp -R "$src/docs/snippets/openshell-quickstart/kubernetes" "$RUN_DIR/kubernetes"
+  # Same substitutions for the helpers run later (trusted peers, request helpers); the Envoy Service
+  # name carries a per-install hash.
+  local envoy_svc
+  envoy_svc=$(k -n envoy-gateway-system get svc -o json | jq -r --arg ns "$NS" \
+    '[.items[]|select(.metadata.labels["gateway.envoyproxy.io/owning-gateway-namespace"]==$ns)|.metadata.name]|first // ""')
+  for f in "$RUN_DIR"/kubernetes/*; do
+    [ -f "$f" ] || continue
+    perl -pi -e "s/oce-system/$NS/g" "$f"
+    [ -z "$envoy_svc" ] || perl -pi -e "s/occ-gateway-362888b35fce/$envoy_svc/g" "$f"
+  done
+  install -m 600 "$src/docs/snippets/openshell-quickstart/platform-kubernetes.sh" "$RUN_DIR/platform.sh"
+  perl -pi -e "s/oce-system/$NS/g" "$RUN_DIR/platform.sh"
+  set +u
+  # shellcheck disable=SC1091
+  source "$RUN_DIR/operator-session.sh"; source "$RUN_DIR/platform.sh"
+  set -u
+}
+
+# ---- worker: pin the Envoy peers and start the worker ---------------------------------
+stage_worker() {
+  preflight
+  [ -e "$RUN_DIR/install-receipt" ] || die "install OCE first"
+  operator_session
+  say "Envoy image: $ENVOY_IMAGE"
+  bash "$RUN_DIR/kubernetes/trusted-envoy-peers.sh" "$KUBECONFIG" > "$RUN_DIR/trusted-peers.json"
+  jq --slurpfile peers "$RUN_DIR/trusted-peers.json" \
+    '.drivers.compute.configuration.network.gatewayTrustedProxyCidrs=$peers[0]' \
+    "$RUN_DIR/installation.json" > "$RUN_DIR/installation-with-peers.json"
+  cp "$RUN_DIR/installation-with-peers.json" "$INSTALLATION_FILE"
+  jq '.worker.replicaCount=1' "$RUN_DIR/values.json" > "$VALUES_FILE"
+  upgrade_installation
+  say "worker started"
+}
+
+# ---- api: call the OCE API as the owner, through OCE's own helper -----------------------
+#   ./install-oce.sh api GET /namespaces
+stage_api() {
+  preflight
+  operator_session
+  request "$@"
+}
+
+# ---- tenant: RoleBindings in each backing namespace (OCE guide, "Apply tenant bindings") --
+# The default Namespace stays `provisioning` (NAMESPACE_INCOMPLETE) until these exist.
+stage_tenant() {
+  preflight
+  operator_session
+  local api_sa="$NS:openclaw-enterprise-api" worker_sa="$NS:openclaw-enterprise-worker" t ids
+  # Only this install's tenant namespaces (several installs can share the cluster).
+  ids=$(request GET /namespaces | jq -r '.data[].id')
+  for t in $(k get ns -l openclaw.dev/namespace -o json | jq -r --arg ids "$ids" '($ids|split("\n")) as $i | .items[]|select(.metadata.labels["openclaw.dev/namespace"] as $l | $i|index($l))|.metadata.name'); do
+    say "tenant namespace $t"
+    k -n "$t" create rolebinding oce-api-secrets --clusterrole="$RELEASE-openclaw-tenant-api" \
+      --serviceaccount="$api_sa" --dry-run=client -o yaml | k apply -f - >/dev/null
+    k -n "$t" create rolebinding oce-api-configuration --clusterrole="$RELEASE-openclaw-tenant-configuration" \
+      --serviceaccount="$api_sa" --dry-run=client -o yaml | k apply -f - >/dev/null
+    k -n "$t" create rolebinding openclaw-enterprise-worker --clusterrole="$RELEASE-openclaw-tenant-worker" \
+      --serviceaccount="$worker_sa" --dry-run=client -o yaml | k apply -f - >/dev/null
+    # OpenShift: agent gateway pods run as uid/fsGroup 1000, so they need nonroot-v2.
+    k -n "$t" create rolebinding nonroot-v2-tenant --clusterrole=system:openshift:scc:nonroot-v2 \
+      --group="system:serviceaccounts:$t" --dry-run=client -o yaml | k apply -f - >/dev/null
+  done
+}
+
+# ---- model: EnMaaS as the model provider (OpenAI-compatible, Responses API) ----------------
+# Adapted from HyperShell deploy/oce-kind/seed-agent.sh. Touches only oce-test.
+# ENMAAS_API_KEY_FILE: one EnMaaS key. Never printed.
+stage_model() {
+  preflight
+  : "${ENMAAS_API_KEY_FILE:?Set ENMAAS_API_KEY_FILE}"
+  [ -s "$ENMAAS_API_KEY_FILE" ] || die "empty key file"
+  operator_session
+  local url=https://api.enmaas.devshift.net/v1 namespace modelSource
+  namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
+  base="/namespaces/$namespace"
+  request GET "$base" | jq -e '.data.status=="ready"' >/dev/null || die "namespace not ready (run the tenant stage)"
+  jq --arg url "$url" '.drivers.compute.configuration.runtime.modelProvider={protocol:"openai-responses",baseUrl:$url}' \
+    "$INSTALLATION_FILE" > "$RUN_DIR/installation-enmaas.json"
+  if ! cmp -s "$RUN_DIR/installation-enmaas.json" "$INSTALLATION_FILE"; then
+    INSTALLATION_FILE="$RUN_DIR/installation-enmaas.json" upgrade_installation
+    mv "$RUN_DIR/installation-enmaas.json" "$INSTALLATION_FILE"
+  else
+    rm "$RUN_DIR/installation-enmaas.json"
+  fi
+  # OCE's request helper only allows /namespaces/... paths; Template creation is POST /connection-templates.
+  # Use a copy of the same helper that also accepts that one path (same owner key, same API pod).
+  sed 's#const scopedNamespace = namespacePath.test(path) \&\& namespacePath.test(target.pathname);#const scopedNamespace = (namespacePath.test(path) \&\& namespacePath.test(target.pathname)) || path === "/connection-templates";#' \
+    "$RUN_DIR/request.mts" > "$RUN_DIR/request-templates.mts"
+  grep -q '"/connection-templates"' "$RUN_DIR/request-templates.mts" || die "could not build the template request helper"
+  request_template() {
+    local pod ip body
+    read -r pod ip < <(api_pod) || return 1
+    body=$(mktemp "$RUN_DIR/request.XXXXXXXX"); cat > "$body"
+    jq -nc --arg ip "$ip" --slurpfile key "$OCC_SERVICE_KEY_FILE" --slurpfile body "$body" \
+      '{method:"POST",path:"/connection-templates",ip:$ip,key:$key[0].data.key,responseMode:"body",body:$body[0]}' |
+      kube -n "$PLATFORM_NS" exec -i "$pod" -c api -- node --input-type=module-typescript -e "$(cat "$RUN_DIR/request-templates.mts")"
+    local rc=$?; rm -f "$body"; return $rc
+  }
+  # These APIs have no idempotency key: never replay an uncertain write.
+  create_once() {
+    local record="$RUN_DIR/$1.json" path=$2 id
+    if [ -e "$record" ]; then
+      cat >/dev/null; id=$(jq -er '.data.id' "$record"); [ "$path" = /connection-templates ] || request GET "$path/$id" >/dev/null; return
+    fi
+    [ ! -e "$record.pending" ] || { cat >/dev/null; die "unconfirmed creation: $record.pending; read back $path before retrying"; }
+    if [ "$path" = /connection-templates ]; then request_template > "$record.pending"
+    else request POST "$path" --data-binary @- > "$record.pending"; fi
+    jq -e '.data.id | strings | length>0' "$record.pending" >/dev/null
+    mv "$record.pending" "$record"
+  }
+  # This OCE revision has no /secrets endpoint. A custom endpoint needs a Static Connection Template
+  # that names the exact requests, then a static Source that points at it and carries the key.
+  jq -n --arg ns "$namespace" '{displayName:"oce-test-enmaas",mode:"static",namespaceId:$ns,destinations:[
+      {host:"api.enmaas.devshift.net",port:443,path:"/v1/responses",method:"POST"},
+      {host:"api.enmaas.devshift.net",port:443,path:"/v1/chat/completions",method:"POST"}]}' |
+    create_once model-template /connection-templates
+  local template; template=$(jq -er '.data.id' "$RUN_DIR/model-template.json")
+  jq -n --rawfile token "$ENMAAS_API_KEY_FILE" --arg tpl "$template" \
+    '{name:"oce-test-enmaas",type:"static",connectionTemplateId:$tpl,secret:($token|gsub("^\\s+|\\s+$";""))}' |
+    create_once model-source "$base/credential-sources"
+  modelSource=$(jq -er '.data.id' "$RUN_DIR/model-source.json")
+  request GET "$base/credential-sources/$modelSource" | jq -e '.data.state=="ready"' >/dev/null
+  say "model source ready: $modelSource (EnMaaS, openai-responses)"
+}
+
+# ---- callback: public host for sandbox -> OCE calls (OpenShift Route, passthrough) -----------
+# Sandboxes on hyp1 call OCE on gatewayRouting.private.hostname. That name must be public and carry a
+# certificate the sandbox trusts. The cluster's ingress wildcard certificate (IBM-managed, Let's Encrypt)
+# does that. Envoy's private listener presents it, and a passthrough Route forwards the TLS stream
+# untouched (a re-encrypt Route sends no SNI, so Envoy finds no filter chain). No DNS request needed.
+# NOTE: this copies the cluster's ingress wildcard certificate and KEY into the OCE namespace.
+# Also lists the baseline filesystem paths that OpenShell 0.1.11-rhaiv.1 adds to a sandbox policy on
+# its first update. Without them OCE's baseline digest no longer matches and deployment fails with
+# "Live Sandbox policy differs from its admitted baseline".
+# ---- bridge: reach sandbox URLs the hyp1 gateway advertises on :8080 -----------------------
+# FINDING: the OpenShell gateway builds sandbox service URLs with its in-cluster port (8080), but
+# HyperShell publishes the sandbox wildcard listener only on 443. OCE requires the URL port to equal
+# network.providerHarness.port and dials it directly, so it never connects. Workaround local to
+# oce-test: a TCP forwarder (node, from the OCE runtime image) listens on 8080 and forwards the raw
+# bytes to the gateway's public :443. TLS and SNI are untouched, so the wildcard listener answers.
+BRIDGE_NS=${BRIDGE_NS:-${NS%-system}-bridge}
+stage_bridge() {
+  preflight
+  local image host
+  image=$(jq -er .oce.runtime "$RUN_DIR/versions.json")
+  host=$(jq -er '.backend[0].configuration.endpoint' "$RUN_DIR/installation.json" | sed -e 's#^https://##' -e 's#[:/].*$##')
+  k create namespace "$BRIDGE_NS" --dry-run=client -o yaml | k apply -f - >/dev/null
+  k -n "$BRIDGE_NS" create rolebinding bridge-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
+    --group="system:serviceaccounts:$BRIDGE_NS" --dry-run=client -o yaml | k apply -f - >/dev/null
+  k -n "$BRIDGE_NS" create configmap bridge-script --dry-run=client -o yaml \
+    --from-literal=bridge.mjs='import net from "node:net";
+const [host, port] = [process.env.TARGET_HOST, Number(process.env.TARGET_PORT)];
+net.createServer((c) => {
+  const u = net.connect({ host, port });
+  c.pipe(u).pipe(c);
+  const stop = () => { c.destroy(); u.destroy(); };
+  c.on("error", stop); u.on("error", stop); c.on("close", stop); u.on("close", stop);
+}).listen(8080, "0.0.0.0", () => console.log("bridge ready", host, port));' | k apply -f - >/dev/null
+  k -n "$BRIDGE_NS" apply -f - <<YAML >/dev/null
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gateway-bridge}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: gateway-bridge}}
+  template:
+    metadata: {labels: {app: gateway-bridge}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: bridge
+        image: $image
+        command: [node, /bridge/bridge.mjs]
+        env: [{name: TARGET_HOST, value: $host}, {name: TARGET_PORT, value: "443"}]
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        ports: [{containerPort: 8080}]
+        volumeMounts: [{name: script, mountPath: /bridge}]
+      volumes: [{name: script, configMap: {name: bridge-script}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gateway-bridge}
+spec:
+  selector: {app: gateway-bridge}
+  ports: [{port: 8080, targetPort: 8080}]
+YAML
+  k -n "$BRIDGE_NS" rollout status deploy/gateway-bridge --timeout=5m
+  say "bridge ready: $(k -n "$BRIDGE_NS" get svc gateway-bridge -o jsonpath='{.spec.clusterIP}'):8080 -> $host:443"
+}
+
+# ---- harness: tell OCE how its agent gateway pods reach sandboxes on a remote gateway ----
+stage_harness() {
+  preflight
+  operator_session
+  local bip
+  bip=$(k -n "$BRIDGE_NS" get svc gateway-bridge -o jsonpath='{.spec.clusterIP}' 2>/dev/null) || true
+  [ -n "$bip" ] || die "run the bridge stage first"
+  jq --arg ns "$BRIDGE_NS" --arg ip "$bip" '.drivers.compute.configuration.network.providerHarness =
+      {namespace:$ns, podLabels:{app:"gateway-bridge"}, address:$ip, port:8080}
+      | .drivers.sandbox.configuration.policy.filesystem =
+          {readOnly:["/bin","/usr","/lib","/proc","/dev/urandom","/etc","/var/log","/app","/opt/devtools"], readWrite:["/sandbox","/dev/null"]}' \
+    "$INSTALLATION_FILE" > "$RUN_DIR/installation-harness.json"
+  cmp -s "$RUN_DIR/installation-harness.json" "$INSTALLATION_FILE" && { rm "$RUN_DIR/installation-harness.json"; say "harness route unchanged"; return; }
+  INSTALLATION_FILE="$RUN_DIR/installation-harness.json" upgrade_installation
+  mv "$RUN_DIR/installation-harness.json" "$INSTALLATION_FILE"
+  say "harness route set to bridge $bip:8080"
+}
+
+# ---- console (optional): public HTTPS host for the OCE console and API ---------------------
+# Edge-terminated OpenShift Route on the IBM ingress domain (the wildcard certificate covers it).
+# Sets auth.baseUrl to the public host and trusts the two router pods' X-Forwarded-For.
+# OCE_CONSOLE_HOST overrides the default console.<ingress domain>. Anyone on the internet can
+# reach the sign-in page, so keep the admin password private.
+stage_console() {
+  preflight
+  [ -s "$RUN_DIR/versions.json" ] || die "run the images stage first"
+  operator_session
+  local sub host cidrs
+  sub=$(k get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}')
+  host=${OCE_CONSOLE_HOST:-console.$sub}
+  case "$host" in *".$sub") ;; *) die "host must end in .$sub";; esac
+  cidrs=$(k -n openshift-ingress get pods -l ingresscontroller.operator.openshift.io/deployment-ingresscontroller=default \
+    -o json | jq -c '[.items[].status.podIP | select(.!=null) | .+"/32"]')
+  [ "$cidrs" != "[]" ] || die "no router pods found"
+  jq -n --arg host "$host" --arg sub "$sub" --argjson cidrs "$cidrs" '{host:$host,agents:("agents."+$sub),cidrs:$cidrs}' > "$RUN_DIR/console.json"
+  k -n "$NS" apply -f - <<YAML >/dev/null
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: oce-console-from-router}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: openclaw-enterprise, app.kubernetes.io/component: api}}
+  policyTypes: [Ingress]
+  ingress:
+  - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-ingress}}}]
+    ports: [{protocol: TCP, port: 8080}]
+YAML
+  jq --slurpfile c "$RUN_DIR/console.json" '
+      .auth.baseUrl = "https://" + $c[0].host | .agentNativeAdmin.domain = $c[0].agents
+      | .api.trustedProxy = {preset:"generic", cidrs:$c[0].cidrs, clientAddressHeader:"x-forwarded-for"}' \
+    "$VALUES_FILE" > "$RUN_DIR/values.console.json"
+  cp "$RUN_DIR/values.console.json" "$VALUES_FILE"; rm "$RUN_DIR/values.console.json"
+  upgrade_installation
+  jq -n --arg host "$host" '{
+    apiVersion:"route.openshift.io/v1",kind:"Route",
+    metadata:{name:"oce-console",namespace:"'"$NS"'"},
+    spec:{host:$host,to:{kind:"Service",name:"openclaw-enterprise-api"},port:{targetPort:8080},
+          tls:{termination:"edge",insecureEdgeTerminationPolicy:"Redirect"}}}' | k apply -f - >/dev/null
+  say "console: https://$host (sign in as the admin email; credentials are under ~/.local/state/occ/installation-credentials)"
+}
+
+# The callback host and its certificate. Safe to run before `install` (the run mode does).
+callback_prepare() {
+  local sub host cert label=occ
+  sub=$(k get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}')
+  [ "$OCE_PREFIX" = oce ] || label=$OCE_PREFIX-occ
+  host=${OCE_CALLBACK_HOST:-$label.$sub}
+  case "$host" in *".$sub") ;; *) die "host must end in .$sub";; esac
+  cert=$(k -n openshift-ingress-operator get ingresscontroller default -o jsonpath='{.spec.defaultCertificate.name}')
+  [ -n "$cert" ] || die "the default ingress controller has no custom (IBM) certificate"
+  k -n openshift-ingress get secret "$cert" -o json |
+    jq --arg ns "$NS" '{apiVersion:"v1",kind:"Secret",type:"kubernetes.io/tls",metadata:{name:"occ-private-listener-tls",namespace:$ns},data:{"tls.crt":.data["tls.crt"],"tls.key":.data["tls.key"]}}' |
+    k apply -f - >/dev/null
+  jq -n --arg host "$host" '{host:$host,tlsSecret:"occ-private-listener-tls"}' > "$RUN_DIR/callback.json"
+}
+
+stage_callback() {
+  preflight
+  [ -s "$RUN_DIR/versions.json" ] || die "run the images stage first"
+  callback_prepare
+  operator_session
+  local host svc
+  host=$(jq -er .host "$RUN_DIR/callback.json")
+  svc=$(k -n envoy-gateway-system get svc -o json | jq -er --arg ns "$NS" \
+    '[.items[]|select(.metadata.labels["gateway.envoyproxy.io/owning-gateway-namespace"]==$ns)]|first.metadata.name') || die "no Envoy service for $NS yet"
+  jq --arg host "$host" '.gatewayRouting.private += {hostname:$host,endpointPort:443,tlsMode:"existingSecret",tlsSecretName:"occ-private-listener-tls"}' \
+    "$VALUES_FILE" > "$RUN_DIR/values.callback.json"
+  cp "$RUN_DIR/values.callback.json" "$VALUES_FILE"; rm "$RUN_DIR/values.callback.json"
+  # Local policies on oce-test: router -> Envoy private listener, API and worker -> router (public name).
+  k -n envoy-gateway-system apply -f - <<YAML >/dev/null
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: $RELEASE-callback-from-router, labels: {oce-prefix: $RELEASE}}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: proxy, gateway.envoyproxy.io/owning-gateway-name: oce-agent-gateways, gateway.envoyproxy.io/owning-gateway-namespace: $NS}}
+  policyTypes: [Ingress]
+  ingress:
+  - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-ingress}}}]
+    ports: [{protocol: TCP, port: 10443}]
+YAML
+  k -n "$NS" apply -f - <<YAML >/dev/null
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: $RELEASE-callback-to-router}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+  - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-ingress}}}]
+    ports: [{protocol: TCP, port: 443}]
+YAML
+  upgrade_installation
+  jq -n --arg host "$host" --arg svc "$svc" --arg rel "$RELEASE" '{
+    apiVersion:"route.openshift.io/v1",kind:"Route",
+    metadata:{name:($rel+"-callback"),namespace:"envoy-gateway-system"},
+    spec:{host:$host,to:{kind:"Service",name:$svc,weight:100},port:{targetPort:10443},
+      tls:{termination:"passthrough",insecureEdgeTerminationPolicy:"Redirect"},wildcardPolicy:"None"}}' | k apply -f - >/dev/null
+  say "callback host: https://$host"
+}
+
+# ---- agent: provision a Codex Agent (EnMaaS gpt model) and ask it one question ---------------
+# OCE's own deployment_network helper renders pod-to-pod policies for a gateway in the SAME cluster.
+# Here the gateway is on hyp1, so this stage replaces it with policies on oce-test only (see plan.md).
+local_deployment_network() {
+  local suffix gw
+  suffix=$(printf '%s' "$agent" | shasum -a 256 | cut -c1-12)
+  gw=gateway-$suffix
+  say "local network policies for agent $agent (tenant namespace $TENANT_NAMESPACE)"
+  # DNS for every pod in the tenant namespace (OpenShift DNS lives in openshift-dns, port 5353).
+  k -n "$TENANT_NAMESPACE" apply -f - <<YAML >/dev/null
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: oce-dns-openshift}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+  - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}}]
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}, {protocol: UDP, port: 5353}, {protocol: TCP, port: 5353}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: oce-gateway-external-443-$suffix}
+spec:
+  podSelector: {matchLabels: {openclaw.dev/agent: "$agent"}}
+  policyTypes: [Egress]
+  egress:
+  - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]}}]
+    ports: [{protocol: TCP, port: 443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: oce-gateway-from-proxy-$suffix}
+spec:
+  podSelector: {matchLabels: {openclaw.dev/agent: "$agent"}}
+  policyTypes: [Ingress]
+  ingress:
+  - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}, podSelector: {matchLabels: {app.kubernetes.io/component: proxy}}}]
+    ports: [{protocol: TCP, port: 8080}]
+YAML
+  # Envoy proxy -> this Agent's gateway Service (service IP and pods).
+  local sip sel
+  sip=$(k -n "$TENANT_NAMESPACE" get svc "$gw" -o jsonpath='{.spec.clusterIP}')
+  sel=$(k -n "$TENANT_NAMESPACE" get svc "$gw" -o json | jq -c '.spec.selector')
+  k -n envoy-gateway-system apply -f - <<YAML >/dev/null
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: oce-proxy-to-$suffix}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: proxy, gateway.envoyproxy.io/owning-gateway-name: oce-agent-gateways}}
+  policyTypes: [Egress]
+  egress:
+  - to: [{ipBlock: {cidr: $sip/32}}]
+    ports: [{protocol: TCP, port: 8080}]
+  - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: $TENANT_NAMESPACE}}, podSelector: {matchLabels: $sel}}]
+    ports: [{protocol: TCP, port: 8080}]
+YAML
+}
+
+stage_agent() {
+  preflight
+  [ -s "$RUN_DIR/model-source.json" ] || die "run the model stage first"
+  : "${AGENT_NAME:=codex-test}"; : "${AGENT_MODEL:=gpt-6-luna}"
+  operator_session
+  local namespace modelSource request_id work status revision network_revision=""
+  namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
+  export namespace base="/namespaces/$namespace" TENANT_NAMESPACE
+  TENANT_NAMESPACE=$(k get ns -l "openclaw.dev/namespace=$namespace" -o json | jq -er '.items|select(length==1)|first.metadata.name')
+  modelSource=$(jq -er .data.id "$RUN_DIR/model-source.json")
+  # Our own network step instead of OCE's cross-cluster helper (it needs an OpenShell namespace here).
+  deployment_network() { local_deployment_network; }
+  deployment_preflight() { return 0; }
+  if [ ! -e "$RUN_DIR/agent-provision-request.json" ]; then
+    request_id=req_$(python3 -c 'import uuid; print(uuid.uuid4())')
+    if [ "${AGENT_HARNESS:-openclaw}" = openclaw ]; then
+      cat > "$RUN_DIR/openclaw-configuration.jq" <<'JQ'
+# Dedicated OpenClaw worker; EnMaaS is a custom OpenAI-compatible provider.
+{
+  kind: "agent",
+  values: {
+    gateway: {mode: "local", bind: "lan",
+      auth: {password: {source: "env", provider: "default", id: "OPENCLAW_GATEWAY_PASSWORD"}}},
+    agents: {defaults: {model: ("openai/" + $model),
+      models: {("openai/" + $model): {agentRuntime: {id: "openclaw"}}}}},
+    models: {providers: {openai: {baseUrl: "https://api.enmaas.devshift.net/v1",
+      api: "openai-responses", models: [{id: $model, name: $model, contextWindow: 128000, maxTokens: 8192, cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}}]}}},
+    browser: {enabled: false},
+    tools: {elevated: {enabled: false}}
+  }
+}
+JQ
+      cfg="$RUN_DIR/openclaw-configuration.jq"
+    else
+      cfg="$RUN_DIR/codex-configuration.jq"
+    fi
+    jq -n --arg model "$AGENT_MODEL" -f "$cfg" |
+      jq --arg request "$request_id" --arg source "$modelSource" --arg name "$AGENT_NAME" \
+        '{requestId:$request,name:$name,configuration:.,executionMode:"dedicated",
+          gatewayManagedMode:true,nativeAdmin:true,harnessAuth:{method:"credential_source",sourceId:$source}}' \
+        > "$RUN_DIR/agent-provision-request.json"
+  fi
+  if [ ! -s "$RUN_DIR/agent-provision.json" ]; then
+    request POST "$base/agents/provision" --data-binary @- < "$RUN_DIR/agent-provision-request.json" > "$RUN_DIR/agent-provision.tmp"
+    jq -e '.data.provisioning.workId | strings | length>0' "$RUN_DIR/agent-provision.tmp" >/dev/null
+    mv "$RUN_DIR/agent-provision.tmp" "$RUN_DIR/agent-provision.json"
+  fi
+  work=$(jq -er '.data.provisioning.workId' "$RUN_DIR/agent-provision.json")
+  local attempt
+  for attempt in $(seq 1 120); do
+    request GET "$base/agents/provision/$work" > "$RUN_DIR/agent-provision-status.json"
+    status=$(jq -er '.data.status' "$RUN_DIR/agent-provision-status.json")
+    [ "$status" != failed ] || { jq -c '.data' "$RUN_DIR/agent-provision-status.json" | cut -c1-900 >&2; die "provisioning failed"; }
+    agent=$(jq -r '.data.agentId // empty' "$RUN_DIR/agent-provision-status.json")
+    revision=$(jq -r '.data.revisionId // empty' "$RUN_DIR/agent-provision-status.json")
+    if [ -n "$agent" ] && [ -n "$revision" ] && [ "$network_revision" != "$revision" ]; then
+      export agent
+      wait_deployment "$revision"
+      network_revision=$revision
+    fi
+    [ "$status" = succeeded ] && [ -n "$network_revision" ] && break
+    sleep 3
+  done
+  printf '%s\n' "$agent" > "$RUN_DIR/agent-id"
+  say "agent $agent deployed; asking it one question"
+  printf '%s\n' 'Reply with OCE_READY.' > "$RUN_DIR/agent-prompt"
+  export OCC_TEST=1
+  turn "$RUN_DIR/agent-prompt" > "$RUN_DIR/agent-result.json"
+  jq -e '.outcome.status=="ok" and (.outcome.terminalReply.text|contains("OCE_READY"))' "$RUN_DIR/agent-result.json" >/dev/null &&
+    say "agent answered OCE_READY" || { jq -c . "$RUN_DIR/agent-result.json" | cut -c1-600; die "agent did not answer OCE_READY"; }
+}
+
+# ---- chat: ask the deployed Agent one question ------------------------------------------
+stage_chat() {
+  preflight
+  operator_session
+  export namespace agent
+  namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
+  agent=$(cat "$RUN_DIR/agent-id" 2>/dev/null || jq -er '.data.agentId' "$RUN_DIR/agent-provision-status.json")
+  printf '%s\n' 'Reply with OCE_READY.' > "$RUN_DIR/agent-prompt"
+  export OCC_TEST=1
+  turn "$RUN_DIR/agent-prompt" > "$RUN_DIR/agent-result.json"
+  jq -e '.outcome.status=="ok" and (.outcome.terminalReply.text|contains("OCE_READY"))' "$RUN_DIR/agent-result.json" >/dev/null &&
+    say "agent answered OCE_READY" || { jq -c . "$RUN_DIR/agent-result.json" | cut -c1-800; die "agent did not answer OCE_READY"; }
+}
+
+# ---- route (public callback host via OpenShift Route) --------------------------
+stage_route() {
+  preflight
+  [ -n "$OCE_CALLBACK_HOST" ] || die "set OCE_CALLBACK_HOST (under the cluster ingress subdomain)"
+  local sub; sub=$(k get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}')
+  case "$OCE_CALLBACK_HOST" in *".$sub") ;; *) die "host must end in .$sub so the IBM wildcard certificate covers it";; esac
+  local svc; svc=$(k -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=oce-agent-gateways -o name | head -1)
+  [ -n "$svc" ] || die "no Envoy service for oce-agent-gateways yet"
+  local ca; ca=$(k -n "$NS" get secret -o json | jq -r '[.items[]|select(.metadata.name|test("gateway.*(ca|tls)"))|.metadata.name]|join(",")')
+  say "UNVERIFIED: re-encrypt Route to ${svc#service/}; private-listener CA secrets seen in $NS: ${ca:-none}"
+  k -n envoy-gateway-system create route reencrypt oce-callback --service="${svc#service/}" \
+    --hostname="$OCE_CALLBACK_HOST" --port=443 --dest-ca-cert="${DEST_CA_FILE:?Set DEST_CA_FILE to the private listener CA PEM}" \
+    --dry-run=client -o yaml | k apply -f -
+}
+
+# ---- uninstall (parts, so the script can be run again) -------------------------
+# uninstall oce       the Helm release, OCE secrets, PVC, namespace content, Route, SCC bindings
+# uninstall postgres  the database namespace (data is lost), generated DB secrets, OCE DB secrets
+# uninstall all       both, plus namespaces, node labels and the whole $RUN_DIR (keeps nothing)
+# Needs CONFIRM=yes. Only touches oce-test. Never touches hyp1 or the gateway.
+uninstall_oce() {
+  say "removing OCE ($RELEASE) from $NS"
+  local t
+  # Tenant namespaces (agent gateways) that belong to this install: their RoleBinding names this OCE namespace.
+  for t in $(k get ns -l openclaw.dev/namespace -o jsonpath='{.items[*].metadata.name}'); do
+    if k -n "$t" get rolebinding oce-api-secrets -o json 2>/dev/null | jq -e --arg ns "$NS" '.subjects[0].namespace==$ns' >/dev/null; then
+      say "deleting tenant namespace $t"; k delete namespace "$t" --wait=false >/dev/null || true
+    fi
+  done
+  helm --kubeconfig "$KUBECONFIG" -n "$NS" uninstall "$RELEASE" --wait 2>/dev/null || say "no Helm release $RELEASE"
+  k -n envoy-gateway-system delete route "$RELEASE-callback" --ignore-not-found >/dev/null 2>&1 || true
+  k -n envoy-gateway-system delete networkpolicy "$RELEASE-callback-from-router" --ignore-not-found >/dev/null 2>&1 || true
+  k -n "$NS" delete route oce-console --ignore-not-found >/dev/null 2>&1 || true
+  for t in rolebinding secret pvc networkpolicy job pod; do
+    k -n "$NS" delete $t --all --ignore-not-found >/dev/null 2>&1 || true
+  done
+  rm -rf "$RUN_DIR/install-receipt" "$RUN_DIR/credentials-dir" "$RUN_DIR/agent-"*.json "$RUN_DIR/agent-id"
+}
+uninstall_postgres() {
+  say "removing Postgres ($DB_NS) and the generated database credentials"
+  k delete namespace "$DB_NS" --ignore-not-found --wait=true >/dev/null
+  k -n "$NS" delete secret occ-database occ-database-ca --ignore-not-found >/dev/null 2>&1 || true
+  rm -rf "$RUN_DIR/secrets/"* "$RUN_DIR/database-ready"
+}
+stage_uninstall() {
+  preflight
+  [ "${CONFIRM:-}" = "yes" ] || die "set CONFIRM=yes to uninstall"
+  case "${1:-}" in
+    oce) uninstall_oce ;;
+    postgres) uninstall_postgres ;;
+    bridge) k delete namespace "$BRIDGE_NS" --ignore-not-found --wait=true >/dev/null ;;
+    all)
+      uninstall_oce; uninstall_postgres
+      k delete namespace "$BRIDGE_NS" --ignore-not-found --wait=true >/dev/null
+      k delete namespace "$NS" --ignore-not-found --wait=true >/dev/null
+      for t in $(k get ns -o name | sed 's#namespace/##' | grep "^$RELEASE-installation-secrets-" || true); do
+        k delete namespace "$t" --ignore-not-found --wait=false >/dev/null
+      done
+      # Shared pieces go only with the last install.
+      if [ "$(helm --kubeconfig "$KUBECONFIG" list -A -q 2>/dev/null | wc -l | tr -d ' ')" = 0 ]; then
+        k -n envoy-gateway-system delete networkpolicy oce-dns-openshift --ignore-not-found >/dev/null 2>&1 || true
+        for rb in $(k -n envoy-gateway-system get rolebinding -o name 2>/dev/null | grep 'nonroot-v2-' || true); do
+          k -n envoy-gateway-system delete "$rb" --ignore-not-found >/dev/null
+        done
+        for n in $(k get nodes -o name); do k label "$n" oce-role- >/dev/null 2>&1 || true; done
+      fi
+      rm -rf "$RUN_DIR" ;;
+    *) die "usage: CONFIRM=yes $0 uninstall oce|postgres|bridge|all" ;;
+  esac
+}
+
+stage_status() {
+  cat "$RUN_DIR/versions.json"
+  k -n "$NS" get pods 2>/dev/null || true
+}
+
+# ---- run: the whole test, then a report -------------------------------------------------
+# Steps run as separate processes of this script; each one is timed and logged under $RUN_DIR/run.
+# FRESH=yes   uninstall this prefix first (a clean install is the point of a release test)
+# KEEP=yes    leave the install and agent in place afterwards (default: leave them; DESTROY=yes removes)
+STEPS_FILE=$RUN_DIR/run/steps.tsv
+run_step() {
+  local name=$1; shift
+  local start end rc=0 log="$RUN_DIR/run/$name.log"
+  start=$(date +%s)
+  say "step: $name"
+  CONFIRM=yes "$@" > "$log" 2>&1 || rc=$?
+  end=$(date +%s)
+  printf '%s\t%s\t%s\t%s\n' "$name" "$([ $rc = 0 ] && echo pass || echo FAIL)" "$((end-start))" "$log" >> "$STEPS_FILE"
+  [ $rc = 0 ] || say "step $name FAILED (see $log)"
+  return $rc
+}
+
+stage_run() {
+  preflight
+  : "${ADMIN_EMAIL:?Set ADMIN_EMAIL (the OCE owner email)}"
+  : "${ENMAAS_API_KEY_FILE:?Set ENMAAS_API_KEY_FILE}"
+  local self rc=0
+  self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+  if [ "${FRESH:-}" = yes ] && [ -z "${FROM:-}" ] && [ -e "$RUN_DIR" ]; then
+    CONFIRM=yes "$self" uninstall all >/dev/null 2>&1 || true
+    mkdir -p "$RUN_DIR"; chmod 700 "$RUN_DIR"
+  fi
+  mkdir -p "$RUN_DIR/run" "$RUN_DIR/reports"
+  # FROM=<step> resumes a run: earlier steps are skipped and the step table is kept.
+  [ -n "${FROM:-}" ] || rm -f "$STEPS_FILE"
+  : > "$RUN_DIR/run/started"
+  local skipping=${FROM:+yes}
+  # Agent names must be new on each run: the sandbox name derives from the agent.
+  export AGENT_NAME=${AGENT_NAME:-oc-$(date +%m%d%H%M%S)}
+  rm -f "$RUN_DIR"/agent-provision*.json "$RUN_DIR/agent-id" "$RUN_DIR/agent-result.json"
+  for st in images postgres callback-prepare render install worker tenant model callback bridge harness agent; do
+    [ "${skipping:-}" != yes ] || { [ "$st" = "$FROM" ] && skipping=no || continue; }
+    run_step "$st" "$self" "$st" || { rc=1; break; }
+  done
+  "$self" report || true
+  if [ "${DESTROY:-}" = yes ]; then CONFIRM=yes "$self" uninstall all >/dev/null 2>&1 || true; fi
+  return $rc
+}
+
+# ---- report: what was tested and what was found ---------------------------------------------
+stage_report() {
+  preflight
+  mkdir -p "$RUN_DIR/reports"
+  local out="$RUN_DIR/reports/report-$(date +%Y%m%d-%H%M%S).md" result=PASS
+  [ -s "$RUN_DIR/versions.json" ] || die "nothing to report: no versions.json"
+  [ ! -s "${STEPS_FILE:-/nonexistent}" ] || ! grep -q FAIL "$STEPS_FILE" || result=FAIL
+  local agent_ok=no answer="" harness="" sbx=""
+  if [ -s "$RUN_DIR/agent-result.json" ] && jq -e '.outcome.status=="ok"' "$RUN_DIR/agent-result.json" >/dev/null 2>&1; then
+    agent_ok=yes; answer=$(jq -r '.outcome.terminalReply.text // ""' "$RUN_DIR/agent-result.json" | head -c 300)
+  fi
+  [ "$agent_ok" = yes ] || result=FAIL
+  local envoy_live ctrl_ready worker_ready
+  envoy_live=$(k -n envoy-gateway-system get pods -o json 2>/dev/null | jq -r --arg ns "$NS" '[.items[]|select(.metadata.labels["gateway.envoyproxy.io/owning-gateway-namespace"]==$ns)|.spec.containers[]|select(.name=="envoy")|.image]|unique|join(", ")')
+  ctrl_ready=$(k -n "$NS" get deploy openclaw-enterprise-api -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
+  worker_ready=$(k -n "$NS" get deploy openclaw-enterprise-worker -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
+  local callback_code="n/a"
+  if [ -s "$RUN_DIR/callback.json" ]; then
+    callback_code=$(curl -s -m 15 -o /dev/null -w '%{http_code} tls_verify=%{ssl_verify_result}' "https://$(jq -r .host "$RUN_DIR/callback.json")/" || echo unreachable)
+  fi
+  # Gateway side (read-only): version and the sandbox OCE created.
+  local gw_version="unknown" gw_bundle="" hs_lock=""
+  if [ -s "$SA_FILE" ]; then
+    local tok ep
+    ep=$(jq -er '.backend[0].configuration.endpoint' "$RUN_DIR/installation.json" | sed -e 's#^https://##')
+    tok=$(curl -s -m 20 -X POST "$(jq -r .credential.token_endpoint "$SA_FILE")" -d grant_type=client_credentials \
+      -d client_id="$(jq -r .credential.client_id "$SA_FILE")" --data-urlencode client_secret="$(jq -r .credential.client_secret "$SA_FILE")" \
+      -d audience="$(jq -r .credential.audience "$SA_FILE")" | jq -r '.access_token // empty')
+    if [ -n "$tok" ] && command -v grpcurl >/dev/null; then
+      local ws; ws=$(k get ns -l openclaw.dev/namespace -o jsonpath='{.items[*].metadata.name}')
+      for w in $ws; do
+        grpcurl -H "authorization: Bearer $tok" -d "{\"workspace_scope\":{\"workspace\":\"$w\"}}" "$ep" openshell.v1.OpenShell/ListSandboxes 2>/dev/null |
+          jq -r '.sandboxes[]?|"- `\(.metadata.name)` (workspace `'"$w"'`, agent `\(.metadata.annotations["openclaw.dev/agent-id"] // "?")`): \(.status.phase)"' >> "$RUN_DIR/run/sandboxes.txt" 2>/dev/null || true
+      done
+      sbx=$(sort -u "$RUN_DIR/run/sandboxes.txt" 2>/dev/null; rm -f "$RUN_DIR/run/sandboxes.txt")
+    fi
+  fi
+  [ -z "${HYPERSHELL_REPO:-}" ] || [ ! -s "$HYPERSHELL_REPO/OPENSHELL_VERSION" ] || gw_version=$(grep -E '^OPENSHELL_TAG' "$HYPERSHELL_REPO/OPENSHELL_VERSION" | head -1)
+  [ ! -s "${GITOPS_REPO:-/nonexistent}/versions/hypershell-release-lock.json" ] || hs_lock=$(jq -c . "$GITOPS_REPO/versions/hypershell-release-lock.json" | head -c 400)
+  {
+    echo "# OCE release test report"; echo
+    echo "- Result: **$result**"
+    echo "- Date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "- Install: prefix \`$OCE_PREFIX\`, namespace \`$NS\`, cluster \`$CLUSTER_NAME\`"; echo
+    echo "## Versions under test"; echo
+    echo "| Part | Value |"; echo "|------|-------|"
+    jq -r '.oce|"| OCE image tag | `\(.channel)` |\n| OCE revision | `\(.revision)` |\n| OCE controller | `\(.controller)` |\n| OCE runtime | `\(.runtime)` |\n| OCE images built | \(.image_created) |"' "$RUN_DIR/versions.json"
+    echo "| Envoy image requested | \`$(jq -r '.envoy // "OCE default"' "$RUN_DIR/versions.json")\` |"
+    echo "| Envoy image running | \`${envoy_live:-none found}\` |"
+    echo "| OpenShell pin (HyperShell) | \`${gw_version}\` |"
+    [ -z "$hs_lock" ] || echo "| HyperShell release lock | \`$hs_lock\` |"
+    echo; echo "## Steps"; echo
+    echo "| Step | Result | Seconds |"; echo "|------|--------|---------|"
+    if [ -s "${STEPS_FILE:-/nonexistent}" ]; then awk -F'\t' '{printf "| %s | %s | %s |\n",$1,$2,$3}' "$STEPS_FILE"; else echo "| (run steps by hand) | | |"; fi
+    echo; echo "## Checks after install and the agent call"; echo
+    echo "| Check | Result |"; echo "|-------|--------|"
+    echo "| OCE API ready replicas | ${ctrl_ready:-0} |"
+    echo "| OCE worker ready replicas | ${worker_ready:-0} |"
+    echo "| Callback host from the internet | $callback_code |"
+    echo "| Agent answered | $agent_ok |"
+    [ -z "$answer" ] || echo "| Agent reply | \`$(printf '%s' "$answer" | tr '\n|' '  ')\` |"
+    echo; echo "## Sandboxes on the gateway"; echo; echo "${sbx:-none listed}"; echo
+    if [ -s "${STEPS_FILE:-/nonexistent}" ] && grep -q FAIL "$STEPS_FILE"; then
+      echo "## Failure detail"; echo
+      awk -F'\t' '$2=="FAIL"{print $4}' "$STEPS_FILE" | while read -r lf; do
+        echo "Last lines of \`$lf\`:"; echo '```'; tail -15 "$lf" | cut -c1-300; echo '```'
+      done
+    fi
+    echo "## Known workarounds in use"; echo
+    echo "- Gateway bridge on oce-test: OpenShell advertises sandbox URLs on :8080, HyperShell publishes only :443."
+    echo "- Explicit sandbox filesystem paths: the gateway adds standard paths on the first policy update, which OCE reads as drift."
+  } > "$out"
+  say "report: $out ($result)"
+  printf '%s\n' "$out" > "$RUN_DIR/reports/latest"
+}
+
+case "${1:-}" in
+  run)      stage_run ;;
+  report)   stage_report ;;
+  callback-prepare) preflight; callback_prepare ;;
+  images)   stage_images ;;
+  postgres) stage_postgres ;;
+  render)   stage_render ;;
+  install)  stage_install ;;
+  worker)   stage_worker ;;
+  agent)    stage_agent ;;
+  callback) stage_callback ;;
+  console)  stage_console ;;
+  bridge) stage_bridge ;;
+  harness) stage_harness ;;
+  chat) stage_chat ;;
+  model)    stage_model ;;
+  tenant)   stage_tenant ;;
+  api)      shift; stage_api "$@" ;;
+  route)    stage_route ;;
+  uninstall) shift; stage_uninstall "$@" ;;
+  status)   stage_status ;;
+  all)      stage_images; stage_postgres; stage_render; say "stopped before install: review, then CONFIRM=yes $0 install" ;;
+  *) sed -n '2,20p' "$0"; exit 2 ;;
+esac
