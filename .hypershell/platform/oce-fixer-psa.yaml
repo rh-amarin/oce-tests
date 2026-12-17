@@ -23,3 +23,6 @@ spec:
         repository: rh-amarin/oce-tests
         environment: oce-test
         workflow_ref: rh-amarin/oce-tests/.github/workflows/oce-test.yml@refs/heads/main
+        # The run starts from an issue label (issues) or by hand (workflow_dispatch).
+        # Without this list hyp0 accepts only push, schedule and workflow_dispatch.
+        events: [issues, workflow_dispatch]
