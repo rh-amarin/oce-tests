@@ -179,6 +179,9 @@ check "T12 post-script: patch.diff ends with a newline" sh -c "tail -n1 '$F/fix/
 jq '.patch = "  "' "$F/iter/output/agent-result.json" > "$F/x" && mv "$F/x" "$F/iter/output/agent-result.json"
 OCE_FIX_DIR=$F/fix FULLSEND_VALIDATED_ITERATION_DIR=$F/iter bash "$ROOT/.fullsend/scripts/post-oce-fixer.sh" > /dev/null
 check "T12 post-script: blank patch gives an empty patch.diff" test ! -s "$F/fix/out/patch.diff"
+mkdir -p "$F/out2" && cp "$F/iter/output/agent-result.json" "$F/out2/"
+OCE_FIX_DIR=$F/fix2 FULLSEND_VALIDATED_ITERATION_DIR=$F/out2 bash "$ROOT/.fullsend/scripts/post-oce-fixer.sh" > /dev/null
+check "T12 post-script: works when the variable names the output directory" test -s "$F/fix2/out/result.json"
 check "T12 schema: patch is required" sh -c "jq -e '.required | index(\"patch\")' '$ROOT/.fullsend/schemas/oce-fixer-result.schema.json' >/dev/null"
 
 echo
