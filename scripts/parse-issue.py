@@ -16,6 +16,8 @@ FIELDS = {
     'oce commit': ('OCE_COMMIT', r'[0-9a-f]{7,40}', ''),
     'envoy version': ('ENVOY_VERSION', r'latest|v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}', ''),
     'sso users': ('OCE_SSO_USERS', None, ''),
+    # Test of the fixer itself: apply tests/fixtures/planted-bug.patch first.
+    'planted test bug': ('OCE_PLANT_BUG', r'yes|no', 'no'),
 }
 EMAIL = re.compile(r'[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}')
 EMPTY = {'', '_no response_', 'none', '-'}
@@ -40,6 +42,8 @@ def parse(body):
     for heading, (var, pattern, default) in FIELDS.items():
         raw = found.get(heading, '')
         value = '' if raw.lower() in EMPTY else raw
+        if var == 'OCE_PLANT_BUG':
+            value = value.lower()
         if var == 'OCE_SSO_USERS':
             users = value.replace(',', ' ').split()
             if len(users) > MAX_USERS:
