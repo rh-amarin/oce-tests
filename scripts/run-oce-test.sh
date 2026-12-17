@@ -155,6 +155,9 @@ cmd_run() {
     out=$dir/out
     if [ "$rc" != 0 ] || ! valid_result "$out/result.json"; then
       fixer_failed "$round" "$rc" "$out"
+      # The fixer gets no install secret; the workflow redacts this output anyway.
+      say "fixer output (last 40 lines):"
+      tail -n 40 "$dir/fixer.log" 2>/dev/null | cut -c1-400 || true
       reason="the fixer could not run in round $round ($(jq -r .stage "$WORK_DIR/fixer-error.json")); the script was not repaired"
       break
     fi
