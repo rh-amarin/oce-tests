@@ -206,6 +206,14 @@ OCE_GW_DIR=$F/gw bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "
 check "T13 report: fixer runs table" grep -q '| 1 | claude-opus-5-5 | medium | 30.5s | 75s | \$0.40 | passed | patch applied |' "$TMP/t13.md"
 check "T13 report: gateway line" grep -q 'oce-fix-1-1. on hyp0 was ready after 95 s' "$TMP/t13.md"
 
+# T14: the OpenShell version of the gateway under test is in the report.
+echo '{"gateway_server":"https://gw-x.hyp1-hub.example:443","version":"0.1.11-rhaiv.1","status":"Connected"}' > "$W13/openshell.json"
+OCE_GW_DIR=$F/gw bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t14.md"
+check "T14 report: OpenShell version" grep -q 'OpenShell (gateway under test): `0.1.11-rhaiv.1` at `gw-x.hyp1-hub.example:443`' "$TMP/t14.md"
+echo '{"error":"gateway login failed"}' > "$W13/openshell.json"
+bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t14b.md"
+check "T14 report: says why the version is missing" grep -q 'not read (gateway login failed)' "$TMP/t14b.md"
+
 echo
 echo "$pass passed, $failn failed"
 [ "$failn" = 0 ]

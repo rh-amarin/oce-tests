@@ -179,6 +179,17 @@ jobs:
           echo $! > "$OCE_GW_DIR/pid"
           echo "gateway-up started (pid $!)"
 
+      - name: Record the OpenShell version under test
+        # Read-only status call to the hyp1 gateway OCE uses. Never fails the run.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          command -v openshell >/dev/null || bash scripts/hosted/hosted-install.sh openshell || true
+          export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p "$WORK_DIR"
+          bash scripts/openshell-version.sh "$WORK_DIR/openshell.json" 2>&1 | python3 -I scripts/redact.py
+
       - name: Install with retries (controller)
         id: install
         continue-on-error: true

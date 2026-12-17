@@ -41,6 +41,14 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
   else
     echo "- Not resolved (the run stopped before the images step finished)."
   fi
+  # OpenShell of the gateway under test (hyp1), read live by openshell-version.sh.
+  if [ -s "$W/openshell.json" ] && [ -n "$(jq -r '.version // empty' "$W/openshell.json")" ]; then
+    jq -r '"- OpenShell (gateway under test): `\(.version)` at `\(.gateway_server | sub("^https://"; ""))`"' "$W/openshell.json"
+  elif [ -s "$W/openshell.json" ]; then
+    echo "- OpenShell (gateway under test): not read ($(jq -r '.error // "unknown"' "$W/openshell.json" | cut -c1-200))"
+  else
+    echo "- OpenShell (gateway under test): not read"
+  fi
   if [ -s "$STEPS" ]; then
     echo
     echo "### Steps"
