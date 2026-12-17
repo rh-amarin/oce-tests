@@ -64,7 +64,11 @@ An issue can start a full test run:
 1. Open an issue with the "OCE install test" form.
 2. The repository owner adds the label `agent/oce-test`.
 3. The run installs OCE with the prefix `fs<issue>`, posts the report on the
-   issue, and always deletes the install.
+   issue, and always deletes the install. A status comment on the issue shows
+   progress while it runs.
+4. When the install and its tests pass and the install is deleted, the issue
+   is closed as completed ("Done"). A failed run stays open. To run a closed
+   issue again, reopen it and add the label again.
 
 The controller (`scripts/run-oce-test.sh`) allows 3 rounds and 30 minutes.
 A fixer can repair the scripts between rounds; its changes always come as a
