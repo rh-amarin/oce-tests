@@ -262,6 +262,7 @@ jobs:
           echo "url=$(head -n1 "$RUNNER_TEMP/pr-url" 2>/dev/null)" >> "$GITHUB_OUTPUT"
 
       - name: Report on the issue
+        id: report
         if: always()
         env:
           PR_URL: ${{ steps.pr.outputs.url }}
@@ -275,16 +276,26 @@ jobs:
           fi
           # Re-run = remove and add the label again.
           GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue edit "$ISSUE" --repo "$REPOSITORY" --remove-label agent/oce-test || true
+          # Done: the install and its tests passed and the install is gone. A failed
+          # run, or one that left an install behind, stays open for a person.
+          if [ "$(jq -r .result "$WORK_DIR/state.json" 2>/dev/null)" = PASS ] &&
+             jq -e .gone "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
+            GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue close "$ISSUE" --repo "$REPOSITORY" --reason completed \
+              --comment "Done: OCE installed and tested successfully, and the install was deleted. Reopen the issue and add \`agent/oce-test\` to run it again." &&
+              echo "closed=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Status comment (final)
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           JOB_STATUS: ${{ job.status }}
+          CLOSED: ${{ steps.report.outputs.closed }}
         run: |
           kill "$(cat "$RUNNER_TEMP/status.pid" 2>/dev/null)" 2>/dev/null || true
           if [ -s "$WORK_DIR/state.json" ]; then
             msg="**OCE install test: $(jq -r .result "$WORK_DIR/state.json")** - $(jq -r .reason "$WORK_DIR/state.json")"$'\n\n'"The full report is in the next comment."
+            [ "$CLOSED" != true ] || msg="$msg"$'\n\n'"**Done** - the issue was closed."
           elif [ "$JOB_STATUS" = cancelled ]; then
             msg="**OCE install test: cancelled** - the run was stopped before it finished. Cleanup steps still ran; see the run log."
           else
