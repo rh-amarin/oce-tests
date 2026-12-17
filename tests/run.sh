@@ -164,6 +164,10 @@ printf 'token %s and %s and eyJabcdefghij.eyJabcdefghij.abcdefghijkl\n' "$(cat "
   OCE_REDACT_FILES="$CAN:$TMP/sa.json" python3 -I "$ROOT/scripts/redact.py" > "$TMP/r.txt"
 check "T5 redact: file, JSON value and JWT removed" sh -c "! grep -qE 'CANARY|eyJ' '$TMP/r.txt'"
 
+printf '{"credential":{"gateway_name":"oce-test","client_secret":"S3cr3tValue"}}' > "$TMP/names.json"
+echo 'env oce-test secret S3cr3tValue' | OCE_REDACT_FILES="$TMP/names.json" python3 -I "$ROOT/scripts/redact.py" > "$TMP/n.txt"
+check "T5 redact: short names in a JSON secret file stay readable" grep -q 'env oce-test secret \[REDACTED\]' "$TMP/n.txt"
+
 # T12: the fullsend post-script splits the agent result into result.json and patch.diff.
 F=$TMP/t12; mkdir -p "$F/iter/output" "$F/fix"
 jq -n '{cause:"script", summary:"s", fix:"f", fresh:true,

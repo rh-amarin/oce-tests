@@ -30,15 +30,25 @@ WEAK = [
 ]
 
 
-def json_strings(obj):
+SECRET_KEY = re.compile(r'(?i)secret|token|password|passwd|private|key|credential|assertion')
+
+
+def json_strings(obj, key=''):
+    """Secret-looking string values of a JSON document.
+
+    Only values under a secret-like key, or long values (32+ characters), are
+    masked. Names and short settings such as a cluster or gateway name are not
+    secrets, and masking them hid plain words like the environment name.
+    """
     if isinstance(obj, str):
-        yield obj
+        if SECRET_KEY.search(key) or len(obj) >= 32:
+            yield obj
     elif isinstance(obj, dict):
-        for v in obj.values():
-            yield from json_strings(v)
+        for k, v in obj.items():
+            yield from json_strings(v, k)
     elif isinstance(obj, list):
         for v in obj:
-            yield from json_strings(v)
+            yield from json_strings(v, key)
 
 
 def secret_values():
@@ -48,12 +58,12 @@ def secret_values():
             text = open(path, encoding='utf-8', errors='replace').read()
         except OSError:
             continue
-        vals.update(line.strip() for line in text.splitlines())
-        vals.add(text.strip())
         try:
             vals.update(json_strings(json.loads(text)))
         except ValueError:
-            pass
+            # Not JSON: every line is a secret value (a token or key file).
+            vals.update(line.strip() for line in text.splitlines())
+            vals.add(text.strip())
     for name in os.environ.get('OCE_REDACT_VARS', '').split():
         vals.add(os.environ.get(name, '').strip())
     return sorted((v for v in vals if len(v) >= MIN), key=len, reverse=True)
