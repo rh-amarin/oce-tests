@@ -10,8 +10,11 @@ set -euo pipefail
 umask 077
 : "${OCE_FIX_DIR:?OCE_FIX_DIR must be set}"
 : "${FULLSEND_VALIDATED_ITERATION_DIR:?no validated result}"
-src=$FULLSEND_VALIDATED_ITERATION_DIR/output/agent-result.json
-[ -f "$src" ] || { echo "post-oce-fixer: $src not found" >&2; exit 1; }
+# fullsend v0.55 points FULLSEND_VALIDATED_ITERATION_DIR at the iteration's
+# output directory; accept the iteration directory too.
+src=$FULLSEND_VALIDATED_ITERATION_DIR/agent-result.json
+[ -f "$src" ] || src=$FULLSEND_VALIDATED_ITERATION_DIR/output/agent-result.json
+[ -f "$src" ] || { echo "post-oce-fixer: agent-result.json not found under $FULLSEND_VALIDATED_ITERATION_DIR" >&2; exit 1; }
 mkdir -p "$OCE_FIX_DIR/out"
 # jq -r ends the text with a newline, which git apply needs.
 jq -r '.patch // ""' "$src" > "$OCE_FIX_DIR/out/patch.diff"
