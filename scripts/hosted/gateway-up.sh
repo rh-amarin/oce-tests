@@ -88,10 +88,20 @@ for i in $(seq 1 24); do
   sleep 15
 done
 
-python3 -I "$H/gateway_login.py" --gateway "$name" --gateway-file "$OCE_GW_DIR/gateway.json" >/dev/null ||
-  fail "gateway token renewal before the Vertex provider failed"
-python3 -I "$H/vertex_provider.py" ensure --fullsend-dir "$ROOT/.fullsend" \
-  --credentials-file "$OCE_VERTEX_KEY_FILE" --project "$ANTHROPIC_VERTEX_PROJECT_ID" \
-  --region "${CLOUD_ML_REGION:-}" --gateway "$name" || fail "Vertex provider on $name failed"
+# A new gateway can answer `status` before its route serves every call (seen:
+# the first provider call failed with an "upstream" error). Retry the provider
+# setup; each attempt renews the gateway token, which lives at most 180 s.
+ok=false
+for i in 1 2 3 4 5 6; do
+  python3 -I "$H/gateway_login.py" --gateway "$name" --gateway-file "$OCE_GW_DIR/gateway.json" >/dev/null 2>&1 || true
+  if python3 -I "$H/vertex_provider.py" ensure --fullsend-dir "$ROOT/.fullsend" \
+       --credentials-file "$OCE_VERTEX_KEY_FILE" --project "$ANTHROPIC_VERTEX_PROJECT_ID" \
+       --region "${CLOUD_ML_REGION:-}" --gateway "$name"; then
+    ok=true; break
+  fi
+  echo "gateway-up: Vertex provider attempt $i/6 failed; retrying in 20s"
+  sleep 20
+done
+[ "$ok" = true ] || fail "Vertex provider on $name failed after 6 attempts"
 : > "$OCE_GW_DIR/ready"
 echo "gateway-up: $name ready"
