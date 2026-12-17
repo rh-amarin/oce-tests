@@ -2,84 +2,95 @@
 # Make a throwaway OpenShell gateway on hyp0 for the fixer, the way HyperShell's
 # hosted fullsend does it (.github/workflows/fullsend.yml there):
 #
-#  1. GitHub OIDC -> keyless exchange at the hyp0 Keycloak. hyp0 maps this
-#     workflow to the imported PlatformServiceAccount oce-fixer
-#     (.hypershell/platform/oce-fixer-psa.yaml).
+#  1. GitHub OIDC token -> the HyperShell CI token broker, acting as the
+#     imported PlatformServiceAccount oce-fixer
+#     (.hypershell/platform/oce-fixer-psa.yaml). hsctl logs in with it.
 #  2. hsctl apply a Gateway named oce-fix-<run>-<attempt>.
-#  3. Mint an openshell-admin service account for it, log the openshell CLI in.
+#  3. When the gateway has a route and an OIDC client, log the openshell CLI in
+#     with a broker gateway token (audience = gateway ID, same account).
 #  4. Load the Vertex key into the gateway's google-cloud provider. The key stays
 #     on the gateway; the sandbox sees only a placeholder token.
 #
 # Usage: gateway-up.sh            (the workflow starts it in the background)
-# Env:   OCE_GW_DIR               state dir; this script writes name, id, then
-#                                 `ready` or `failed` (with the reason)
-#        FLEET_API_URL, FLEET_KEYCLOAK_URL, FLEET_REALM, FLEET_AUD
+# Env:   OCE_GW_DIR               state dir; this script writes name, id,
+#                                 gateway.json, then `ready` or `failed` (reason)
+#        HYPERSHELL_API_URL, CI_PROVIDER, FLEET_AUD, BROKER_SERVICE_ACCOUNT
 #        OCE_VERTEX_KEY_FILE, ANTHROPIC_VERTEX_PROJECT_ID, CLOUD_ML_REGION
 #        GATEWAY_PLACEMENT (default network/public,provider/ibm)
 #        GATEWAY_EXCLUDED_PLACEMENT (default runtime/kata; "none" for none)
+# Broker tokens live at most 180 s; this script renews them as it goes.
 # Nothing secret is printed. gateway-down.sh deletes the gateway.
 set -euo pipefail
 umask 077
 set +x
-ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+H=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$H/../.." && pwd)
 : "${OCE_GW_DIR:?Set OCE_GW_DIR}"
-: "${FLEET_API_URL:?}" "${FLEET_KEYCLOAK_URL:?}" "${FLEET_REALM:?}" "${FLEET_AUD:?}"
+: "${HYPERSHELL_API_URL:?}" "${CI_PROVIDER:?}" "${FLEET_AUD:?}" "${BROKER_SERVICE_ACCOUNT:?}"
 : "${OCE_VERTEX_KEY_FILE:?}" "${ANTHROPIC_VERTEX_PROJECT_ID:?}"
 mkdir -p "$OCE_GW_DIR"
 rm -f "$OCE_GW_DIR/ready" "$OCE_GW_DIR/failed"
 fail() { echo "gateway-up: $*" >&2; printf '%s\n' "$*" > "$OCE_GW_DIR/failed"; exit 1; }
+# shellcheck disable=SC2154
 trap 'rc=$?; [ "$rc" = 0 ] || [ -e "$OCE_GW_DIR/failed" ] || printf "exit %s\n" "$rc" > "$OCE_GW_DIR/failed"' EXIT
 
+login_at=0
 relogin() {
-  local f="$OCE_GW_DIR/kc-access"
-  KEYCLOAK_URL=$FLEET_KEYCLOAK_URL REALM=$FLEET_REALM REQUESTER=ci-federation IDP_ALIAS=github-actions \
-    bash "$ROOT/scripts/hosted/keyless-exchange.sh" "$f" || return 1
-  hsctl login --token-file "$f" --url "$FLEET_API_URL" >/dev/null
+  local f="$OCE_GW_DIR/hs-access" rc=0
+  BROKER_AUDIENCE=hypershell-api bash "$H/ci-broker-exchange.sh" "$f" || rc=$?
+  [ "$rc" = 0 ] || return "$rc"
+  hsctl login --token-file "$f" --url "$HYPERSHELL_API_URL" >/dev/null || { rm -f "$f"; return 1; }
   rm -f "$f"
+  login_at=$SECONDS
 }
-relogin || fail "keyless exchange at hyp0 failed"
+rc=0; relogin || rc=$?
+[ "$rc" != 3 ] || fail "the CI token broker refused (403): PlatformServiceAccount $BROKER_SERVICE_ACCOUNT is disabled or does not trust this run"
+[ "$rc" = 0 ] || fail "CI token broker login failed (exit $rc)"
 
 name="oce-fix-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
 sel=$(printf '%s' "${GATEWAY_PLACEMENT:-network/public,provider/ibm}" | jq -R 'split(",")')
 excl='[]'
 ex=${GATEWAY_EXCLUDED_PLACEMENT:-runtime/kata}
 [ "$ex" = none ] || excl=$(printf '%s' "$ex" | jq -R 'split(",") | map(select(length > 0))')
+printf '%s\n' "$name" > "$OCE_GW_DIR/name"
 jq -nc --arg n "$name" --argjson sel "$sel" --argjson excl "$excl" \
   '{apiVersion:"hypershell.redhat.io/v1", kind:"Gateway", metadata:{name:$n},
     spec:{placement:({selector:$sel} + (if ($excl|length) > 0 then {excludedSelector:$excl} else {} end))}}' \
   | hsctl apply -f - -o json >/dev/null || fail "hsctl apply Gateway $name failed"
-printf '%s\n' "$name" > "$OCE_GW_DIR/name"
 id=$(hsctl list gateways -o json | jq -r --arg n "$name" '(.items//.)[] | select(.name==$n) | .id' | head -1)
 [ -n "$id" ] || fail "could not resolve the id of gateway $name"
 printf '%s\n' "$id" > "$OCE_GW_DIR/id"
 echo "gateway-up: created $name ($id)"
 
+# Wait for the route and OIDC client, then log the CLI in with a gateway token.
 ok=false
 for i in $(seq 1 40); do
-  if hsctl create serviceAccount --gateway-id "$id" --role openshell-admin \
-       --name "${name}-admin" --output-file "$OCE_GW_DIR/gw-admin.json" 2>"$OCE_GW_DIR/sa.err"; then
-    ok=true; echo "gateway-up: admin account ready at t=$((i * 15))s"; break
+  if [ $((SECONDS - login_at)) -ge 120 ]; then
+    rc=0; relogin || rc=$?
+    [ "$rc" != 3 ] || fail "the CI token broker refused the management token (403)"
   fi
-  grep -q gateway_not_ready "$OCE_GW_DIR/sa.err" || { tail -n 3 "$OCE_GW_DIR/sa.err" >&2; break; }
-  [ $((i % 8)) -ne 0 ] || relogin || true
+  rc=0
+  if hsctl get gateway "$id" > "$OCE_GW_DIR/gateway.json" 2>"$OCE_GW_DIR/gw.err"; then
+    python3 -I "$H/gateway_login.py" --gateway "$name" --gateway-file "$OCE_GW_DIR/gateway.json" 2>>"$OCE_GW_DIR/gw.err" || rc=$?
+    if [ "$rc" = 0 ]; then ok=true; echo "gateway-up: gateway token issued at t=$((i * 15))s"; break; fi
+    [ "$rc" != 3 ] || fail "the CI token broker refused the gateway token (403)"
+  else
+    rc=1
+  fi
+  echo "gateway-up: waiting for $id ($i/40): $(tail -n1 "$OCE_GW_DIR/gw.err" 2>/dev/null)"
   sleep 15
 done
-[ "$ok" = true ] || fail "admin service account for $name not minted"
+[ "$ok" = true ] || fail "gateway $id did not become ready for a gateway token"
 
-ok=false
-for i in $(seq 1 30); do
-  if python3 -I "$ROOT/scripts/hosted/gateway_login.py" --bundle "$OCE_GW_DIR/gw-admin.json" --gateway "$name" >/dev/null; then
-    ok=true; break
-  fi
-  sleep 10
-done
-[ "$ok" = true ] || fail "openshell login to $name failed"
 for i in $(seq 1 24); do
-  openshell -g "$name" status >/dev/null 2>&1 && break
+  python3 -I "$H/gateway_login.py" --gateway "$name" --gateway-file "$OCE_GW_DIR/gateway.json" >/dev/null 2>&1 || true
+  openshell -g "$name" status >/dev/null 2>&1 && { echo "gateway-up: gateway answering at t=$((i * 15))s"; break; }
   sleep 15
 done
 
-python3 -I "$ROOT/scripts/hosted/vertex_provider.py" ensure --fullsend-dir "$ROOT/.fullsend" \
+python3 -I "$H/gateway_login.py" --gateway "$name" --gateway-file "$OCE_GW_DIR/gateway.json" >/dev/null ||
+  fail "gateway token renewal before the Vertex provider failed"
+python3 -I "$H/vertex_provider.py" ensure --fullsend-dir "$ROOT/.fullsend" \
   --credentials-file "$OCE_VERTEX_KEY_FILE" --project "$ANTHROPIC_VERTEX_PROJECT_ID" \
   --region "${CLOUD_ML_REGION:-}" --gateway "$name" || fail "Vertex provider on $name failed"
 : > "$OCE_GW_DIR/ready"
