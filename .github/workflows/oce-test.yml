@@ -30,6 +30,9 @@ jobs:
       (github.event_name != 'issues' || github.event.label.name == 'agent/oce-test')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # the status comment (scripts/status-comment.sh)
     outputs:
       issue: ${{ steps.gate.outputs.issue }}
       authorized: ${{ steps.gate.outputs.authorized }}
@@ -52,6 +55,24 @@ jobs:
           echo "- Gate: \`$(jq -r '.reason // "authorized"' <<<"$out")\`" >> "$GITHUB_STEP_SUMMARY"
           [ "$rc" = 0 ] || [ "$rc" = 3 ]
 
+      - name: Status comment (queued)
+        if: steps.gate.outputs.authorized == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          ISSUE: ${{ steps.gate.outputs.issue }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # Runs ahead of this one: one install at a time on oce-test.
+          ahead=$(gh run list --repo "$REPOSITORY" --workflow oce-test.yml --status in_progress \
+                    --json databaseId --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | length" 2>/dev/null || echo 0)
+          if [ "${ahead:-0}" -gt 0 ]; then
+            msg="**OCE install test: queued** - waiting for $ahead other run(s) to finish (one install at a time on oce-test)."
+          else
+            msg="**OCE install test: starting** - the install begins in a moment."
+          fi
+          bash scripts/status-comment.sh set "$msg"$'\n\n'"Started by the \`agent/oce-test\` label. Install prefix: \`fs$ISSUE\`."
+
   run:
     needs: gate
     if: needs.gate.outputs.authorized == 'true'
@@ -62,6 +83,7 @@ jobs:
       contents: read
       issues: read
       id-token: write # GitHub OIDC: CI token broker on hyp0 (fixer gateway)
+      issues: write # the status comment (scripts/status-comment.sh)
     # One install at a time on oce-test. An active run always finishes.
     concurrency:
       group: oce-test
@@ -69,6 +91,7 @@ jobs:
     env:
       ISSUE: ${{ needs.gate.outputs.issue }}
       REPOSITORY: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       OCE_MAX_ROUNDS: "3"
       OCE_DEADLINE_SECONDS: ${{ vars.OCE_DEADLINE_SECONDS || '1800' }}
       KEYCLOAK_URL: ${{ vars.KEYCLOAK_URL }}
@@ -97,6 +120,15 @@ jobs:
           echo "WORK_DIR=$RUNNER_TEMP/oce-work" >> "$GITHUB_ENV"
           echo "SECRETS_DIR=$RUNNER_TEMP/oce-secrets" >> "$GITHUB_ENV"
           echo "OCE_GW_DIR=$RUNNER_TEMP/oce-gateway" >> "$GITHUB_ENV"
+
+      - name: Status comment (running, updated every minute)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$WORK_DIR"
+          bash scripts/status-comment.sh set "**OCE install test: running** - preparing (secrets, tools, OCE source)."
+          nohup bash scripts/status-comment.sh watch > "$RUNNER_TEMP/status.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/status.pid"
 
       - name: Stage secrets (files, mode 0600, runner only)
         env:
@@ -242,6 +274,22 @@ jobs:
           fi
           # Re-run = remove and add the label again.
           GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue edit "$ISSUE" --repo "$REPOSITORY" --remove-label agent/oce-test || true
+
+      - name: Status comment (final)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          kill "$(cat "$RUNNER_TEMP/status.pid" 2>/dev/null)" 2>/dev/null || true
+          if [ -s "$WORK_DIR/state.json" ]; then
+            msg="**OCE install test: $(jq -r .result "$WORK_DIR/state.json")** - $(jq -r .reason "$WORK_DIR/state.json")"$'\n\n'"The full report is in the next comment."
+          elif [ "$JOB_STATUS" = cancelled ]; then
+            msg="**OCE install test: cancelled** - the run was stopped before it finished. Cleanup steps still ran; see the run log."
+          else
+            msg="**OCE install test: stopped** - the run ended before the controller finished (job status: $JOB_STATUS). See the run log."
+          fi
+          bash scripts/status-comment.sh set "$msg"
 
       - name: Remove secret files
         if: always()
