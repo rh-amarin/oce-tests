@@ -4,7 +4,7 @@
 # the OCE source at the image revision), with OpenShell on the HyperShell
 # gateway on hyp1 instead of a gateway inside oce-test.
 #
-# STATUS: draft, never run. Written 2026-12-16 from OCE's guides:
+# Run `install-oce.sh help` for the commands. Written 2026-12-16 from OCE's guides:
 #   docs/guides/deploy/kubernetes-setup.md
 #   docs/snippets/openshell-quickstart/cluster-installation.md
 #   docs/guides/deploy/external-openshell-gateway.md
@@ -33,6 +33,50 @@
 set -euo pipefail
 umask 077
 set +x
+
+usage() {
+  cat <<'EOF'
+install-oce.sh COMMAND [ARGS]      (OCE test installs on the oce-test cluster; every install has a prefix)
+
+Everyday
+  run                      the whole test for one prefix: images, database, install, worker, model, agent, report
+                           (with KEYCLOAK_URL set it also adds the Keycloak client, console, SSO and Agent UI routes;
+                            OCE_SSO_USERS="a@x b@y" pre-authorizes people)
+  list                     list the installs on the cluster (prefix, namespace, console, state, Keycloak client)
+  status                   versions and pods of the install selected by OCE_PREFIX
+  credentials [--copy|--show]   console URL and the local admin login (--copy: password to the clipboard)
+  delete PREFIX            delete one install completely (needs CONFIRM=yes); same as OCE_PREFIX=PREFIX uninstall all
+  report                   write the test report of the last run
+
+One stage at a time (run does these in order)
+  images, postgres, keycloak, callback-prepare, render, install, worker, tenant, model, callback, console,
+  bridge, harness, agent, agent-routes, oidc, oidc-users
+  all                      images, postgres, render; stops before install
+
+SSO and people
+  oidc-add EMAIL...        pre-authorize people: find their Keycloak id, create the OCE account, attach it
+  oidc-attach SUBJECT [USER_ID]   attach a Keycloak id to an OCE account (default: the admin)
+  oidc-denied              recent refused SSO sign-ins (shows the Keycloak id to attach)
+  agent-routes             create the public Route of every Agent UI;  agent-status: can each Agent UI open?
+
+Other
+  api METHOD PATH          call the OCE API as the owner, e.g.  api GET /namespaces
+  uninstall oce|postgres|keycloak|bridge|all   remove parts of the selected install (CONFIRM=yes)
+  help                     this text
+
+Environment (the main ones)
+  KUBECONFIG               private kubeconfig of oce-test (needed by everything except help)
+  OCE_PREFIX               which install (default oce); namespaces <prefix>-system, <prefix>-db, state ~/.local/state/oce/oce-test.<prefix>
+  ENMAAS_API_KEY_FILE      file with the EnMaaS key (run)
+  OCE_COMMIT, OCE_CHANNEL, OCE_CONTROLLER_IMAGE, OCE_RUNTIME_IMAGE, ENVOY_VERSION, ENVOY_IMAGE   what to test
+  KEYCLOAK_URL, KEYCLOAK_REALM, KEYCLOAK_ADMIN_CLIENT_ID, KEYCLOAK_ADMIN_CLIENT_SECRET   SSO (see keycloak.sh help)
+  OCE_SSO_USERS            emails to pre-authorize after install
+  CONFIRM=yes              needed by uninstall and delete;  FRESH=yes: run starts by uninstalling;  FROM=<step>: resume a run
+  AGENT_NAME, AGENT_HARNESS   the test Agent (default: new name each run, openclaw harness)
+EOF
+}
+case "${1:-help}" in help|-h|--help) usage; exit 0;; esac
+
 
 # ---- inputs ----------------------------------------------------------------
 : "${KUBECONFIG:?Set KUBECONFIG to a private file for oce-test (ibmcloud ks cluster config --cluster oce-test --admin)}"
@@ -1345,6 +1389,38 @@ stage_agent_status() {
   rm -f "$jar"
 }
 
+# ---- list / delete: the installs on this cluster --------------------------------------------------
+stage_list() {
+  preflight
+  local root="$HOME/.local/state/oce" rel ns status updated host dir kc n=0 d p
+  local work_list; work_list=$(mktemp)
+  helm --kubeconfig "$KUBECONFIG" list -A -o json 2>/dev/null | jq -r '.[]|select(.chart|startswith("openclaw-enterprise"))|[.name,.namespace,.status,.updated[0:16]]|@tsv' |
+    sort > "$work_list" || true
+  printf '%-10s %-16s %-10s %-17s %-8s %s\n' PREFIX NAMESPACE STATUS UPDATED STATE CONSOLE
+  while IFS="$(printf '\t')" read -r rel ns status updated; do
+    host=$(k -n "$ns" get route oce-console -o jsonpath='{.spec.host}' 2>/dev/null || true)
+    dir=$root/oce-test.$rel; [ "$rel" != oce ] || dir=$root/oce-test
+    kc=""; [ ! -s "$dir/keycloak/client.json" ] || kc="  keycloak client: $(jq -r .clientId "$dir/keycloak/client.json")"
+    printf '%-10s %-16s %-10s %-17s %-8s %s%s\n' "$rel" "$ns" "$status" "$updated" "$([ -d "$dir" ] && echo local || echo none)" "${host:+https://$host}" "$kc"
+    n=$((n+1))
+  done < "$work_list"
+  # Leftovers: a local state directory with no Helm release.
+  for d in "$root"/oce-test "$root"/oce-test.*; do
+    [ -d "$d" ] || continue
+    p=${d##*/oce-test}; p=${p#.}; p=${p:-oce}
+    cut -f1 "$work_list" | grep -qx "$p" || printf '%-10s %-16s %-10s %-17s %-8s %s\n' "$p" "-" "no release" "-" local "(leftover state in $d)"
+  done
+  rm -f "$work_list"
+  printf '==> %s install(s) on the cluster\n' "$n" >&2
+}
+stage_delete() {
+  local prefix=${1:-}
+  [ -n "$prefix" ] || die "usage: CONFIRM=yes $0 delete <prefix>   (see: $0 list)"
+  case "$prefix" in [a-z]*) ;; *) die "bad prefix";; esac
+  [ "${CONFIRM:-}" = yes ] || die "set CONFIRM=yes to delete the install '$prefix' (namespaces, database, Keycloak client, state)"
+  exec env -u RUN_DIR -u NS -u DB_NS OCE_PREFIX="$prefix" CONFIRM=yes "$0" uninstall all
+}
+
 stage_status() {
   cat "$RUN_DIR/versions.json"
   k -n "$NS" get pods 2>/dev/null || true
@@ -1507,5 +1583,7 @@ case "${1:-}" in
   uninstall) shift; stage_uninstall "$@" ;;
   status)   stage_status ;;
   all)      stage_images; stage_postgres; stage_render; say "stopped before install: review, then CONFIRM=yes $0 install" ;;
-  *) sed -n '2,20p' "$0"; exit 2 ;;
+  list)     stage_list ;;
+  delete)   shift; stage_delete "$@" ;;
+  *) usage >&2; exit 2 ;;
 esac
