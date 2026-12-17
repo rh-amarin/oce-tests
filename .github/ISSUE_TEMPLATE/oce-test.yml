@@ -35,3 +35,9 @@ body:
       label: Planted test bug
       description: "yes = break the script on purpose (tests/fixtures/planted-bug.patch) to test the fixer. No learning pull request is opened."
       options: ["no", "yes"]
+  - type: dropdown
+    id: keep
+    attributes:
+      label: Keep the install
+      description: "yes = leave the OCE install on oce-test after the test, to use it. The issue gets the label agent/keep-install and stays open. Remove that label to have the nightly sweep delete the install."
+      options: ["no", "yes"]

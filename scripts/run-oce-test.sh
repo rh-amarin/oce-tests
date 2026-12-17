@@ -131,6 +131,12 @@ cmd_run() {
   started=$(now); deadline=$((started + DEADLINE_SECONDS))
   : > "$WORK_DIR/rounds.tsv"; : > "$WORK_DIR/fixes.jsonl"; : > "$WORK_DIR/fixer-runs.jsonl"; rm -f "$WORK_DIR/fixer-error.json"
   check_scripts || { write_state FAIL "vendored scripts fail the syntax check" 0 "$started"; return 1; }
+  # A kept install from an earlier run of this issue: delete it, so the test starts clean.
+  if "$INSTALL" list 2>/dev/null | awk '{print $1}' | grep -qx "$PREFIX"; then
+    say "an earlier install $PREFIX is still on the cluster; deleting it first"
+    CONFIRM=yes with_timeout "$CLEANUP_TIMEOUT" "$INSTALL" delete "$PREFIX" > "$WORK_DIR/pre-delete.log" 2>&1 ||
+      { write_state FAIL "could not delete the earlier install $PREFIX" 0 "$started"; return 1; }
+  fi
   while :; do
     remaining=$((deadline - $(now)))
     if [ "$remaining" -le 0 ]; then reason="time limit reached before round $round"; round=$((round - 1)); break; fi
@@ -196,6 +202,11 @@ cmd_run() {
 
 cmd_cleanup() {
   local rc=0 gone=no
+  if [ "${OCE_KEEP:-no}" = yes ]; then
+    say "keeping install $PREFIX (OCE_KEEP=yes)"
+    jq -n --arg prefix "$PREFIX" '{prefix:$prefix, kept:true, gone:false}' > "$WORK_DIR/cleanup.json"
+    return 0
+  fi
   say "deleting install $PREFIX"
   CONFIRM=yes with_timeout "$CLEANUP_TIMEOUT" "$INSTALL" delete "$PREFIX" > "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
   if "$INSTALL" list 2>/dev/null | awk '{print $1}' | grep -qx "$PREFIX"; then gone=no; else gone=yes; fi

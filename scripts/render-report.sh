@@ -141,7 +141,12 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
   echo
   echo "### Cleanup"
   if [ -s "$W/cleanup.json" ]; then
-    if jq -e .gone "$W/cleanup.json" >/dev/null; then
+    if jq -e .kept "$W/cleanup.json" >/dev/null; then
+      echo "- **Install \`$(jq -r .prefix "$W/cleanup.json")\` kept on oce-test**, as the issue asked."
+      host=$(jq -r '.host // empty' "$W/run-dir/console.json" 2>/dev/null || true)
+      [ -z "$host" ] || echo "- Console: https://$host/ (sign in with SSO)"
+      echo "- To delete it: remove the label \`agent/keep-install\`. The nightly sweep then deletes it. A new run on this issue also deletes it first."
+    elif jq -e .gone "$W/cleanup.json" >/dev/null; then
       echo "- Install \`$(jq -r .prefix "$W/cleanup.json")\` deleted."
     else
       echo "- **LEFTOVER: \`$(jq -r .prefix "$W/cleanup.json")\` is still on oce-test.** The nightly sweep will retry."
