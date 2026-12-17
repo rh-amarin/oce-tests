@@ -17,7 +17,7 @@
 #   OCE_CLEANUP_TIMEOUT    default 600 seconds
 #   OCE_INSTALL_SCRIPT     default install-oce.sh at the repository root (tests use a stub)
 #
-# Files written to WORK_DIR: rounds.tsv, fixes.jsonl, state.json, cleanup.json,
+# Files written to WORK_DIR: rounds.tsv, fixes.jsonl, fixer-runs.jsonl, state.json, cleanup.json,
 # fix/round-N/{input,out}. RUN_DIR (install-oce.sh state) is WORK_DIR/run-dir.
 # Works on macOS bash 3.2.
 set -euo pipefail
@@ -129,7 +129,7 @@ write_state() { # write_state RESULT REASON ROUNDS STARTED
 cmd_run() {
   local started deadline round=1 rc remaining step result=FAIL reason="" from="" fresh_used=no fresh=""
   started=$(now); deadline=$((started + DEADLINE_SECONDS))
-  : > "$WORK_DIR/rounds.tsv"; : > "$WORK_DIR/fixes.jsonl"; rm -f "$WORK_DIR/fixer-error.json"
+  : > "$WORK_DIR/rounds.tsv"; : > "$WORK_DIR/fixes.jsonl"; : > "$WORK_DIR/fixer-runs.jsonl"; rm -f "$WORK_DIR/fixer-error.json"
   check_scripts || { write_state FAIL "vendored scripts fail the syntax check" 0 "$started"; return 1; }
   while :; do
     remaining=$((deadline - $(now)))
@@ -153,6 +153,8 @@ cmd_run() {
     say "calling the fixer (${ft}s max)"
     rc=0; with_timeout "$ft" $OCE_FIXER_CMD "$dir" > "$dir/fixer.log" 2>&1 || rc=$?
     out=$dir/out
+    # What the fixer run did (model, time, cost), for the report.
+    [ ! -s "$out/run.json" ] || jq -c --argjson r "$round" '{round:$r} + .' "$out/run.json" >> "$WORK_DIR/fixer-runs.jsonl" 2>/dev/null || true
     if [ "$rc" != 0 ] || ! valid_result "$out/result.json"; then
       fixer_failed "$round" "$rc" "$out"
       # The fixer gets no install secret; the workflow redacts this output anyway.

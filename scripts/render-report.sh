@@ -56,6 +56,36 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     jq -r '"- Round \(.round): \(if .applied then "applied" elif .rejected then "REJECTED by the patch guard" else "not applied" end) (cause: \(.cause)). \(.summary) Fix: \(.fix)"' "$W/fixes.jsonl" | cut -c1-600
     [ -z "$PR_URL" ] || { echo; echo "Learning pull request: $PR_URL"; }
   fi
+  if [ -s "$W/fixer-runs.jsonl" ] || [ -s "${OCE_GW_DIR:-/nonexistent}/name" ]; then
+    echo
+    echo "### Fixer agent runs"
+    echo
+    if [ -s "${OCE_GW_DIR:-/nonexistent}/name" ]; then
+      gwn=$(head -n1 "$OCE_GW_DIR/name")
+      if [ -s "$OCE_GW_DIR/ready" ]; then
+        echo "Fixer gateway \`$gwn\` on hyp0 was ready after $(head -n1 "$OCE_GW_DIR/ready") s (started with the install, deleted at the end)."
+      else
+        echo "Fixer gateway \`$gwn\` on hyp0 did not become ready: $(head -c 200 "$OCE_GW_DIR/failed" 2>/dev/null || echo unknown)."
+      fi
+      echo
+    fi
+    if [ -s "$W/fixer-runs.jsonl" ]; then
+      echo "| Round | Model | Effort | Agent time | Whole call | Cost | Result check | Outcome |"
+      echo "|-------|-------|--------|------------|------------|------|--------------|---------|"
+      while IFS= read -r line; do
+        r=$(jq -r .round <<<"$line")
+        outcome=$(jq -r --argjson r "$r" 'select(.round==$r) | if .applied then "patch applied" elif .rejected then "patch rejected by the guard" else "no patch (cause: \(.cause))" end' "$W/fixes.jsonl" 2>/dev/null | head -n1)
+        [ -n "$outcome" ] || outcome="fixer stopped (see below)"
+        jq -r --arg o "$outcome" '"| \(.round) | \(.model // "-") | \(.effort // "-") | \(.agent_time // "-") | \(.seconds)s | \(.cost // "-") | \(.validation // "-") | \($o) |"' <<<"$line"
+      done < "$W/fixer-runs.jsonl"
+      echo
+      echo "The fixer ran with fullsend $(jq -r '.fullsend // "?"' "$W/fixer-runs.jsonl" | head -n1 | cut -c1-60) in an OpenShell sandbox. It got the redacted log only, no install secret."
+      if [ "$(jq -s 'map(.sanitized|tonumber? // 0)|add' "$W/fixer-runs.jsonl")" != 0 ]; then
+        echo "fullsend sanitized parts of the agent output before it left the sandbox."
+      fi
+      echo "Trace IDs: $(jq -r '.trace_id // empty' "$W/fixer-runs.jsonl" | paste -sd' ' -)"
+    fi
+  fi
   if [ -s "$W/fixer-error.json" ]; then
     F=$W/fixer-error.json
     echo

@@ -103,5 +103,5 @@ for i in 1 2 3 4 5 6; do
   sleep 20
 done
 [ "$ok" = true ] || fail "Vertex provider on $name failed after 6 attempts"
-: > "$OCE_GW_DIR/ready"
+printf '%s\n' "$SECONDS" > "$OCE_GW_DIR/ready"  # seconds the setup took
 echo "gateway-up: $name ready"

@@ -28,6 +28,27 @@ fixer_error() {
   exit 1
 }
 
+# run_summary GATEWAY RC SECONDS -> out/run.json: what the fullsend run did, for
+# the issue report. Read from fullsend's own output; nothing secret is in it.
+run_summary() {
+  local f=$D/fullsend.out
+  pick() { sed -n "s/.*$1.*/\\1/p" "$f" | tail -n1; }
+  jq -n --arg gateway "$1" --argjson exit "$2" --argjson seconds "$3" \
+    --arg fullsend "$(fullsend --version 2>/dev/null | head -n1)" \
+    --arg runtime "$(pick 'Runtime: \([a-z0-9._-]*\)')" \
+    --arg model "$(pick 'Model: \([A-Za-z0-9._-]*\)')" \
+    --arg effort "$(pick 'Effort: \([a-z]*\)')" \
+    --arg cost "$(pick 'Cost: \(\$[0-9.]*\)')" \
+    --arg agent_time "$(pick 'Agent exited with code [0-9]* (\([0-9.]*s\))')" \
+    --arg agent_exit "$(pick 'Agent exit code: \([0-9]*\)')" \
+    --arg validation "$(pick 'Validation: \([a-z]*\)')" \
+    --arg trace "$(pick 'Trace ID: \([0-9a-f-]*\)')" \
+    --arg sanitized "$(grep -c 'Sanitized' "$f" 2>/dev/null || true)" \
+    '{gateway:$gateway, fullsend_exit:$exit, seconds:$seconds, fullsend:$fullsend, runtime:$runtime,
+      model:$model, effort:$effort, cost:$cost, agent_time:$agent_time, agent_exit:$agent_exit,
+      validation:$validation, trace_id:$trace, sanitized:$sanitized}' > "$D/out/run.json" 2>/dev/null || true
+}
+
 # The gateway is made in the background at the start of the run. Wait for it;
 # the controller's timeout bounds this wait.
 while [ ! -e "$OCE_GW_DIR/ready" ]; do
@@ -57,11 +78,12 @@ git -C "$ws" init -q && git -C "$ws" add -A &&
 gac=$D/gac-placeholder.json
 printf '{"type":"service_account","note":"placeholder: Vertex credentials live in the gateway provider"}\n' > "$gac"
 
-rc=0
+rc=0; t0=$SECONDS
 ( cd "$ws" && OCE_FIX_DIR=$D OPENSHELL_GATEWAY=$gw FULLSEND_GATEWAY_NAME=$gw \
     GOOGLE_APPLICATION_CREDENTIALS=$gac \
-    fullsend run oce-fixer --fullsend-dir "$ROOT/.fullsend" --target-repo . ) || rc=$?
+    fullsend run oce-fixer --fullsend-dir "$ROOT/.fullsend" --target-repo . ) 2>&1 | tee "$D/fullsend.out" || rc=$?
 rm -f "$gac"
+run_summary "$gw" "$rc" $((SECONDS - t0))
 if [ ! -s "$D/out/result.json" ]; then
   [ "$rc" = 0 ] && fixer_error result "the agent ran but gave no result that passed the schema check"
   fixer_error sandbox "fullsend run oce-fixer failed (exit $rc) before a valid result"
