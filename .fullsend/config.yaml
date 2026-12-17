@@ -1,5 +1,5 @@
 # fullsend per-repo configuration -- https://github.com/fullsend-ai/fullsend
-# oce-fixer is prepared for option A (hosted fullsend + Vertex) and not wired yet.
+# oce-fixer runs through hosted fullsend on a throwaway hyp0 gateway (scripts/fixer-fullsend.sh).
 version: "1"
 agents:
     - name: oce-fixer

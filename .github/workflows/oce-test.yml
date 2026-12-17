@@ -58,6 +58,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: oce-test
+    permissions:
+      contents: read
+      issues: read
+      id-token: write # GitHub OIDC: keyless exchange at the hyp0 Keycloak (fixer gateway)
     # One install at a time on oce-test. An active run always finishes.
     concurrency:
       group: oce-test
@@ -70,6 +74,16 @@ jobs:
       KEYCLOAK_URL: ${{ vars.KEYCLOAK_URL }}
       KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
       OCE_SOURCE_REPO: ${{ vars.OCE_SOURCE_REPO }}
+      # Fixer through hosted fullsend on a throwaway hyp0 gateway (scripts/hosted/).
+      OCE_FIXER_ON: ${{ vars.OCE_FIXER_ENABLED == 'true' && 'true' || 'false' }}
+      FULLSEND_VERSION: v0.55.0
+      OPENSHELL_VERSION: ${{ vars.OCE_OPENSHELL_VERSION || 'v0.1.11-rhaiv.1' }}
+      FLEET_API_URL: ${{ vars.FLEET_API_URL || 'https://api.hyp0.infra.hypershell.app' }}
+      FLEET_KEYCLOAK_URL: ${{ vars.FLEET_KEYCLOAK_URL || 'https://keycloak.hyp0.infra.hypershell.app' }}
+      FLEET_REALM: ${{ vars.FLEET_REALM || 'hypershell' }}
+      FLEET_AUD: ${{ vars.FLEET_AUDIENCE || 'openshell-fleet' }}
+      ANTHROPIC_VERTEX_PROJECT_ID: ${{ vars.OCE_VERTEX_PROJECT_ID }}
+      CLOUD_ML_REGION: ${{ vars.OCE_VERTEX_REGION || 'global' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,6 +95,7 @@ jobs:
         run: |
           echo "WORK_DIR=$RUNNER_TEMP/oce-work" >> "$GITHUB_ENV"
           echo "SECRETS_DIR=$RUNNER_TEMP/oce-secrets" >> "$GITHUB_ENV"
+          echo "OCE_GW_DIR=$RUNNER_TEMP/oce-gateway" >> "$GITHUB_ENV"
 
       - name: Stage secrets (files, mode 0600, runner only)
         env:
@@ -91,6 +106,7 @@ jobs:
           ENMAAS_API_KEY: ${{ secrets.ENMAAS_API_KEY }}
           OCE_AGENT_APP_ID: ${{ secrets.OCE_AGENT_APP_ID }}
           OCE_AGENT_APP_KEY: ${{ secrets.OCE_AGENT_APP_KEY }}
+          OCE_VERTEX_SA_KEY: ${{ secrets.OCE_VERTEX_SA_KEY }}
         run: |
           set -euo pipefail
           umask 077
@@ -99,11 +115,13 @@ jobs:
           printf '%s' "$OCE_GATEWAY_SA_JSON" > "$SECRETS_DIR/sa.json"
           printf '%s' "$ENMAAS_API_KEY" > "$SECRETS_DIR/enmaas"
           bash scripts/app-token.sh "$SECRETS_DIR/gh-token"
+          printf '%s' "$OCE_VERTEX_SA_KEY" > "$SECRETS_DIR/vertex.json"
           {
+            echo "OCE_VERTEX_KEY_FILE=$SECRETS_DIR/vertex.json"
             echo "KUBECONFIG=$SECRETS_DIR/kubeconfig"
             echo "SA_FILE=$SECRETS_DIR/sa.json"
             echo "ENMAAS_API_KEY_FILE=$SECRETS_DIR/enmaas"
-            echo "OCE_REDACT_FILES=$SECRETS_DIR/oce-test-token:$SECRETS_DIR/sa.json:$SECRETS_DIR/enmaas:$SECRETS_DIR/gh-token:$SECRETS_DIR/kc-secret"
+            echo "OCE_REDACT_FILES=$SECRETS_DIR/oce-test-token:$SECRETS_DIR/sa.json:$SECRETS_DIR/enmaas:$SECRETS_DIR/gh-token:$SECRETS_DIR/kc-secret:$SECRETS_DIR/vertex.json"
           } >> "$GITHUB_ENV"
 
       - name: Read the issue form
@@ -130,26 +148,57 @@ jobs:
           echo "OCE_REPO=$RUNNER_TEMP/oce-src" >> "$GITHUB_ENV"
           for t in kubectl helm jq yq skopeo git go node python3 openssl perl; do command -v "$t" >/dev/null || { echo "::error::missing tool $t"; exit 1; }; done
 
+      - name: Install cosign (verifies the fullsend release signature)
+        if: env.OCE_FIXER_ON == 'true'
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+
+      - name: Start the fixer gateway (background)
+        # Making a gateway takes minutes. It starts now, in parallel with the
+        # install, so a fixer call after a failed round does not wait for it.
+        # The always() step below deletes it.
+        if: env.OCE_FIXER_ON == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOSTED_REQUIRE_SIGSTORE: "true"
+        run: |
+          set -euo pipefail
+          [ -n "$ANTHROPIC_VERTEX_PROJECT_ID" ] || { echo "::error::set the variable OCE_VERTEX_PROJECT_ID"; exit 1; }
+          bash scripts/hosted/hosted-install.sh fullsend openshell hsctl
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 -I -c 'import jsonschema' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq python3-jsonschema; }
+          mkdir -p "$OCE_GW_DIR"
+          nohup bash scripts/hosted/gateway-up.sh > "$OCE_GW_DIR/up.log" 2>&1 &
+          echo $! > "$OCE_GW_DIR/pid"
+          echo "gateway-up started (pid $!)"
+
       - name: Install with retries (controller)
         id: install
         continue-on-error: true
         env:
           KEYCLOAK_ADMIN_CLIENT_ID: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_ID }}
           KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
-          # Fixer, option C. Empty OCE_FIXER_ENABLED disables it (install only, one round).
-          OCE_FIXER_CMD: ${{ vars.OCE_FIXER_ENABLED == 'true' && 'bash scripts/fixer-claude.sh' || '' }}
-          ANTHROPIC_API_KEY: ${{ secrets.OCE_FIXER_ANTHROPIC_API_KEY }}
+          # Fixer through fullsend. OCE_FIXER_ENABLED != true disables it (install only, one round).
+          OCE_FIXER_CMD: ${{ vars.OCE_FIXER_ENABLED == 'true' && 'bash scripts/fixer-fullsend.sh' || '' }}
         run: |
           set -euo pipefail
           printf '%s' "${KEYCLOAK_ADMIN_CLIENT_SECRET:-}" > "$SECRETS_DIR/kc-secret"
-          export OCE_REDACT_VARS="KEYCLOAK_ADMIN_CLIENT_SECRET ANTHROPIC_API_KEY"
-          # The fixer gets no install secrets. Its own key is the only one it sees.
+          export OCE_REDACT_VARS="KEYCLOAK_ADMIN_CLIENT_SECRET"
+          # The fixer gets no install secrets; its sandbox gets only a Vertex placeholder.
           bash scripts/run-oce-test.sh run 2>&1 | python3 -I scripts/redact.py
 
       - name: Delete the install
         if: always()
         timeout-minutes: 15
         run: bash scripts/run-oce-test.sh cleanup 2>&1 | python3 -I scripts/redact.py
+
+      - name: Delete the fixer gateway
+        if: always() && env.OCE_FIXER_ON == 'true'
+        timeout-minutes: 5
+        run: |
+          set -uo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          sed -n '1,40p' "$OCE_GW_DIR/up.log" 2>/dev/null | python3 -I scripts/redact.py || true
+          bash scripts/hosted/gateway-down.sh 2>&1 | python3 -I scripts/redact.py
 
       - name: Open the learning pull request
         id: pr
@@ -176,7 +225,7 @@ jobs:
 
       - name: Remove secret files
         if: always()
-        run: rm -rf "$SECRETS_DIR" "$WORK_DIR"
+        run: rm -rf "$SECRETS_DIR" "$WORK_DIR" "$OCE_GW_DIR" "$HOME/.config/openshell" "$HOME/.config/hypershell"
 
   sweep:
     if: github.event_name == 'schedule' && vars.OCE_TEST_ENABLED != 'false'

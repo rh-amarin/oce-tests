@@ -8,15 +8,15 @@ Find the cause and, if the script is at fault, fix the script.
 
 ## What you have
 
-In the current directory:
+- The test repository is your current directory. Edit the scripts here:
+  `install-oce.sh`, `keycloak.sh`, `knowledge/gotchas.md`, `knowledge/findings/`.
+- The failure data is in `/tmp/oce-fix/` (if that folder is missing, it is in
+  the current directory). Secrets were removed from it.
+  - `log.txt`: the last lines of the failed step's log.
+  - `meta.json`: the failed step, the round, the rounds allowed, the seconds left.
+  - `SKILL.md`: how the test works.
 
-- `log.txt`: the last lines of the failed step's log. Secrets were removed.
-- `meta.json`: the failed step, the round, the rounds allowed, the seconds left.
-- `install-oce.sh`, `keycloak.sh`: the test scripts.
-- `knowledge/gotchas.md` and `knowledge/findings/`: what earlier runs learned.
-- `SKILL.md`: how the test works.
-
-You have file tools only. You cannot run commands, reach the cluster or the web.
+You cannot reach the cluster, Keycloak or the web. Do not try.
 
 ## Steps
 
@@ -34,12 +34,19 @@ You have file tools only. You cannot run commands, reach the cluster or the web.
      symptom, the cause, the fix (or why there is none) and how to check it;
    - one line in `knowledge/gotchas.md` that points to it.
    Skip this only if an existing finding already says the same; then update that one.
-6. Write `result.json` in the current directory:
+6. Write the result as one JSON object to `$FULLSEND_OUTPUT_DIR/agent-result.json`
+   (if `FULLSEND_OUTPUT_DIR` is not set, to `result.json` in the current directory):
 
 ```json
 {"cause": "script", "summary": "one sentence: what failed and why",
- "fix": "one sentence: what you changed", "fresh": false}
+ "fix": "one sentence: what you changed", "fresh": false,
+ "patch": "<the output of git diff>"}
 ```
+
+`patch` is the full output of `git diff` in the repository after your edits,
+including the new finding files (run `git add -N knowledge` first so they show).
+Use an empty string if you changed nothing or cannot run git. Files you leave in
+the sandbox are lost: only this JSON comes back.
 
 Set `fresh` to `true` only if the failed step left half-made state that a
 resume cannot handle, so the next round must start clean.
@@ -49,6 +56,7 @@ resume cannot handle, so the next round must start clean.
 - Never weaken a safety check: `CONFIRM=yes`, the `oce-test` context check, the
   prefix checks, `umask 077`, `set +x`.
 - Never print, echo, log or copy a secret, a token, a password or a key file.
+- Run only read-only commands and `git diff`/`git add -N`. Do not run the scripts.
 - Never add `set -x`, `eval`, or a call to a literal URL. Hosts come from variables.
 - Never add commands that write to HyperShell or hyp1 (`hsctl create`, and so on). hyp1 is read-only.
 - Bash 3.2: no `declare -A`, no `mapfile`, no `${var,,}`. No `sed -i`; use `perl -pi`.

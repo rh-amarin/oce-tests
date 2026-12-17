@@ -2,12 +2,38 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "oce-fixer result",
   "type": "object",
-  "required": ["cause", "summary", "fix"],
+  "required": [
+    "cause",
+    "summary",
+    "fix",
+    "patch"
+  ],
   "additionalProperties": false,
   "properties": {
-    "cause": {"enum": ["script", "upstream", "environment", "unknown"]},
-    "summary": {"type": "string", "maxLength": 500},
-    "fix": {"type": "string", "maxLength": 500},
-    "fresh": {"type": "boolean", "default": false}
+    "cause": {
+      "enum": [
+        "script",
+        "upstream",
+        "environment",
+        "unknown"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "fix": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "fresh": {
+      "type": "boolean",
+      "default": false
+    },
+    "patch": {
+      "type": "string",
+      "maxLength": 60000,
+      "description": "unified diff (git diff) of the edits to install-oce.sh, keycloak.sh and knowledge/; empty when nothing changed"
+    }
   }
 }
