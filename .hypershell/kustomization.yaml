@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Root import for hyp0: the importer (Repository.import_path) builds this
+# kustomization and reconciles the rendered resources into the API.
+# registration.yaml is the verification proof, not an imported resource.
+resources:
+  - platform/oce-fixer-psa.yaml
