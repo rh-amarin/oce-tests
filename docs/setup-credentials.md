@@ -14,7 +14,7 @@ gh secret set NAME --env oce-test --repo rh-amarin/oce-tests < FILE
 
 1. Settings > Environments > New environment `oce-test`. Deployment branches: `main` only. No required reviewers (runs are automatic).
 2. Settings > Branches: protect `main`. Require a pull request, one approval, CODEOWNERS review, and the `Checks` workflow.
-3. Create the labels: `agent/oce-test`, `agent/needs-cleanup`, `agent/reviewable-code`.
+3. Create the labels: `agent/oce-test`, `agent/needs-cleanup`, `agent/reviewable-code`, `agent/keep-install` (a run with "Keep the install: yes" also creates it).
 4. Variables (Settings > Secrets and variables > Actions > Variables):
 
 | Variable | Value |

@@ -48,6 +48,9 @@ t2 bad-email 2 $'### SSO users\n\nalice@example.com bob'
 t2 good-emails 0 $'### SSO users\n\nalice@example.com, bob@example.org' 'OCE_SSO_USERS=alice@example.com bob@example.org'
 t2 envoy-bad 2 $'### Envoy version\n\n1.2.3 && curl x'
 t2 newline-in-value 2 $'### OCE image channel\n\nlatest\nOCE_COMMIT=deadbeef'
+t2 keep-default 0 $'### OCE image channel\n\nlatest' 'OCE_KEEP=no'
+t2 keep-yes 0 $'### Keep the install\n\nYes' 'OCE_KEEP=yes'
+t2 keep-bad 2 $'### Keep the install\n\nforever'
 
 # ---------------------------------------------------------------- T4 patch guard
 G=$ROOT/scripts/guard-patch.sh
@@ -116,6 +119,16 @@ ctl no-fixer OCE_FIXER_CMD=
 check "T3 no fixer: FAIL after round 1" [ "$RC" != 0 -a "$(st .result)" = FAIL -a "$(st .rounds)" = 1 ]
 check "T3 no fixer: failed step recorded" [ "$(st .failed_step)" = install ]
 check "T3 no fixer: install deleted" jq -e .gone "$W/cleanup.json" >/dev/null
+
+ctl keep STUB_FIXER=fix OCE_KEEP=yes
+check "T3 keep: install kept" jq -e '.kept and (.gone|not)' "$W/cleanup.json" >/dev/null
+check "T3 keep: install still listed" test -e "$W/run-dir/installed"
+bash "$ROOT/scripts/render-report.sh" "$W" https://run "" > "$TMP/keep.md"
+check "T3 keep: report says kept and how to delete" sh -c "grep -q 'kept on oce-test' '$TMP/keep.md' && grep -q 'agent/keep-install' '$TMP/keep.md'"
+# A new run on the same issue deletes the kept install first.
+env ISSUE=42 WORK_DIR="$W" STUB_REPO="$R" OCE_INSTALL_SCRIPT="$HERE/fixtures/stub-install.sh" \
+  bash "$R/scripts/run-oce-test.sh" run > "$TMP/keep2.out" 2>&1 || true
+check "T3 keep: re-run deletes the earlier install first" grep -q 'still on the cluster; deleting it first' "$TMP/keep2.out"
 
 ctl bad-patches STUB_FIXER=bad
 check "T3 bad patch: stops at 3 rounds" [ "$(st .result)" = FAIL -a "$(st .rounds)" = 3 ]

@@ -3,7 +3,8 @@
 #   gate   who may start it: a human with write access adds agent/oce-test
 #   run    install with up to 3 rounds / 30 minutes; the fixer runs between rounds;
 #          always delete the install; post the report; open the learning PR
-#   sweep  nightly: delete fs* installs older than 3 hours (lost runs)
+#   sweep  nightly: delete fs* installs older than 3 hours (lost runs), except
+#          those whose issue has the label agent/keep-install
 #
 # Setup: docs/setup-credentials.md. Kill switch: repository variable OCE_TEST_ENABLED=false.
 name: OCE install test
@@ -271,7 +272,11 @@ jobs:
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           bash scripts/render-report.sh "$WORK_DIR" "$url" "$PR_URL" > "$RUNNER_TEMP/comment.md"
           GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue comment "$ISSUE" --repo "$REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
-          if ! jq -e .gone "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
+          if jq -e .kept "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
+            GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh label create agent/keep-install --repo "$REPOSITORY" --color FBCA04 \
+              --description "The OCE install of this issue is kept; remove to delete it" 2>/dev/null || true
+            GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue edit "$ISSUE" --repo "$REPOSITORY" --add-label agent/keep-install
+          elif ! jq -e .gone "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
             GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue edit "$ISSUE" --repo "$REPOSITORY" --add-label agent/needs-cleanup
           fi
           # Re-run = remove and add the label again.
@@ -329,6 +334,7 @@ jobs:
           KEYCLOAK_ADMIN_CLIENT_ID: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_ID }}
           KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
           OCE_GATEWAY_SA_JSON: ${{ secrets.OCE_GATEWAY_SA_JSON }}
+          GH_TOKEN: ${{ github.token }} # read issue labels (agent/keep-install)
         run: |
           set -euo pipefail
           umask 077
@@ -343,6 +349,14 @@ jobs:
              select((.metadata.creationTimestamp | fromdateiso8601) < $c) | .metadata.name | sub("-system$"; "")' |
           while read -r p; do
             n=${p#fs}
+            # Kept on purpose: the issue has the label agent/keep-install.
+            # If the labels cannot be read, keep it too: never delete a kept install by mistake.
+            if ! labels=$(gh issue view "$n" --repo "$GITHUB_REPOSITORY" --json labels -q '.labels[].name'); then
+              echo "::warning::could not read the labels of issue $n; keeping $p"; continue
+            fi
+            if printf '%s\n' "$labels" | grep -qx agent/keep-install; then
+              echo "keeping $p (issue $n has agent/keep-install)"; continue
+            fi
             echo "sweeping $p"
             ISSUE=$n WORK_DIR=$RUNNER_TEMP/w-$p bash scripts/run-oce-test.sh cleanup 2>&1 | python3 -I scripts/redact.py || echo "::warning::could not delete $p"
           done
