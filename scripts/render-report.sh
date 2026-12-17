@@ -55,6 +55,29 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     jq -r '"- Round \(.round): \(if .applied then "applied" elif .rejected then "REJECTED by the patch guard" else "not applied" end) (cause: \(.cause)). \(.summary) Fix: \(.fix)"' "$W/fixes.jsonl" | cut -c1-600
     [ -z "$PR_URL" ] || { echo; echo "Learning pull request: $PR_URL"; }
   fi
+  if [ -s "$W/fixer-error.json" ]; then
+    F=$W/fixer-error.json
+    echo
+    echo "### The fixer could not run"
+    echo
+    echo "Round $(jq -r .round "$F") failed, so the controller called the fixer to repair the script."
+    echo "The fixer did not get to look at the failure. **The test result above is about the install;"
+    echo "this section is about the test machinery.** Nothing in the script was changed."
+    echo
+    case $(jq -r .stage "$F") in
+      gateway) echo "- What broke: the throwaway hyp0 gateway the fixer runs on was not ready."
+               echo "- Usual causes: hyp0 refused the sign-in of the \`oce-fixer\` account, or the gateway did not start in time."
+               echo "- Where to look: the step "Delete the fixer gateway" in the run log prints the gateway setup log." ;;
+      sandbox) echo "- What broke: \`fullsend run oce-fixer\` failed before the agent gave an answer."
+               echo "- Usual causes: the sandbox did not start on the gateway, or the model (Vertex) was not reachable."
+               echo "- Where to look: the step "Install with retries" in the run log." ;;
+      result)  echo "- What broke: the agent ran, but its answer did not have the required shape, so it was thrown away." ;;
+      timeout) echo "- What broke: the fixer did not finish within its time limit." ;;
+      *)       echo "- What broke: the fixer stopped with an error the controller does not know." ;;
+    esac
+    echo "- Detail: \`$(jq -r .reason "$F" | tr '\n`' '  ' | cut -c1-300)\`"
+    echo "- Next: fix the fixer setup, then re-run (remove and add the \`agent/oce-test\` label)."
+  fi
   if [ -s "$S" ] && [ "$(j .result)" != PASS ] && [ -n "$(j '.failed_step // empty')" ]; then
     log=$(awk -F'\t' -v s="$(j .failed_step)" '$1==s{l=$4} END{print l}' "$STEPS" 2>/dev/null || true)
     if [ -n "$log" ] && [ -f "$log" ]; then

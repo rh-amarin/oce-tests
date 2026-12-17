@@ -4,6 +4,7 @@
 #   bad       cause script; patch adds "set -x" (the guard must reject it)
 #   upstream  cause upstream; no patch
 #   crash     exit 1
+#   nogateway exit 1 with out/error.json (stage gateway)
 # It also copies the input log to STUB_SEEN_LOG so tests can check it.
 set -euo pipefail
 D=${1:?}
@@ -24,4 +25,5 @@ case "${STUB_FIXER:-fix}" in
   upstream)
     echo '{"cause":"upstream","summary":"OCE chart broken","fix":"none"}' > "$D/out/result.json" ;;
   crash) exit 1 ;;
+  nogateway) echo "{\"stage\":\"gateway\",\"reason\":\"broker refused (403)\"}" > "$D/out/error.json"; exit 1 ;;
 esac

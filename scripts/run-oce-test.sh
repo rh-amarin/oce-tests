@@ -106,6 +106,18 @@ valid_result() { # the fixer result must match the schema's required shape
          and (.fix|type=="string") and ((.fresh // false)|type=="boolean")' "$1" >/dev/null 2>&1
 }
 
+fixer_failed() { # fixer_failed ROUND RC OUT -> WORK_DIR/fixer-error.json (stage, reason, round, exit)
+  local stage reason
+  if [ "$2" = 124 ]; then stage=timeout; reason="the fixer did not finish within its time limit"
+  elif [ -s "$3/error.json" ]; then
+    stage=$(jq -r '.stage // "unknown"' "$3/error.json"); reason=$(jq -r '.reason // ""' "$3/error.json" | head -c 300)
+  elif [ "$2" = 0 ]; then stage=result; reason="the fixer gave a result with the wrong shape"
+  else stage=unknown; reason="the fixer exited with code $2"
+  fi
+  jq -n --arg stage "$stage" --arg reason "$reason" --argjson round "$1" --argjson code "$2" \
+    '{stage:$stage, reason:$reason, round:$round, exit:$code}' > "$WORK_DIR/fixer-error.json"
+}
+
 write_state() { # write_state RESULT REASON ROUNDS STARTED
   jq -n --arg result "$1" --arg reason "$2" --argjson rounds "$3" --argjson max "$MAX_ROUNDS" \
     --argjson seconds "$(( $(now) - $4 ))" --argjson limit "$DEADLINE_SECONDS" --arg prefix "$PREFIX" \
@@ -117,7 +129,7 @@ write_state() { # write_state RESULT REASON ROUNDS STARTED
 cmd_run() {
   local started deadline round=1 rc remaining step result=FAIL reason="" from="" fresh_used=no fresh=""
   started=$(now); deadline=$((started + DEADLINE_SECONDS))
-  : > "$WORK_DIR/rounds.tsv"; : > "$WORK_DIR/fixes.jsonl"
+  : > "$WORK_DIR/rounds.tsv"; : > "$WORK_DIR/fixes.jsonl"; rm -f "$WORK_DIR/fixer-error.json"
   check_scripts || { write_state FAIL "vendored scripts fail the syntax check" 0 "$started"; return 1; }
   while :; do
     remaining=$((deadline - $(now)))
@@ -142,7 +154,9 @@ cmd_run() {
     rc=0; with_timeout "$ft" $OCE_FIXER_CMD "$dir" > "$dir/fixer.log" 2>&1 || rc=$?
     out=$dir/out
     if [ "$rc" != 0 ] || ! valid_result "$out/result.json"; then
-      reason="fixer failed in round $round (exit $rc)"; break
+      fixer_failed "$round" "$rc" "$out"
+      reason="the fixer could not run in round $round ($(jq -r .stage "$WORK_DIR/fixer-error.json")); the script was not repaired"
+      break
     fi
     if [ "$(jq -r .cause "$out/result.json")" != script ]; then
       reason="not a script problem: $(jq -r '.cause + " - " + .summary' "$out/result.json" | head -c 300)"

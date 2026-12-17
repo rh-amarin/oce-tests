@@ -128,6 +128,16 @@ check "T3 upstream: stops after round 1 with the cause" [ "$(st .rounds)" = 1 ] 
 
 ctl crash STUB_FIXER=crash
 check "T3 fixer crash: FAIL, no loop" [ "$(st .result)" = FAIL -a "$(st .rounds)" = 1 ]
+check "T3 fixer crash: stage unknown recorded" [ "$(jq -r .stage "$W/fixer-error.json")" = unknown ]
+bash "$R/scripts/render-report.sh" "$W" https://run "" > "$TMP/crash.md"
+check "T3 fixer crash: report says the fixer could not run" grep -q "The fixer could not run" "$TMP/crash.md"
+ctl nogw STUB_FIXER=nogateway
+check "T3 no gateway: reason names the gateway" sh -c "jq -r .reason '$W/state.json' | grep -q 'could not run in round 1 (gateway)'"
+bash "$R/scripts/render-report.sh" "$W" https://run "" > "$TMP/nogw.md"
+check "T3 no gateway: report explains it" grep -q "hyp0 gateway the fixer runs on was not ready" "$TMP/nogw.md"
+check "T3 no gateway: report shows the detail" grep -q "broker refused (403)" "$TMP/nogw.md"
+ctl fixok STUB_FIXER=fix
+check "T3 fix: no fixer-error file when the fixer worked" test ! -e "$W/fixer-error.json"
 
 t0=$(date +%s)
 ctl deadline STUB_SLEEP=30 OCE_DEADLINE_SECONDS=3
