@@ -20,6 +20,7 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     echo "| | |"
     echo "|---|---|"
     echo "| Result | **$(j .result)** - $(j .reason) |"
+    [ "${OCE_PLANT_BUG:-no}" != yes ] || echo "| Planted test bug | yes (tests/fixtures/planted-bug.patch); no learning pull request |"
     echo "| Install prefix | \`$(j .prefix)\` |"
     echo "| Rounds | $(j .rounds) of $(j .max_rounds) |"
     echo "| Time | $(( $(j .seconds) / 60 )) min of $(( $(j .deadline_seconds) / 60 )) min |"

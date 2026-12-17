@@ -29,3 +29,9 @@ body:
     attributes:
       label: SSO users
       description: Emails to pre-authorize for SSO sign-in, space separated. At most 10.
+  - type: dropdown
+    id: planted
+    attributes:
+      label: Planted test bug
+      description: "yes = break the script on purpose (tests/fixtures/planted-bug.patch) to test the fixer. No learning pull request is opened."
+      options: ["no", "yes"]

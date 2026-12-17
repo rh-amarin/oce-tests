@@ -149,6 +149,13 @@ jobs:
           echo "OCE_REPO=$RUNNER_TEMP/oce-src" >> "$GITHUB_ENV"
           for t in kubectl helm jq yq skopeo git go node python3 openssl perl; do command -v "$t" >/dev/null || { echo "::error::missing tool $t"; exit 1; }; done
 
+      - name: Plant the test bug (fixer test only)
+        if: env.OCE_PLANT_BUG == 'yes'
+        run: |
+          set -euo pipefail
+          git apply tests/fixtures/planted-bug.patch
+          echo "::notice::planted test bug applied (tests/fixtures/planted-bug.patch); no learning PR will be opened"
+
       - name: Install cosign (verifies the fullsend release signature)
         if: env.OCE_FIXER_ON == 'true'
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
@@ -203,7 +210,8 @@ jobs:
 
       - name: Open the learning pull request
         id: pr
-        if: always()
+        # A planted-bug run fixes a bug main does not have: no PR.
+        if: always() && env.OCE_PLANT_BUG != 'yes'
         run: |
           set -euo pipefail
           GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") bash scripts/open-learning-pr.sh "$WORK_DIR" > "$RUNNER_TEMP/pr-url" || echo "::warning::learning PR failed"
