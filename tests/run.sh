@@ -214,6 +214,34 @@ echo '{"error":"gateway login failed"}' > "$W13/openshell.json"
 bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t14b.md"
 check "T14 report: says why the version is missing" grep -q 'not read (gateway login failed)' "$TMP/t14b.md"
 
+# T15: the status comment text and the create-then-edit logic.
+S15=$TMP/t15; mkdir -p "$S15/w/run-dir/run" "$S15/w/fix/round-1/out" "$S15/gw" "$S15/bin"
+printf '1\t1\trender\t40\n' > "$S15/w/rounds.tsv"
+printf 'images\tpass\t20\npostgres\tpass\t30\nrender\tfail\t1\n' > "$S15/w/run-dir/run/steps.tsv"
+echo oce-fix-1-1 > "$S15/gw/name"; : > "$S15/gw/ready"
+P=$(REPOSITORY=o/r ISSUE=1 GITHUB_RUN_ID=9 WORK_DIR=$S15/w OCE_GW_DIR=$S15/gw bash "$ROOT/scripts/status-comment.sh" progress "$(date +%s)")
+check "T15 status: round 2 of 3" sh -c "printf '%s' \"\$1\" | grep -q 'Round 2 of 3'" _ "$P"
+check "T15 status: steps passed and last step" sh -c "printf '%s' \"\$1\" | grep -q 'Steps passed: 2; last finished: .render fail.'" _ "$P"
+check "T15 status: fixer working" sh -c "printf '%s' \"\$1\" | grep -q 'Round 1 failed; the fixer is working on it'" _ "$P"
+check "T15 status: gateway ready" sh -c "printf '%s' \"\$1\" | grep -q 'oce-fix-1-1.: ready'" _ "$P"
+# Stub gh: records calls; lists a marker comment only after one was posted.
+cat > "$S15/bin/gh" <<'GH'
+#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG"
+case "$*" in
+  *"-X POST"*) : > "$GH_LOG.posted" ;;
+  *"comments?per_page"*) [ -e "$GH_LOG.posted" ] && echo 42 ;;
+esac
+exit 0
+GH
+chmod +x "$S15/bin/gh"
+export GH_LOG=$S15/gh.log
+PATH="$S15/bin:$PATH" REPOSITORY=o/r ISSUE=1 GITHUB_RUN_ID=9 bash "$ROOT/scripts/status-comment.sh" set "queued"
+PATH="$S15/bin:$PATH" REPOSITORY=o/r ISSUE=1 GITHUB_RUN_ID=9 bash "$ROOT/scripts/status-comment.sh" set "running"
+check "T15 status: first call posts a comment" grep -q -- '-X POST repos/o/r/issues/1/comments' "$GH_LOG"
+check "T15 status: second call edits the same comment" grep -q -- '-X PATCH repos/o/r/issues/comments/42' "$GH_LOG"
+unset GH_LOG
+
 echo
 echo "$pass passed, $failn failed"
 [ "$failn" = 0 ]
