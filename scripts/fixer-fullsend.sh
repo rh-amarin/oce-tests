@@ -19,20 +19,28 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 D=$(cd "${1:?usage: fixer-fullsend.sh FIX_DIR}" && pwd)
 : "${OCE_GW_DIR:?Set OCE_GW_DIR}"
 mkdir -p "$D/out"
-rm -f "$D/out/result.json" "$D/out/patch.diff"
+rm -f "$D/out/result.json" "$D/out/patch.diff" "$D/out/error.json"
+# fixer_error STAGE REASON: tell the controller why the fixer could not do its
+# job, for the issue report. STAGE is gateway, sandbox or result.
+fixer_error() {
+  jq -n --arg stage "$1" --arg reason "$2" '{stage:$stage, reason:$reason}' > "$D/out/error.json"
+  echo "fixer: $2" >&2
+  exit 1
+}
 
 # The gateway is made in the background at the start of the run. Wait for it;
 # the controller's timeout bounds this wait.
 while [ ! -e "$OCE_GW_DIR/ready" ]; do
   if [ -e "$OCE_GW_DIR/failed" ]; then
-    echo "fixer gateway failed: $(head -c 300 "$OCE_GW_DIR/failed")" >&2; exit 1
+    fixer_error gateway "$(head -c 300 "$OCE_GW_DIR/failed")"
   fi
   sleep 5
 done
 gw=$(cat "$OCE_GW_DIR/name")
 # A broker gateway token lives at most 180 s: log in now and renew every 120 s
 # while fullsend runs.
-python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_GW_DIR/gateway.json" >/dev/null
+python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_GW_DIR/gateway.json" >/dev/null ||
+  fixer_error gateway "could not log in to the fixer gateway $gw"
 python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_GW_DIR/gateway.json" --loop 120 >/dev/null &
 renew=$!
 trap 'kill "$renew" 2>/dev/null || true' EXIT
@@ -54,6 +62,9 @@ rc=0
     GOOGLE_APPLICATION_CREDENTIALS=$gac \
     fullsend run oce-fixer --fullsend-dir "$ROOT/.fullsend" --target-repo . ) || rc=$?
 rm -f "$gac"
-[ -s "$D/out/result.json" ] || { echo "fixer produced no validated result (fullsend exit $rc)" >&2; exit 1; }
+if [ ! -s "$D/out/result.json" ]; then
+  [ "$rc" = 0 ] && fixer_error result "the agent ran but gave no result that passed the schema check"
+  fixer_error sandbox "fullsend run oce-fixer failed (exit $rc) before a valid result"
+fi
 [ -e "$D/out/patch.diff" ] || : > "$D/out/patch.diff"
 exit 0
