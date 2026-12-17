@@ -32,6 +32,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read # count the runs ahead of this one for the status comment
       issues: write # the status comment (scripts/status-comment.sh)
     outputs:
       issue: ${{ steps.gate.outputs.issue }}
@@ -65,7 +66,8 @@ jobs:
         run: |
           # Runs ahead of this one: one install at a time on oce-test.
           ahead=$(gh run list --repo "$REPOSITORY" --workflow oce-test.yml --status in_progress \
-                    --json databaseId --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | length" 2>/dev/null || echo 0)
+                    --json databaseId --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | length") ||
+            { echo "::warning::could not count the runs ahead"; ahead=0; }
           if [ "${ahead:-0}" -gt 0 ]; then
             msg="**OCE install test: queued** - waiting for $ahead other run(s) to finish (one install at a time on oce-test)."
           else
