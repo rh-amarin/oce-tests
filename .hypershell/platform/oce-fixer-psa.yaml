@@ -1,0 +1,25 @@
+# CI identity of the OCE install test fixer on hyp0 (docs/fullsend-wiring.md).
+# .github/workflows/oce-test.yml exchanges its GitHub OIDC token at the
+# HyperShell CI token broker and acts as this PlatformServiceAccount. That is
+# the only way a CI run gets gateway:creator on hyp0 (SEC-RBAC-39), which the
+# fixer needs to create its disposable gateway.
+#
+# Imported accounts are federation-only: no client secret exists, and only this
+# import can set the federated credentials. The trust is narrow: this
+# repository, the oce-test environment (main only), and oce-test.yml at main.
+# Owners can see and disable the account; disabling it stops every fixer run.
+apiVersion: hypershell.redhat.io/v1
+kind: PlatformServiceAccount
+metadata:
+  name: oce-fixer
+  description: OCE install test fixer (rh-amarin/oce-tests, oce-test.yml)
+spec:
+  owners: [amarin]
+  cost_center: oce-tests
+  federated_credentials:
+    - name: oce-test-main
+      provider: github-actions
+      subject:
+        repository: rh-amarin/oce-tests
+        environment: oce-test
+        workflow_ref: rh-amarin/oce-tests/.github/workflows/oce-test.yml@refs/heads/main

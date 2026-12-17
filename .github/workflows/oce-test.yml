@@ -1,0 +1,220 @@
+# OCE install test, started by an issue (docs/plan-fullsend-agent.md).
+#
+#   gate   who may start it: a human with write access adds agent/oce-test
+#   run    install with up to 3 rounds / 30 minutes; the fixer runs between rounds;
+#          always delete the install; post the report; open the learning PR
+#   sweep  nightly: delete fs* installs older than 3 hours (lost runs)
+#
+# Setup: docs/setup-credentials.md. Kill switch: repository variable OCE_TEST_ENABLED=false.
+name: OCE install test
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Issue number (the gate still applies)"
+        required: true
+  schedule:
+    - cron: "17 3 * * *" # nightly sweep
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  gate:
+    if: >-
+      vars.OCE_TEST_ENABLED != 'false' && github.event_name != 'schedule' &&
+      (github.event_name != 'issues' || github.event.label.name == 'agent/oce-test')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      issue: ${{ steps.gate.outputs.issue }}
+      authorized: ${{ steps.gate.outputs.authorized }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Authorization gate
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || github.event.inputs.issue_number }}
+        run: |
+          set -euo pipefail
+          [[ "$ISSUE" =~ ^[0-9]+$ ]] || { echo "::error::issue number must be numeric"; exit 1; }
+          echo "issue=$ISSUE" >> "$GITHUB_OUTPUT"
+          rc=0; out=$(python3 -I scripts/gate.py --repo "$GITHUB_REPOSITORY" --issue "$ISSUE") || rc=$?
+          echo "$out"
+          echo "authorized=$(jq -r .authorized <<<"$out")" >> "$GITHUB_OUTPUT"
+          echo "- Gate: \`$(jq -r '.reason // "authorized"' <<<"$out")\`" >> "$GITHUB_STEP_SUMMARY"
+          [ "$rc" = 0 ] || [ "$rc" = 3 ]
+
+  run:
+    needs: gate
+    if: needs.gate.outputs.authorized == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: oce-test
+    # One install at a time on oce-test. An active run always finishes.
+    concurrency:
+      group: oce-test
+      cancel-in-progress: false
+    env:
+      ISSUE: ${{ needs.gate.outputs.issue }}
+      REPOSITORY: ${{ github.repository }}
+      OCE_MAX_ROUNDS: "3"
+      OCE_DEADLINE_SECONDS: ${{ vars.OCE_DEADLINE_SECONDS || '1800' }}
+      KEYCLOAK_URL: ${{ vars.KEYCLOAK_URL }}
+      KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
+      OCE_SOURCE_REPO: ${{ vars.OCE_SOURCE_REPO }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Work directories
+        # The runner context is not allowed in job-level env, so set them here.
+        run: |
+          echo "WORK_DIR=$RUNNER_TEMP/oce-work" >> "$GITHUB_ENV"
+          echo "SECRETS_DIR=$RUNNER_TEMP/oce-secrets" >> "$GITHUB_ENV"
+
+      - name: Stage secrets (files, mode 0600, runner only)
+        env:
+          OCE_TEST_API_URL: ${{ secrets.OCE_TEST_API_URL }}
+          OCE_TEST_CA: ${{ secrets.OCE_TEST_CA }}
+          OCE_TEST_TOKEN: ${{ secrets.OCE_TEST_TOKEN }}
+          OCE_GATEWAY_SA_JSON: ${{ secrets.OCE_GATEWAY_SA_JSON }}
+          ENMAAS_API_KEY: ${{ secrets.ENMAAS_API_KEY }}
+          OCE_AGENT_APP_ID: ${{ secrets.OCE_AGENT_APP_ID }}
+          OCE_AGENT_APP_KEY: ${{ secrets.OCE_AGENT_APP_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$SECRETS_DIR"
+          bash scripts/make-kubeconfig.sh "$SECRETS_DIR/kubeconfig"
+          printf '%s' "$OCE_GATEWAY_SA_JSON" > "$SECRETS_DIR/sa.json"
+          printf '%s' "$ENMAAS_API_KEY" > "$SECRETS_DIR/enmaas"
+          bash scripts/app-token.sh "$SECRETS_DIR/gh-token"
+          {
+            echo "KUBECONFIG=$SECRETS_DIR/kubeconfig"
+            echo "SA_FILE=$SECRETS_DIR/sa.json"
+            echo "ENMAAS_API_KEY_FILE=$SECRETS_DIR/enmaas"
+            echo "OCE_REDACT_FILES=$SECRETS_DIR/oce-test-token:$SECRETS_DIR/sa.json:$SECRETS_DIR/enmaas:$SECRETS_DIR/gh-token:$SECRETS_DIR/kc-secret"
+          } >> "$GITHUB_ENV"
+
+      - name: Read the issue form
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPOSITORY/issues/$ISSUE" --jq .body > "$RUNNER_TEMP/body.md"
+          python3 -I scripts/parse-issue.py "$RUNNER_TEMP/body.md" > "$RUNNER_TEMP/inputs.env"
+          cat "$RUNNER_TEMP/inputs.env" >> "$GITHUB_ENV"
+
+      - name: Check OCE source and tools
+        env:
+          OCE_SOURCE_TOKEN: ${{ secrets.OCE_SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$OCE_SOURCE_REPO" ] || { echo "::error::set the variable OCE_SOURCE_REPO (owner/name of the OCE source)"; exit 1; }
+          url="https://github.com/$OCE_SOURCE_REPO.git"
+          if [ -n "$OCE_SOURCE_TOKEN" ]; then
+            git -c "http.extraHeader=Authorization: Basic $(printf 'x-access-token:%s' "$OCE_SOURCE_TOKEN" | base64 -w0)" clone -q "$url" "$RUNNER_TEMP/oce-src"
+          else
+            git clone -q "$url" "$RUNNER_TEMP/oce-src"
+          fi
+          echo "OCE_REPO=$RUNNER_TEMP/oce-src" >> "$GITHUB_ENV"
+          for t in kubectl helm jq yq skopeo git go node python3 openssl perl; do command -v "$t" >/dev/null || { echo "::error::missing tool $t"; exit 1; }; done
+
+      - name: Install with retries (controller)
+        id: install
+        continue-on-error: true
+        env:
+          KEYCLOAK_ADMIN_CLIENT_ID: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_ID }}
+          KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
+          # Fixer, option C. Empty OCE_FIXER_ENABLED disables it (install only, one round).
+          OCE_FIXER_CMD: ${{ vars.OCE_FIXER_ENABLED == 'true' && 'bash scripts/fixer-claude.sh' || '' }}
+          ANTHROPIC_API_KEY: ${{ secrets.OCE_FIXER_ANTHROPIC_API_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${KEYCLOAK_ADMIN_CLIENT_SECRET:-}" > "$SECRETS_DIR/kc-secret"
+          export OCE_REDACT_VARS="KEYCLOAK_ADMIN_CLIENT_SECRET ANTHROPIC_API_KEY"
+          # The fixer gets no install secrets. Its own key is the only one it sees.
+          bash scripts/run-oce-test.sh run 2>&1 | python3 -I scripts/redact.py
+
+      - name: Delete the install
+        if: always()
+        timeout-minutes: 15
+        run: bash scripts/run-oce-test.sh cleanup 2>&1 | python3 -I scripts/redact.py
+
+      - name: Open the learning pull request
+        id: pr
+        if: always()
+        run: |
+          set -euo pipefail
+          GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") bash scripts/open-learning-pr.sh "$WORK_DIR" > "$RUNNER_TEMP/pr-url" || echo "::warning::learning PR failed"
+          echo "url=$(head -n1 "$RUNNER_TEMP/pr-url" 2>/dev/null)" >> "$GITHUB_OUTPUT"
+
+      - name: Report on the issue
+        if: always()
+        env:
+          PR_URL: ${{ steps.pr.outputs.url }}
+        run: |
+          set -euo pipefail
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          bash scripts/render-report.sh "$WORK_DIR" "$url" "$PR_URL" > "$RUNNER_TEMP/comment.md"
+          GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue comment "$ISSUE" --repo "$REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+          if ! jq -e .gone "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
+            GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue edit "$ISSUE" --repo "$REPOSITORY" --add-label agent/needs-cleanup
+          fi
+          # Re-run = remove and add the label again.
+          GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue edit "$ISSUE" --repo "$REPOSITORY" --remove-label agent/oce-test || true
+
+      - name: Remove secret files
+        if: always()
+        run: rm -rf "$SECRETS_DIR" "$WORK_DIR"
+
+  sweep:
+    if: github.event_name == 'schedule' && vars.OCE_TEST_ENABLED != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: oce-test
+    concurrency:
+      group: oce-test
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Delete fs* installs older than 3 hours
+        env:
+          OCE_TEST_API_URL: ${{ secrets.OCE_TEST_API_URL }}
+          OCE_TEST_CA: ${{ secrets.OCE_TEST_CA }}
+          OCE_TEST_TOKEN: ${{ secrets.OCE_TEST_TOKEN }}
+          KEYCLOAK_URL: ${{ vars.KEYCLOAK_URL }}
+          KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
+          KEYCLOAK_ADMIN_CLIENT_ID: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_ID }}
+          KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
+          OCE_GATEWAY_SA_JSON: ${{ secrets.OCE_GATEWAY_SA_JSON }}
+        run: |
+          set -euo pipefail
+          umask 077
+          d=$RUNNER_TEMP/s; mkdir -p "$d"
+          bash scripts/make-kubeconfig.sh "$d/kubeconfig"
+          printf '%s' "$OCE_GATEWAY_SA_JSON" > "$d/sa.json"
+          export KUBECONFIG=$d/kubeconfig SA_FILE=$d/sa.json OCE_REDACT_FILES="$d/oce-test-token:$d/sa.json"
+          export OCE_REDACT_VARS=KEYCLOAK_ADMIN_CLIENT_SECRET
+          cutoff=$(( $(date +%s) - 3 * 3600 ))
+          kubectl get ns -o json | jq -r --argjson c "$cutoff" \
+            '.items[] | select(.metadata.name | test("^fs[0-9]+-system$")) |
+             select((.metadata.creationTimestamp | fromdateiso8601) < $c) | .metadata.name | sub("-system$"; "")' |
+          while read -r p; do
+            n=${p#fs}
+            echo "sweeping $p"
+            ISSUE=$n WORK_DIR=$RUNNER_TEMP/w-$p bash scripts/run-oce-test.sh cleanup 2>&1 | python3 -I scripts/redact.py || echo "::warning::could not delete $p"
+          done
+          rm -rf "$d"

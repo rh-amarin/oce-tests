@@ -1,0 +1,8 @@
+# Every agent-proposed change needs a human review (docs/plan-fullsend-agent.md, D6).
+# Replace the owner with the reviewers you choose (open question 8).
+*               @rh-amarin
+/scripts/       @rh-amarin
+/knowledge/     @rh-amarin
+/skills/        @rh-amarin
+/.fullsend/     @rh-amarin
+/.github/       @rh-amarin

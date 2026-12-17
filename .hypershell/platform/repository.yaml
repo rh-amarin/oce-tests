@@ -1,0 +1,14 @@
+# Repository registration for rh-amarin/oce-tests on hyp0 (docs/fullsend-wiring.md).
+# hyp0 runs repository verification in enforce mode: it accepts only public
+# repositories, and imports a registration only after it is Verified through
+# .hypershell/registration.yaml on the default branch. No SecretSource: the
+# repository is public and the importer reads it anonymously.
+apiVersion: hypershell.redhat.io/v1
+kind: Repository
+metadata:
+  name: rh-amarin/oce-tests
+spec:
+  url: https://github.com/rh-amarin/oce-tests
+  provider: github
+  default_branch: main
+  import_path: .hypershell

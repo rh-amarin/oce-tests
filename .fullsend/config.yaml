@@ -1,0 +1,6 @@
+# fullsend per-repo configuration -- https://github.com/fullsend-ai/fullsend
+# oce-fixer is prepared for option A (hosted fullsend + Vertex) and not wired yet.
+version: "1"
+agents:
+    - name: oce-fixer
+      source: harness/oce-fixer.yaml

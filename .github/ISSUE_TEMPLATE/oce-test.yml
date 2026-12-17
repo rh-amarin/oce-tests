@@ -1,0 +1,31 @@
+name: OCE install test
+description: Install OCE on oce-test, test it, report here, then delete it.
+title: "OCE install test"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        After you open the issue, a person with write access adds the label `agent/oce-test`.
+        The run takes up to about 45 minutes. The result is posted here.
+        Leave every field empty to test the `latest` images.
+  - type: input
+    id: channel
+    attributes:
+      label: OCE image channel
+      description: Image tag, for example latest or stable. Default latest.
+      placeholder: latest
+  - type: input
+    id: commit
+    attributes:
+      label: OCE commit
+      description: Test one OCE commit (7-40 hex characters). Leave empty to use the channel.
+  - type: input
+    id: envoy
+    attributes:
+      label: Envoy version
+      description: latest or vX.Y.Z. Empty = the version OCE pins.
+  - type: input
+    id: users
+    attributes:
+      label: SSO users
+      description: Emails to pre-authorize for SSO sign-in, space separated. At most 10.

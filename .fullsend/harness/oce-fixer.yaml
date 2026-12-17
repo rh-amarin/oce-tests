@@ -1,0 +1,29 @@
+---
+# oce-fixer harness: option A of docs/plan-fullsend-agent.md (C6).
+# NOT WIRED YET. The workflow uses scripts/fixer-claude.sh (option C) until the
+# hyp0 Keycloak federation and AWS trust for this repository exist.
+# Copy of the hypershell pattern (.fullsend/harness/update-openshell.yaml).
+agent: agents/oce-fixer.md
+description: Diagnose one failed OCE install step; propose a minimal script fix and a finding
+role: coder
+slug: oce-fixer
+image: quay.io/redhat-user-workloads/hcm-eng-prod-tenant/hypershell-main/hypershell-fullsend-sandbox-main@sha256:6a92df84ae928bcead3e855ed9be2761989279cfc6a1dfba8103ff83c38b2f1e
+policy: policies/base.yaml
+# Vertex only. No GitHub, no package registries, no cluster: the fixer edits
+# files and the controller does everything else.
+providers:
+  - vertex-ai
+model: claude-opus-5-5
+effort: medium
+schema: schemas/oce-fixer-result.schema.json
+timeout_minutes: 10
+env:
+  sandbox:
+    CLAUDE_CODE_USE_VERTEX: "1"
+    ANTHROPIC_VERTEX_PROJECT_ID: ${ANTHROPIC_VERTEX_PROJECT_ID}
+    CLOUD_ML_REGION: ${CLOUD_ML_REGION}
+host_files:
+  - src: ${OCE_FIX_DIR}/input
+    dest: /sandbox/input
+# Called by the controller, never by an issue event directly.
+trigger: "false"

@@ -56,3 +56,18 @@ Main options:
   host as TLS name, but HyperShell routes by that name. The `openclaw` harness
   avoids the check and passes end to end.
 - Older OCE commits (before `e4d5307a`) lack Helm values the script needs.
+
+## Automatic runs (GitHub Actions)
+
+An issue can start a full test run:
+
+1. Open an issue with the "OCE install test" form.
+2. The repository owner adds the label `agent/oce-test`.
+3. The run installs OCE with the prefix `fs<issue>`, posts the report on the
+   issue, and always deletes the install.
+
+The controller (`scripts/run-oce-test.sh`) allows 3 rounds and 30 minutes.
+A fixer can repair the scripts between rounds; its changes always come as a
+pull request. Setup: `docs/setup-credentials.md`. Design:
+`docs/plan-fullsend-agent.md`. Tests without a cluster: `bash tests/run.sh`.
+The run logs of this public repository are public; secrets are masked.

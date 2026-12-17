@@ -1,0 +1,38 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Tests (T1-T5, no cluster)
+        run: bash tests/run.sh
+      - name: shellcheck
+        run: shellcheck -S error scripts/*.sh install-oce.sh keycloak.sh tests/*.sh
+      - name: ASCII hyphens only (no em dash)
+        run: |
+          if git grep -nI $'\xe2\x80\x94' -- . ; then echo "::error::em dash found"; exit 1; fi
+      - name: Secret scan of the change
+        run: |
+          set -euo pipefail
+          base=${{ github.event.pull_request.base.sha || 'HEAD~1' }}
+          # Added lines only, strong patterns only (JWT, PEM, GitHub tokens).
+          git diff "$base" -- . ':!tests/' | grep '^+' > /tmp/raw.diff || true
+          OCE_REDACT_STRONG_ONLY=1 python3 -I scripts/redact.py < /tmp/raw.diff > /tmp/redacted.diff
+          # Any difference means the redactor found a secret-shaped value in the change.
+          if ! cmp -s /tmp/raw.diff /tmp/redacted.diff; then
+            diff /tmp/raw.diff /tmp/redacted.diff | grep '^>' | head -20
+            echo "::error::secret-shaped text in the change"; exit 1
+          fi
