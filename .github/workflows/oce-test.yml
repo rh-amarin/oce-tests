@@ -81,9 +81,8 @@ jobs:
     environment: oce-test
     permissions:
       contents: read
-      issues: read
-      id-token: write # GitHub OIDC: CI token broker on hyp0 (fixer gateway)
       issues: write # the status comment (scripts/status-comment.sh)
+      id-token: write # GitHub OIDC: CI token broker on hyp0 (fixer gateway)
     # One install at a time on oce-test. An active run always finishes.
     concurrency:
       group: oce-test
