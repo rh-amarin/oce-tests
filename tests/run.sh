@@ -184,6 +184,28 @@ OCE_FIX_DIR=$F/fix2 FULLSEND_VALIDATED_ITERATION_DIR=$F/out2 bash "$ROOT/.fullse
 check "T12 post-script: works when the variable names the output directory" test -s "$F/fix2/out/result.json"
 check "T12 schema: patch is required" sh -c "jq -e '.required | index(\"patch\")' '$ROOT/.fullsend/schemas/oce-fixer-result.schema.json' >/dev/null"
 
+# T13: the fixer run summary is read from fullsend's output.
+F=$TMP/t13; mkdir -p "$F/out"
+cat > "$F/fullsend.out" <<'OUT'
+  ✓ Agent exited with code 0 (30.5s)
+##[notice]Runtime: claude · Model: claude-opus-5-5 · Effort: medium · Cost: $0.40
+  ! Sanitized 1 finding(s) in output files
+    Agent exit code: 0
+    Trace ID: 83553c7e-9961-43bb-9596-29fa6250aab1
+    Validation: passed
+OUT
+( D=$F; fullsend() { echo "fullsend v0.55.0"; }
+  eval "$(sed -n '/^run_summary()/,/^}/p' "$ROOT/scripts/fixer-fullsend.sh")"
+  run_summary oce-fix-1-1 0 75 )
+check "T13 run summary: model, effort, cost, agent time" sh -c "jq -e '.model==\"claude-opus-5-5\" and .effort==\"medium\" and .cost==\"\$0.40\" and .agent_time==\"30.5s\" and .validation==\"passed\" and .seconds==75' '$F/out/run.json' >/dev/null"
+W13=$TMP/w13; mkdir -p "$W13"; echo '{"result":"PASS","reason":"passed in round 2","prefix":"fs1","rounds":2,"max_rounds":3,"seconds":600,"deadline_seconds":1800,"failed_step":""}' > "$W13/state.json"
+jq -c '{round:1} + .' "$F/out/run.json" > "$W13/fixer-runs.jsonl"
+echo '{"round":1,"applied":true,"cause":"script","summary":"s","fix":"f"}' > "$W13/fixes.jsonl"
+mkdir -p "$F/gw"; echo oce-fix-1-1 > "$F/gw/name"; echo 95 > "$F/gw/ready"
+OCE_GW_DIR=$F/gw bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t13.md"
+check "T13 report: fixer runs table" grep -q '| 1 | claude-opus-5-5 | medium | 30.5s | 75s | \$0.40 | passed | patch applied |' "$TMP/t13.md"
+check "T13 report: gateway line" grep -q 'oce-fix-1-1. on hyp0 was ready after 95 s' "$TMP/t13.md"
+
 echo
 echo "$pass passed, $failn failed"
 [ "$failn" = 0 ]
