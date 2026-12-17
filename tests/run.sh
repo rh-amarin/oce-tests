@@ -242,6 +242,11 @@ check "T15 status: first call posts a comment" grep -q -- '-X POST repos/o/r/iss
 check "T15 status: second call edits the same comment" grep -q -- '-X PATCH repos/o/r/issues/comments/42' "$GH_LOG"
 unset GH_LOG
 
+# T16: the parts of the agent step are in the report.
+mkdir -p "$W13/run-dir/run"; printf 'provision request\t2\ndeployment ready and network\t180\nfirst answer (EnMaaS)\t30\n' > "$W13/run-dir/run/agent-parts.tsv"
+bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t16.md"
+check "T16 report: agent step parts" grep -q '| deployment ready and network | 180 |' "$TMP/t16.md"
+
 echo
 echo "$pass passed, $failn failed"
 [ "$failn" = 0 ]

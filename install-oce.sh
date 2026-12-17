@@ -1050,6 +1050,9 @@ stage_agent() {
   # Our own network step instead of OCE's cross-cluster helper (it needs an OpenShell namespace here).
   deployment_network() { local_deployment_network; }
   deployment_preflight() { return 0; }
+  # Time each part of this step, for the report (run/agent-parts.tsv: part, seconds).
+  local parts="$RUN_DIR/run/agent-parts.tsv" t0 deploy_s=0 t1
+  mkdir -p "$RUN_DIR/run"; : > "$parts"; t0=$(date +%s)
   if [ ! -e "$RUN_DIR/agent-provision-request.json" ]; then
     request_id=req_$(python3 -c 'import uuid; print(uuid.uuid4())')
     if [ "${AGENT_HARNESS:-openclaw}" = openclaw ]; then
@@ -1085,6 +1088,7 @@ JQ
     mv "$RUN_DIR/agent-provision.tmp" "$RUN_DIR/agent-provision.json"
   fi
   work=$(jq -er '.data.provisioning.workId' "$RUN_DIR/agent-provision.json")
+  printf 'provision request\t%s\n' "$(( $(date +%s) - t0 ))" >> "$parts"; t0=$(date +%s)
   local attempt
   for attempt in $(seq 1 120); do
     request GET "$base/agents/provision/$work" > "$RUN_DIR/agent-provision-status.json"
@@ -1094,17 +1098,23 @@ JQ
     revision=$(jq -r '.data.revisionId // empty' "$RUN_DIR/agent-provision-status.json")
     if [ -n "$agent" ] && [ -n "$revision" ] && [ "$network_revision" != "$revision" ]; then
       export agent
+      t1=$(date +%s)
       wait_deployment "$revision"
+      deploy_s=$(( deploy_s + $(date +%s) - t1 ))
       network_revision=$revision
     fi
     [ "$status" = succeeded ] && [ -n "$network_revision" ] && break
     sleep 3
   done
+  printf 'provisioning status checks\t%s\n' "$(( $(date +%s) - t0 - deploy_s ))" >> "$parts"
+  printf 'deployment ready and network\t%s\n' "$deploy_s" >> "$parts"
   printf '%s\n' "$agent" > "$RUN_DIR/agent-id"
   say "agent $agent deployed; asking it one question"
   printf '%s\n' 'Reply with OCE_READY.' > "$RUN_DIR/agent-prompt"
   export OCC_TEST=1
+  t0=$(date +%s)
   turn "$RUN_DIR/agent-prompt" > "$RUN_DIR/agent-result.json"
+  printf 'first answer (EnMaaS)\t%s\n' "$(( $(date +%s) - t0 ))" >> "$parts"
   jq -e '.outcome.status=="ok" and (.outcome.terminalReply.text|contains("OCE_READY"))' "$RUN_DIR/agent-result.json" >/dev/null &&
     say "agent answered OCE_READY" || { jq -c . "$RUN_DIR/agent-result.json" | cut -c1-600; die "agent did not answer OCE_READY"; }
 }

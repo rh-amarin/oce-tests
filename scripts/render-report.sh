@@ -57,6 +57,16 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     echo "|------|--------|---------|"
     awk -F'\t' '{printf "| %s | %s | %s |\n", $1, $2, $3}' "$STEPS"
   fi
+  # Parts of the agent step (the slowest step), from its last attempt.
+  PARTS=$W/run-dir/run/agent-parts.tsv
+  if [ -s "$PARTS" ]; then
+    echo
+    echo "Parts of the \`agent\` step (last attempt):"
+    echo
+    echo "| Part | Seconds |"
+    echo "|------|---------|"
+    awk -F'\t' '{printf "| %s | %s |\n", $1, $2}' "$PARTS"
+  fi
   if [ -s "$W/fixes.jsonl" ]; then
     echo
     echo "### Fixes tried by the agent"
