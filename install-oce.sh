@@ -13,6 +13,7 @@
 # Stages (run one at a time, or `all`, which stops before `install`):
 #   images    resolve the OCE image pair for a channel; fetch the matching source; build occ
 #   postgres  create Postgres (in-cluster) and the OCE database roles, secrets, namespace
+#   keycloak  (optional) create this install's OIDC sign-in client in Keycloak; before install (see the section)
 #   render    render installation.json and values.json; no cluster writes
 #   install   run `occ installation install` and wait for the API
 #   worker    pin the trusted Envoy addresses and start the OCE worker (OCE's own helpers)
@@ -665,7 +666,7 @@ stage_console() {
   operator_session
   local sub host cidrs
   sub=$(k get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}')
-  host=${OCE_CONSOLE_HOST:-console.$sub}
+  host=$(console_host)
   case "$host" in *".$sub") ;; *) die "host must end in .$sub";; esac
   cidrs=$(k -n openshift-ingress get pods -l ingresscontroller.operator.openshift.io/deployment-ingresscontroller=default \
     -o json | jq -c '[.items[].status.podIP | select(.!=null) | .+"/32"]')
@@ -753,6 +754,166 @@ YAML
     spec:{host:$host,to:{kind:"Service",name:$svc,weight:100},port:{targetPort:10443},
       tls:{termination:"passthrough",insecureEdgeTerminationPolicy:"Redirect"},wildcardPolicy:"None"}}' | k apply -f - >/dev/null
   say "callback host: https://$host"
+}
+
+# ---- keycloak: the OCE sign-in client (runs before install) -------------------------------
+# Creates (or updates) one confidential OIDC client in a Keycloak realm for this install, with the
+# redirect URI of this install's console, and keeps its secret in $RUN_DIR/keycloak/ and in the Secret
+# occ-oidc-login of $NS. `uninstall keycloak` (and `uninstall all`) delete the client again.
+# It does NOT switch OCE sign-in on: that needs the recovery administrator's user ID, which exists only
+# after install (OCE: docs/guides/deploy/oidc-sign-in.md). Facts for that step are in keycloak/oidc.json.
+# UNVERIFIED against a live Keycloak: written from the Keycloak registration and admin REST docs.
+#
+# Inputs (environment). Secrets are FILES, never values:
+#   KEYCLOAK_URL                  https://login.example.com   (needed; `run` includes the step only when set)
+#   KEYCLOAK_REALM                realm that holds the client (needed)
+#   KEYCLOAK_CLIENT_ID            default <cluster>[-<prefix>], for example oce-test-t3
+#   KEYCLOAK_CLIENT_SCOPES        default "basic email profile"
+#   OCE_CONSOLE_HOST              default [<prefix>-]console.<ingress domain>
+# Credentials, one of two. Neither is a Keycloak administrator:
+#   KEYCLOAK_INITIAL_ACCESS_TOKEN or ..._FILE   a realm "initial access token" (Realm settings > Client registration).
+#                                        It can only register clients; each client gets its own token.
+#   KEYCLOAK_SERVICE_CLIENT_ID + KEYCLOAK_SERVICE_CLIENT_SECRET_FILE
+#                                        a confidential client of the SAME realm with service accounts on and
+#                                        only the realm-management role manage-clients.
+console_host() {
+  local sub label=console
+  sub=$(k get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}')
+  [ "$OCE_PREFIX" = oce ] || label=$OCE_PREFIX-console
+  printf '%s' "${OCE_CONSOLE_HOST:-$label.$sub}"
+}
+kc_secret_from() { # kc_secret_from FILE: print the first line; refuse characters curl's config syntax would mangle
+  local v; [ -s "$1" ] || die "credential file $1 is missing or empty"
+  v=$(head -1 "$1" | tr -d '\r\n')
+  case "$v" in *'"'*|*'\'*) die "$1 holds a quote or backslash; use a different secret";; esac
+  printf '%s' "$v"
+}
+# kc_call METHOD URL BEARER [BODYFILE]: response body to $RUN_DIR/keycloak/response.json, HTTP status on stdout.
+# The bearer token goes through curl's config on stdin, so it never shows up in the process list.
+kc_call() {
+  local method=$1 url=$2 bearer=$3 body=${4:-} out="$RUN_DIR/keycloak/response.json" code
+  if [ -n "$body" ]; then
+    code=$(printf 'header = "Authorization: Bearer %s"\n' "$bearer" | curl -sS -m 30 -K - -X "$method" \
+      -H 'Content-Type: application/json' --data-binary "@$body" -o "$out" -w '%{http_code}' "$url") || die "cannot reach $url"
+  else
+    code=$(printf 'header = "Authorization: Bearer %s"\n' "$bearer" | curl -sS -m 30 -K - -X "$method" \
+      -o "$out" -w '%{http_code}' "$url") || die "cannot reach $url"
+  fi
+  printf '%s' "$code"
+}
+# Service-account token for the admin REST API of the realm.
+kc_service_token() { # kc_service_token URL REALM
+  local sec tok
+  sec=$(kc_secret_from "${KEYCLOAK_SERVICE_CLIENT_SECRET_FILE:?Set KEYCLOAK_SERVICE_CLIENT_SECRET_FILE}")
+  tok=$(printf 'data-urlencode = "client_secret=%s"\n' "$sec" | curl -sS -m 30 -K - -d grant_type=client_credentials \
+    --data-urlencode "client_id=${KEYCLOAK_SERVICE_CLIENT_ID:?Set KEYCLOAK_SERVICE_CLIENT_ID}" \
+    "$1/realms/$2/protocol/openid-connect/token" | jq -r '.access_token // empty') || true
+  [ -n "$tok" ] || die "no token from $1 realm $2 for service client $KEYCLOAK_SERVICE_CLIENT_ID (wrong id, secret or realm?)"
+  printf '%s' "$tok"
+}
+kc_fail() { # kc_fail WHAT CODE: print Keycloak's error text only (never a token) and stop
+  die "$1 failed: HTTP $2 $(jq -r '.errorMessage // .error_description // .error // empty' "$RUN_DIR/keycloak/response.json" 2>/dev/null | head -c 300)"
+}
+
+stage_keycloak() {
+  preflight
+  : "${KEYCLOAK_URL:?Set KEYCLOAK_URL (https://...)}"; : "${KEYCLOAK_REALM:?Set KEYCLOAK_REALM}"
+  case "$KEYCLOAK_URL" in https://*) ;; *) die "KEYCLOAK_URL must start with https://";; esac
+  local url=${KEYCLOAK_URL%/} realm=$KEYCLOAK_REALM kd="$RUN_DIR/keycloak" mode cid host redirect scopes
+  mkdir -p "$kd"; chmod 700 "$kd"
+  if [ -n "${KEYCLOAK_INITIAL_ACCESS_TOKEN_FILE:-}" ] || [ -n "${KEYCLOAK_INITIAL_ACCESS_TOKEN:-}" ]; then mode=registration
+  elif [ -n "${KEYCLOAK_SERVICE_CLIENT_ID:-}" ]; then mode=admin
+  else die "set KEYCLOAK_INITIAL_ACCESS_TOKEN (or _FILE), or KEYCLOAK_SERVICE_CLIENT_ID and KEYCLOAK_SERVICE_CLIENT_SECRET_FILE"; fi
+  cid=${KEYCLOAK_CLIENT_ID:-$CLUSTER_NAME}
+  [ "$OCE_PREFIX" = oce ] || cid=${KEYCLOAK_CLIENT_ID:-$CLUSTER_NAME-$OCE_PREFIX}
+  host=$(console_host)
+  redirect="https://$host/api/auth/providers/oidc/callback"
+  scopes=$(jq -nc --arg s "${KEYCLOAK_CLIENT_SCOPES:-basic email profile}" '$s|split(" ")|map(select(.!=""))')
+  # One client per install. Settings follow OCE's Keycloak guide: confidential, authorization code only,
+  # PKCE S256, no implicit or password grants, no front-channel logout, no web origins.
+  jq -n --arg id "$cid" --arg name "OCE $CLUSTER_NAME ($OCE_PREFIX)" --arg uri "$redirect" --argjson scopes "$scopes" '{
+      clientId:$id, name:$name, description:"Created by install-oce.sh; deleted by its uninstall.",
+      enabled:true, protocol:"openid-connect", publicClient:false, clientAuthenticatorType:"client-secret",
+      standardFlowEnabled:true, implicitFlowEnabled:false, directAccessGrantsEnabled:false, serviceAccountsEnabled:false,
+      frontchannelLogout:false, fullScopeAllowed:false, redirectUris:[$uri], webOrigins:[],
+      defaultClientScopes:$scopes,
+      attributes:{"pkce.code.challenge.method":"S256","backchannel.logout.session.required":"false",
+                  "oauth2.device.authorization.grant.enabled":"false","standard.token.exchange.enabled":"false"}}' > "$kd/request.json"
+
+  local code uuid=""
+  if [ "$mode" = registration ]; then
+    local iat reg="$url/realms/$realm/clients-registrations/default"
+    if [ -s "$kd/registration-token" ]; then
+      code=$(kc_call PUT "$reg/$cid" "$(cat "$kd/registration-token")" "$kd/request.json")
+      [ "$code" = 200 ] || kc_fail "updating client $cid" "$code"
+      say "updated Keycloak client $cid"
+    else
+      if [ -n "${KEYCLOAK_INITIAL_ACCESS_TOKEN:-}" ]; then iat=$KEYCLOAK_INITIAL_ACCESS_TOKEN; else iat=$(kc_secret_from "$KEYCLOAK_INITIAL_ACCESS_TOKEN_FILE"); fi
+      code=$(kc_call POST "$reg" "$iat" "$kd/request.json")
+      case "$code" in
+        201) ;;
+        409) die "client $cid already exists in realm $realm and this install holds no registration token: delete it in Keycloak or set KEYCLOAK_CLIENT_ID to a new name";;
+        *) kc_fail "registering client $cid" "$code";;
+      esac
+      jq -er .registrationAccessToken "$kd/response.json" | tr -d '\n' > "$kd/registration-token"
+      jq -er .secret "$kd/response.json" | tr -d '\n' > "$kd/client-secret"
+      say "registered Keycloak client $cid"
+    fi
+  else
+    local tok adm="$url/admin/realms/$realm/clients"
+    tok=$(kc_service_token "$url" "$realm")
+    code=$(kc_call GET "$adm?clientId=$cid" "$tok"); [ "$code" = 200 ] || kc_fail "looking up client $cid" "$code"
+    uuid=$(jq -r --arg c "$cid" '[.[]|select(.clientId==$c)][0].id // empty' "$kd/response.json")
+    if [ -n "$uuid" ]; then
+      jq --arg id "$uuid" '. + {id:$id}' "$kd/request.json" > "$kd/request.upd.json"
+      code=$(kc_call PUT "$adm/$uuid" "$tok" "$kd/request.upd.json"); rm -f "$kd/request.upd.json"
+      [ "$code" = 204 ] || kc_fail "updating client $cid" "$code"
+      say "updated Keycloak client $cid"
+    else
+      code=$(kc_call POST "$adm" "$tok" "$kd/request.json"); [ "$code" = 201 ] || kc_fail "creating client $cid" "$code"
+      code=$(kc_call GET "$adm?clientId=$cid" "$tok"); [ "$code" = 200 ] || kc_fail "looking up client $cid" "$code"
+      uuid=$(jq -er --arg c "$cid" '[.[]|select(.clientId==$c)][0].id' "$kd/response.json")
+      say "created Keycloak client $cid"
+    fi
+    code=$(kc_call GET "$adm/$uuid/client-secret" "$tok"); [ "$code" = 200 ] || kc_fail "reading the secret of $cid" "$code"
+    jq -er .value "$kd/response.json" | tr -d '\n' > "$kd/client-secret"
+  fi
+  [ -s "$kd/client-secret" ] || die "Keycloak returned no secret for $cid"
+  printf '%s' "$cid" > "$kd/client-id"
+  rm -f "$kd/response.json" "$kd/request.json"
+  jq -n --arg mode "$mode" --arg url "$url" --arg realm "$realm" --arg cid "$cid" --arg uuid "$uuid" '{mode:$mode,url:$url,realm:$realm,clientId:$cid,uuid:$uuid}' > "$kd/client.json"
+  local iss="$url/realms/$realm"
+  jq -n --arg iss "$iss" --arg cid "$cid" --arg host "$host" --arg redirect "$redirect" '{
+      issuer:$iss, authorizationUrl:($iss+"/protocol/openid-connect/auth"), tokenUrl:($iss+"/protocol/openid-connect/token"),
+      jwksUrl:($iss+"/protocol/openid-connect/certs"), clientId:$cid, consoleHost:$host, redirectUri:$redirect,
+      secretName:"occ-oidc-login", clientIdKey:"client-id", clientSecretKey:"client-secret"}' > "$kd/oidc.json"
+  if k get ns "$NS" >/dev/null 2>&1; then
+    k -n "$NS" create secret generic occ-oidc-login --from-file=client-id="$kd/client-id" \
+      --from-file=client-secret="$kd/client-secret" --dry-run=client -o yaml | k apply -f - >/dev/null
+    say "secret occ-oidc-login written to $NS"
+  else
+    say "namespace $NS does not exist yet: run the postgres stage, then this one again to create the Secret"
+  fi
+  say "client $cid: redirect $redirect (settings for OCE in $kd/oidc.json; secret in $kd/client-secret)"
+}
+
+uninstall_keycloak() {
+  local kd="$RUN_DIR/keycloak" st="$RUN_DIR/keycloak/client.json" mode url realm cid uuid code tok
+  [ -s "$st" ] || { say "no Keycloak client recorded for $RELEASE"; return 0; }
+  mode=$(jq -r .mode "$st"); url=$(jq -r .url "$st"); realm=$(jq -r .realm "$st"); cid=$(jq -r .clientId "$st"); uuid=$(jq -r .uuid "$st")
+  say "deleting Keycloak client $cid (realm $realm)"
+  if [ "$mode" = registration ]; then
+    code=$(kc_call DELETE "$url/realms/$realm/clients-registrations/default/$cid" "$(cat "$kd/registration-token")")
+  else
+    tok=$(kc_service_token "$url" "$realm")
+    code=$(kc_call DELETE "$url/admin/realms/$realm/clients/$uuid" "$tok")
+  fi
+  case "$code" in
+    204|404) ;;
+    *) die "could not delete client $cid (HTTP $code); nothing else was removed. Fix access and retry, or delete it by hand and remove $kd" ;;
+  esac
+  k -n "$NS" delete secret occ-oidc-login --ignore-not-found >/dev/null 2>&1 || true
+  rm -rf "$kd"
 }
 
 # ---- agent: provision a Codex Agent (EnMaaS gpt model) and ask it one question ---------------
@@ -949,9 +1110,11 @@ stage_uninstall() {
   [ "${CONFIRM:-}" = "yes" ] || die "set CONFIRM=yes to uninstall"
   case "${1:-}" in
     oce) uninstall_oce ;;
+    keycloak) uninstall_keycloak ;;
     postgres) uninstall_postgres ;;
     bridge) k delete namespace "$BRIDGE_NS" --ignore-not-found --wait=true >/dev/null ;;
     all)
+      uninstall_keycloak   # first: if Keycloak cannot be reached, nothing else is removed
       uninstall_oce; uninstall_postgres
       k delete namespace "$BRIDGE_NS" --ignore-not-found --wait=true >/dev/null
       k delete namespace "$NS" --ignore-not-found --wait=true >/dev/null
@@ -967,7 +1130,7 @@ stage_uninstall() {
         for n in $(k get nodes -o name); do k label "$n" oce-role- >/dev/null 2>&1 || true; done
       fi
       rm -rf "$RUN_DIR" ;;
-    *) die "usage: CONFIRM=yes $0 uninstall oce|postgres|bridge|all" ;;
+    *) die "usage: CONFIRM=yes $0 uninstall oce|postgres|keycloak|bridge|all" ;;
   esac
 }
 
@@ -1015,7 +1178,9 @@ stage_run() {
   # Agent names must be new on each run: the sandbox name derives from the agent.
   export AGENT_NAME=${AGENT_NAME:-oc-$(date +%m%d%H%M%S)}
   rm -f "$RUN_DIR"/agent-provision*.json "$RUN_DIR/agent-id" "$RUN_DIR/agent-result.json"
-  for st in images postgres callback-prepare render install worker tenant model callback bridge harness agent; do
+  local steps="images postgres callback-prepare render install worker tenant model callback bridge harness agent"
+  [ -z "${KEYCLOAK_URL:-}" ] || steps=${steps/postgres/postgres keycloak}
+  for st in $steps; do
     [ "${skipping:-}" != yes ] || { [ "$st" = "$FROM" ] && skipping=no || continue; }
     run_step "$st" "$self" "$st" || { rc=1; break; }
   done
@@ -1114,6 +1279,7 @@ case "${1:-}" in
   console)  stage_console ;;
   bridge) stage_bridge ;;
   harness) stage_harness ;;
+  keycloak) stage_keycloak ;;
   chat) stage_chat ;;
   model)    stage_model ;;
   tenant)   stage_tenant ;;

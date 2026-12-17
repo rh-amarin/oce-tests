@@ -342,3 +342,15 @@ Open: set AGENT_HARNESS default; run the full `run` mode with it; test the defau
 - `uninstall all` tested on `t3` and `t4`: namespaces, Postgres, bridge, routes, Helm release and local state all gone; `t2` and `oce` untouched.
 - Admin email in tests: `hypershell-oce@example.com`.
 - Another process was running `t2` runs at the same time (script copy under /private/tmp/claude-501); it was left alone.
+
+### 2026-12-17: Keycloak client step
+
+`install-oce.sh keycloak` creates one OIDC client per install (redirect URI = that install's console
+callback) before `install`, keeps the secret in `$RUN_DIR/keycloak/` and in the Secret `occ-oidc-login`,
+and `uninstall keycloak|all` deletes it. `run` includes the step when `KEYCLOAK_URL` is set.
+Credentials are files, and neither is a Keycloak administrator: a realm initial access token
+(`KEYCLOAK_INITIAL_ACCESS_TOKEN_FILE`), or a same-realm service client with only `manage-clients`
+(`KEYCLOAK_SERVICE_CLIENT_ID` + `KEYCLOAK_SERVICE_CLIENT_SECRET_FILE`). Tested only against a local fake
+Keycloak. Not done: turning OIDC sign-in on in OCE (needs the recovery administrator's user ID after install).
+
+Helper: `keycloak-initial-token.sh` creates the initial access token from admin credentials in the environment and prints only the token on standard output.
