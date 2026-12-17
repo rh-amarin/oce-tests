@@ -69,22 +69,30 @@ gcloud iam service-accounts keys create /dev/stdout --project "$PROJECT" \
 4. If you lack IAM rights in that project, ask its owner for the key, or use
    your own project with the model enabled.
 
-## Step 5. Workflow changes (code)
+## Step 5. Workflow changes (done)
 
-1. Copy from `openshift-online/hypershell`: `keyless-exchange.sh`,
-   `hosted-install.sh` (pinned fullsend, openshell, hsctl with signature check),
-   `vertex_provider.py`, and the gateway login helper.
-2. On the first failed round only (lazy, to save cost):
-   1. GitHub OIDC token, exchanged at the hyp0 CI token broker as `oce-fixer`.
-   2. `hsctl apply` a Gateway `oce-fix-<run>`, mint its admin service account,
-      `openshell` login.
-   3. Create the `google-cloud` provider from `OCE_VERTEX_SA_KEY`.
-3. Each fixer call becomes `fullsend run oce-fixer` with the fixer input mounted
-   through `host_files`. The fixer returns its patch inside the result JSON,
-   because the sandbox's files do not come back to the runner. Extend
-   `oce-fixer-result.schema.json` with a `patch` field.
-4. Always delete the gateway at the end (`if: always()`).
-5. Workflow permissions: add `id-token: write` to the run job.
+1. Copied from `openshift-online/hypershell` into `scripts/hosted/` (see
+   `scripts/hosted/COPIED_FROM`): `keyless-exchange.sh`, `hosted-install.sh`,
+   `install-openshell.sh`, `vertex_provider.py`, and `gateway_login.py` (a
+   standalone copy of `hosted_dispatch.py gateway-login`).
+2. The gateway starts in the background at the start of the run, not on the
+   first failure. Making it takes about 5 minutes; waiting that long after a
+   failure would use most of the 30-minute limit. `scripts/hosted/gateway-up.sh`:
+   1. GitHub OIDC token, exchanged at the hyp0 Keycloak as `oce-fixer`.
+   2. `hsctl apply` a Gateway `oce-fix-<run>-<attempt>`, mint its admin
+      service account, log `openshell` in.
+   3. Load `OCE_VERTEX_SA_KEY` into the gateway's `google-cloud` provider.
+3. Each fixer call is `scripts/fixer-fullsend.sh`, which runs
+   `fullsend run oce-fixer`. The failure data is mounted with `host_files`. The
+   agent puts its `git diff` in the `patch` field of its result, because the
+   sandbox's files do not come back. The post-script
+   `.fullsend/scripts/post-oce-fixer.sh` splits it into `result.json` and
+   `patch.diff`. The controller guards the patch as before.
+4. `scripts/hosted/gateway-down.sh` deletes the gateway in an `if: always()` step.
+5. The run job has `id-token: write`.
+6. Turn it on with the variable `OCE_FIXER_ENABLED=true`. Optional variables:
+   `OCE_OPENSHELL_VERSION`, `FLEET_API_URL`, `FLEET_KEYCLOAK_URL`, `FLEET_REALM`,
+   `FLEET_AUDIENCE` (defaults: hyp0).
 
 ## Test
 

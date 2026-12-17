@@ -1,0 +1,5 @@
+Copied from openshift-online/hypershell at 19261e44d:
+  .hypershell/execute-sdlc/{keyless-exchange.sh,vertex_provider.py,hosted-install.sh}
+  scripts/install-openshell.sh
+  .fullsend/{profiles/google-cloud.yaml,providers/hypershell-vertex.yaml,scripts/validate-output-schema.sh}
+Local edits: hosted-install.sh (openshell path, hsctl repo).

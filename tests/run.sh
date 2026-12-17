@@ -154,6 +154,19 @@ printf 'token %s and %s and eyJabcdefghij.eyJabcdefghij.abcdefghijkl\n' "$(cat "
   OCE_REDACT_FILES="$CAN:$TMP/sa.json" python3 -I "$ROOT/scripts/redact.py" > "$TMP/r.txt"
 check "T5 redact: file, JSON value and JWT removed" sh -c "! grep -qE 'CANARY|eyJ' '$TMP/r.txt'"
 
+# T12: the fullsend post-script splits the agent result into result.json and patch.diff.
+F=$TMP/t12; mkdir -p "$F/iter/output" "$F/fix"
+jq -n '{cause:"script", summary:"s", fix:"f", fresh:true,
+  patch:"diff --git a/install-oce.sh b/install-oce.sh\n--- a/install-oce.sh\n+++ b/install-oce.sh\n@@ -1 +1 @@\n-a\n+b"}' \
+  > "$F/iter/output/agent-result.json"
+OCE_FIX_DIR=$F/fix FULLSEND_VALIDATED_ITERATION_DIR=$F/iter bash "$ROOT/.fullsend/scripts/post-oce-fixer.sh" > /dev/null
+check "T12 post-script: result has no patch" sh -c "jq -e '(has(\"patch\")|not) and .fresh == true and .cause == \"script\"' '$F/fix/out/result.json' >/dev/null"
+check "T12 post-script: patch.diff ends with a newline" sh -c "tail -n1 '$F/fix/out/patch.diff' | grep -qx '+b'"
+jq '.patch = "  "' "$F/iter/output/agent-result.json" > "$F/x" && mv "$F/x" "$F/iter/output/agent-result.json"
+OCE_FIX_DIR=$F/fix FULLSEND_VALIDATED_ITERATION_DIR=$F/iter bash "$ROOT/.fullsend/scripts/post-oce-fixer.sh" > /dev/null
+check "T12 post-script: blank patch gives an empty patch.diff" test ! -s "$F/fix/out/patch.diff"
+check "T12 schema: patch is required" sh -c "jq -e '.required | index(\"patch\")' '$ROOT/.fullsend/schemas/oce-fixer-result.schema.json' >/dev/null"
+
 echo
 echo "$pass passed, $failn failed"
 [ "$failn" = 0 ]

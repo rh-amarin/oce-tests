@@ -109,18 +109,19 @@ Secrets: `OCE_AGENT_APP_ID`, `OCE_AGENT_APP_KEY`. Optional: `OCE_SOURCE_TOKEN`.
 
 ## 6. Model access for the fixer
 
-Start with option C. Move to A or B later (docs/plan-fullsend-agent.md, C6).
+The fixer runs through hosted fullsend on a throwaway hyp0 gateway (option A).
+The steps are in `docs/fullsend-wiring.md`. In short:
 
-Option C (now): secret `OCE_FIXER_ANTHROPIC_API_KEY`.
+1. hyp0 imports the PlatformServiceAccount `oce-fixer` from `.hypershell/`.
+2. Secret `OCE_VERTEX_SA_KEY` (Vertex service-account key) and variables
+   `OCE_VERTEX_PROJECT_ID`, `OCE_VERTEX_REGION`.
+3. Set the variable `OCE_FIXER_ENABLED=true`.
 
-1. Create an API key in a workspace with a monthly spend limit.
-2. Store it as the secret. Set the variable `OCE_FIXER_ENABLED=true`.
-3. The fixer runs Claude Code with file tools only. It gets this key and the redacted log. It gets no install secret.
+The key goes only to the gateway's provider. The sandbox gets a placeholder
+token and the redacted log. It gets no install secret.
 
-Option A (hosted fullsend, later): needs the GitHub OIDC subject
-`repo:rh-amarin/oce-tests:environment:oce-test` trusted by the hyp0
-Keycloak `ci-federation` flow and by an AWS role, then `.fullsend/harness/oce-fixer.yaml`
-wired into the workflow. These are changes in the private deployment repositories.
+`scripts/fixer-claude.sh` (Claude Code on the runner with an API key) stays as a
+fallback for local runs: `OCE_FIXER_CMD="bash scripts/fixer-claude.sh"`.
 
 ## 7. First runs
 
