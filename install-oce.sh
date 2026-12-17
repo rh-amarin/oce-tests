@@ -13,6 +13,7 @@
 # Stages (run one at a time, or `all`, which stops before `install`):
 #   images    resolve the OCE image pair for a channel; fetch the matching source; build occ
 #   postgres  create Postgres (in-cluster) and the OCE database roles, secrets, namespace
+#   oidc      (optional, after install and console) switch on SSO sign-in with the keycloak client
 #   keycloak  (optional) create this install's OIDC sign-in client in Keycloak; before install (see the section)
 #   render    render installation.json and values.json; no cluster writes
 #   install   run `occ installation install` and wait for the API
@@ -658,6 +659,10 @@ stage_harness() {
 # ---- console (optional): public HTTPS host for the OCE console and API ---------------------
 # Edge-terminated OpenShift Route on the IBM ingress domain (the wildcard certificate covers it).
 # Sets auth.baseUrl to the public host and trusts the two router pods' X-Forwarded-For.
+# The Agent UI domain is the ingress domain itself, so an Agent host is agent-<hash>.<ingress domain>: ONE label,
+# which the IBM wildcard certificate covers. (agents.<domain> would make two labels and fail TLS.) The
+# agent-routes stage adds one Route per Agent. All installs on a cluster share this cookie scope, so use the
+# Agent UI from one install at a time in a browser.
 # OCE_CONSOLE_HOST overrides the default console.<ingress domain>. Anyone on the internet can
 # reach the sign-in page, so keep the admin password private.
 stage_console() {
@@ -671,7 +676,7 @@ stage_console() {
   cidrs=$(k -n openshift-ingress get pods -l ingresscontroller.operator.openshift.io/deployment-ingresscontroller=default \
     -o json | jq -c '[.items[].status.podIP | select(.!=null) | .+"/32"]')
   [ "$cidrs" != "[]" ] || die "no router pods found"
-  jq -n --arg host "$host" --arg sub "$sub" --argjson cidrs "$cidrs" '{host:$host,agents:("agents."+$sub),cidrs:$cidrs}' > "$RUN_DIR/console.json"
+  jq -n --arg host "$host" --arg sub "$sub" --argjson cidrs "$cidrs" '{host:$host,agents:$sub,cidrs:$cidrs}' > "$RUN_DIR/console.json"
   k -n "$NS" apply -f - <<YAML >/dev/null
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -773,7 +778,8 @@ YAML
 # Credentials, one of two. Neither is a Keycloak administrator:
 #   KEYCLOAK_INITIAL_ACCESS_TOKEN or ..._FILE   a realm "initial access token" (Realm settings > Client registration).
 #                                        It can only register clients; each client gets its own token.
-#   KEYCLOAK_SERVICE_CLIENT_ID + KEYCLOAK_SERVICE_CLIENT_SECRET_FILE
+#   KEYCLOAK_ADMIN_CLIENT_ID + KEYCLOAK_ADMIN_CLIENT_SECRET (the service account from keycloak.sh service-account create),
+#   or the older KEYCLOAK_SERVICE_CLIENT_ID + KEYCLOAK_SERVICE_CLIENT_SECRET_FILE
 #                                        a confidential client of the SAME realm with service accounts on and
 #                                        only the realm-management role manage-clients.
 console_host() {
@@ -804,11 +810,12 @@ kc_call() {
 # Service-account token for the admin REST API of the realm.
 kc_service_token() { # kc_service_token URL REALM
   local sec tok
-  sec=$(kc_secret_from "${KEYCLOAK_SERVICE_CLIENT_SECRET_FILE:?Set KEYCLOAK_SERVICE_CLIENT_SECRET_FILE}")
+  if [ -n "${KEYCLOAK_SERVICE_CLIENT_SECRET_FILE:-}" ]; then sec=$(kc_secret_from "$KEYCLOAK_SERVICE_CLIENT_SECRET_FILE")
+  else sec=${KEYCLOAK_ADMIN_CLIENT_SECRET:?Set KEYCLOAK_SERVICE_CLIENT_SECRET_FILE or KEYCLOAK_ADMIN_CLIENT_SECRET}; fi
   tok=$(printf 'data-urlencode = "client_secret=%s"\n' "$sec" | curl -sS -m 30 -K - -d grant_type=client_credentials \
-    --data-urlencode "client_id=${KEYCLOAK_SERVICE_CLIENT_ID:?Set KEYCLOAK_SERVICE_CLIENT_ID}" \
-    "$1/realms/$2/protocol/openid-connect/token" | jq -r '.access_token // empty') || true
-  [ -n "$tok" ] || die "no token from $1 realm $2 for service client $KEYCLOAK_SERVICE_CLIENT_ID (wrong id, secret or realm?)"
+    --data-urlencode "client_id=${KEYCLOAK_SERVICE_CLIENT_ID:-${KEYCLOAK_ADMIN_CLIENT_ID:-}}" \
+    "$1/realms/${KEYCLOAK_ADMIN_REALM:-master}/protocol/openid-connect/token" | jq -r '.access_token // empty') || true
+  [ -n "$tok" ] || die "no token from $1 realm $2 for service client ${KEYCLOAK_SERVICE_CLIENT_ID:-${KEYCLOAK_ADMIN_CLIENT_ID:-}} (wrong id, secret or realm?)"
   printf '%s' "$tok"
 }
 kc_fail() { # kc_fail WHAT CODE: print Keycloak's error text only (never a token) and stop
@@ -821,9 +828,11 @@ stage_keycloak() {
   case "$KEYCLOAK_URL" in https://*) ;; *) die "KEYCLOAK_URL must start with https://";; esac
   local url=${KEYCLOAK_URL%/} realm=$KEYCLOAK_REALM kd="$RUN_DIR/keycloak" mode cid host redirect scopes
   mkdir -p "$kd"; chmod 700 "$kd"
-  if [ -n "${KEYCLOAK_INITIAL_ACCESS_TOKEN_FILE:-}" ] || [ -n "${KEYCLOAK_INITIAL_ACCESS_TOKEN:-}" ]; then mode=registration
-  elif [ -n "${KEYCLOAK_SERVICE_CLIENT_ID:-}" ]; then mode=admin
-  else die "set KEYCLOAK_INITIAL_ACCESS_TOKEN (or _FILE), or KEYCLOAK_SERVICE_CLIENT_ID and KEYCLOAK_SERVICE_CLIENT_SECRET_FILE"; fi
+  # The service account from `keycloak.sh service-account create` (KEYCLOAK_ADMIN_CLIENT_ID/_SECRET) is preferred.
+  if [ -n "${KEYCLOAK_ADMIN_CLIENT_ID:-}" ] && [ -z "${KEYCLOAK_SERVICE_CLIENT_ID:-}" ]; then KEYCLOAK_SERVICE_CLIENT_ID=$KEYCLOAK_ADMIN_CLIENT_ID; fi
+  if [ -n "${KEYCLOAK_SERVICE_CLIENT_ID:-}" ]; then mode=admin
+  elif [ -n "${KEYCLOAK_INITIAL_ACCESS_TOKEN_FILE:-}" ] || [ -n "${KEYCLOAK_INITIAL_ACCESS_TOKEN:-}" ]; then mode=registration
+  else die "set KEYCLOAK_ADMIN_CLIENT_ID and KEYCLOAK_ADMIN_CLIENT_SECRET (keycloak.sh service-account create), or KEYCLOAK_INITIAL_ACCESS_TOKEN (keycloak.sh token)"; fi
   cid=${KEYCLOAK_CLIENT_ID:-$CLUSTER_NAME}
   [ "$OCE_PREFIX" = oce ] || cid=${KEYCLOAK_CLIENT_ID:-$CLUSTER_NAME-$OCE_PREFIX}
   host=$(console_host)
@@ -831,14 +840,17 @@ stage_keycloak() {
   scopes=$(jq -nc --arg s "${KEYCLOAK_CLIENT_SCOPES:-basic email profile}" '$s|split(" ")|map(select(.!=""))')
   # One client per install. Settings follow OCE's Keycloak guide: confidential, authorization code only,
   # PKCE S256, no implicit or password grants, no front-channel logout, no web origins.
-  jq -n --arg id "$cid" --arg name "OCE $CLUSTER_NAME ($OCE_PREFIX)" --arg uri "$redirect" --argjson scopes "$scopes" '{
+  # The attributes mark the client as ours, so keycloak.sh list and keycloak.sh delete can find it later.
+  jq -n --arg id "$cid" --arg name "OCE $CLUSTER_NAME ($OCE_PREFIX)" --arg uri "$redirect" --argjson scopes "$scopes" \
+      --arg cluster "$CLUSTER_NAME" --arg prefix "$OCE_PREFIX" --arg now "$(date +%s)" '{
       clientId:$id, name:$name, description:"Created by install-oce.sh; deleted by its uninstall.",
       enabled:true, protocol:"openid-connect", publicClient:false, clientAuthenticatorType:"client-secret",
       standardFlowEnabled:true, implicitFlowEnabled:false, directAccessGrantsEnabled:false, serviceAccountsEnabled:false,
       frontchannelLogout:false, fullScopeAllowed:false, redirectUris:[$uri], webOrigins:[],
       defaultClientScopes:$scopes,
       attributes:{"pkce.code.challenge.method":"S256","backchannel.logout.session.required":"false",
-                  "oauth2.device.authorization.grant.enabled":"false","standard.token.exchange.enabled":"false"}}' > "$kd/request.json"
+                  "oauth2.device.authorization.grant.enabled":"false","standard.token.exchange.enabled":"false",
+                  "managed-by":"install-oce","oce-cluster":$cluster,"oce-prefix":$prefix,"oce-touched-epoch":$now}}' > "$kd/request.json"
 
   local code uuid=""
   if [ "$mode" = registration ]; then
@@ -846,6 +858,12 @@ stage_keycloak() {
     if [ -s "$kd/registration-token" ]; then
       code=$(kc_call PUT "$reg/$cid" "$(cat "$kd/registration-token")" "$kd/request.json")
       [ "$code" = 200 ] || kc_fail "updating client $cid" "$code"
+      # Keycloak rotates the registration token on every update: keep the new one, or the client can no longer be changed or deleted.
+      # (Without rotation the response has none and the old token stays valid.)
+      if jq -e '.registrationAccessToken // empty' "$kd/response.json" >/dev/null 2>&1; then
+        jq -er .registrationAccessToken "$kd/response.json" | tr -d '\n' > "$kd/registration-token.new"
+        mv "$kd/registration-token.new" "$kd/registration-token"
+      fi
       say "updated Keycloak client $cid"
     else
       if [ -n "${KEYCLOAK_INITIAL_ACCESS_TOKEN:-}" ]; then iat=$KEYCLOAK_INITIAL_ACCESS_TOKEN; else iat=$(kc_secret_from "$KEYCLOAK_INITIAL_ACCESS_TOKEN_FILE"); fi
@@ -1094,6 +1112,7 @@ uninstall_oce() {
   k -n envoy-gateway-system delete route "$RELEASE-callback" --ignore-not-found >/dev/null 2>&1 || true
   k -n envoy-gateway-system delete networkpolicy "$RELEASE-callback-from-router" --ignore-not-found >/dev/null 2>&1 || true
   k -n "$NS" delete route oce-console --ignore-not-found >/dev/null 2>&1 || true
+  k -n "$NS" delete route -l oce-agent-ui=true --ignore-not-found >/dev/null 2>&1 || true
   for t in rolebinding secret pvc networkpolicy job pod; do
     k -n "$NS" delete $t --all --ignore-not-found >/dev/null 2>&1 || true
   done
@@ -1132,6 +1151,198 @@ stage_uninstall() {
       rm -rf "$RUN_DIR" ;;
     *) die "usage: CONFIRM=yes $0 uninstall oce|postgres|keycloak|bridge|all" ;;
   esac
+}
+
+# ---- oidc: switch on single sign-on for the console (after install and console) ------------
+# Uses the client from the keycloak stage. OCE needs the user ID of its local recovery administrator
+# (the install's password administrator), so this can only run after install: it signs in with the
+# bootstrap admin password, reads the user ID, then upgrades the release with auth.oidc enabled.
+# The API Deployment uses the Recreate strategy, so no old Pod is connected during activation.
+# People still need an OCE account tied to their Keycloak subject (attach it, or set auth.oidc.enrollment);
+# this stage does not do that. It stops once the console offers SSO and Keycloak accepts the client.
+stage_oidc() {
+  preflight
+  [ -s "$RUN_DIR/keycloak/oidc.json" ] || die "run the keycloak stage first"
+  [ -s "$RUN_DIR/console.json" ] || die "run the console stage first (OIDC needs the public HTTPS console origin)"
+  [ -e "$RUN_DIR/install-receipt" ] || die "install OCE first"
+  operator_session
+  local host cred jar uid code oidc="$RUN_DIR/keycloak/oidc.json"
+  host=$(jq -er .host "$RUN_DIR/console.json")
+  [ "$host" = "$(jq -er .consoleHost "$oidc")" ] || die "the console host differs from the Keycloak client's redirect host; rerun the keycloak stage"
+  cred=$(cat "$RUN_DIR/credentials-dir")
+  jar=$(mktemp "$RUN_DIR/session.XXXXXX")
+  # The password goes through jq's file reader, never onto a command line.
+  code=$(jq -n --arg e "$ADMIN_EMAIL" --rawfile p "${cred}initial-admin-password" '{email:$e,password:($p|sub("\n$";""))}' |
+    curl -sS -m 30 -c "$jar" -H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}' "https://$host/api/auth/sign-in/email") || true
+  [ "$code" = 200 ] || { rm -f "$jar"; die "password sign-in as $ADMIN_EMAIL failed (HTTP $code)"; }
+  uid=$(curl -sS -m 30 -b "$jar" "https://$host/api/auth/session" | jq -er '.data.user.id') || { rm -f "$jar"; die "no user ID in the session"; }
+  curl -sS -m 30 -b "$jar" -H "Origin: https://$host" -X POST -o /dev/null "https://$host/api/auth/sign-out" || true
+  rm -f "$jar"
+  say "recovery administrator user ID: $uid"
+  jq --arg uid "$uid" --slurpfile o "$oidc" '
+      .auth.recoveryUserId = $uid
+      | .auth.oidc = ($o[0] | {enabled:true, issuer, authorizationUrl, tokenUrl, jwksUrl, secretName, clientIdKey, clientSecretKey}
+                      + {tokenAuth:"client_secret_post", displayName:"Red Hat SSO"})' \
+    "$VALUES_FILE" > "$RUN_DIR/values.oidc.json"
+  cp "$RUN_DIR/values.oidc.json" "$VALUES_FILE"; rm "$RUN_DIR/values.oidc.json"
+  upgrade_installation
+  k -n "$NS" rollout status deploy/openclaw-enterprise-api --timeout=5m
+  # Checks: the console lists the provider, and Keycloak accepts the client and the redirect URI.
+  local providers; providers=$(curl -sS -m 30 "https://$host/api/auth/providers") || die "cannot read https://$host/api/auth/providers"
+  printf '%s' "$providers" | jq -e '.oidc==true or .data.oidc==true' >/dev/null || { printf '%s\n' "$providers" | head -c 600 >&2; die "the console does not offer OIDC sign-in"; }
+  say "console offers single sign-on: $(printf '%s' "$providers" | jq -c 'del(..|.secret?)' | head -c 300)"
+}
+
+# ---- oidc-attach: tie a Keycloak identity to the OCE admin account -----------------------------
+#   ./install-oce.sh oidc-attach <subject>
+# After `oidc`, a person who signs in through SSO is refused (EXTERNAL_IDENTITY_REJECTED) until their
+# Keycloak subject is attached to an OCE account. The subject is in the audit row of the refused
+# attempt: ./install-oce.sh oidc-denied. This attaches it to the admin account of this install.
+oce_admin_jar() { # oce_admin_jar HOST -> prints "<cookie-jar path> <admin user id>" (the caller removes the jar)
+  local host=$1 cred jar code uid
+  cred=$(cat "$RUN_DIR/credentials-dir"); jar=$(mktemp "$RUN_DIR/session.XXXXXX")
+  code=$(jq -n --arg e "$ADMIN_EMAIL" --rawfile p "${cred}initial-admin-password" '{email:$e,password:($p|sub("\n$";""))}' |
+    curl -sS -m 30 -c "$jar" -H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}' "https://$host/api/auth/sign-in/email") || true
+  [ "$code" = 200 ] || { rm -f "$jar"; die "password sign-in as $ADMIN_EMAIL failed (HTTP $code)"; }
+  uid=$(curl -sS -m 30 -b "$jar" "https://$host/api/auth/session" | jq -er '.data.user.id') || { rm -f "$jar"; die "no user ID in the session"; }
+  printf '%s %s\n' "$jar" "$uid"
+}
+# Tie a Keycloak subject to an OCE account (reads the account version first, as OCE's guide says).
+oce_attach_identity() { # oce_attach_identity HOST JAR USER_ID SUBJECT
+  local host=$1 jar=$2 uid=$3 subject=$4 acct before body code
+  case "$subject" in ''|*[!A-Za-z0-9._@:-]*) die "the subject is empty or has unexpected characters";; esac
+  acct="https://$host/api/auth/accounts/$uid"
+  before=$(curl -sS -m 30 -b "$jar" -H "Origin: https://$host" "$acct") || die "cannot read the account $uid"
+  body=$(jq -e --arg s "$subject" '{subject:$s, expectedVersion:.data.version}' <<<"$before") || die "unexpected account response for $uid"
+  code=$(printf '%s' "$body" | curl -sS -m 30 -b "$jar" -H "Origin: https://$host" -H 'Content-Type: application/json' --data-binary @- \
+    -o "$RUN_DIR/attach-response.json" -w '%{http_code}' "$acct/providers/oidc") || true
+  [ "$code" = 200 ] || [ "$code" = 201 ] || die "attach failed: HTTP $code $(jq -c '.error // .' "$RUN_DIR/attach-response.json" 2>/dev/null | head -c 300)"
+  rm -f "$RUN_DIR/attach-response.json"
+}
+stage_oidc_attach() {
+  preflight
+  local subject=${1:-} user=${2:-} host jar uid
+  [ -n "$subject" ] || die "usage: $0 oidc-attach <keycloak subject> [OCE user id; default: the admin account]"
+  [ -s "$RUN_DIR/console.json" ] || die "run the console stage first"
+  host=$(jq -er .host "$RUN_DIR/console.json")
+  read -r jar uid < <(oce_admin_jar "$host")
+  oce_attach_identity "$host" "$jar" "${user:-$uid}" "$subject" || { rm -f "$jar"; exit 1; }
+  rm -f "$jar"
+  say "identity $subject attached to ${user:-$ADMIN_EMAIL}; sign in again through Red Hat SSO"
+}
+# oidc-add EMAIL...: pre-authorize people. For each: find the Keycloak subject by email (keycloak.sh user),
+# create the OCE account (a random password nobody uses; people sign in through SSO), attach the subject.
+# Needs KEYCLOAK_URL, KEYCLOAK_REALM and the service account (view-users). An existing account is reported, not changed.
+stage_oidc_add() {
+  preflight
+  local kc host jar uid email sub pw code created failed="" n=0
+  [ "$#" -gt 0 ] || die "usage: $0 oidc-add <email>..."
+  kc="$(cd "$(dirname "$0")" && pwd)/keycloak.sh"; [ -x "$kc" ] || die "keycloak.sh must sit next to this script"
+  [ -s "$RUN_DIR/console.json" ] || die "run the console stage first"
+  host=$(jq -er .host "$RUN_DIR/console.json")
+  read -r jar uid < <(oce_admin_jar "$host")
+  for email in "$@"; do
+    if ! sub=$("$kc" user "$email" --id 2>/dev/null) || [ -z "$sub" ]; then
+      say "$email: no such user in Keycloak (they have never signed in there); skipped"; failed="$failed $email"; continue
+    fi
+    pw=$(openssl rand -base64 24)
+    code=$(PW=$pw jq -n --arg e "$email" '{email:$e,password:env.PW}' |
+      curl -sS -m 30 -b "$jar" -H "Origin: https://$host" -H 'Content-Type: application/json' --data-binary @- \
+        -o "$RUN_DIR/account-response.json" -w '%{http_code}' "https://$host/api/auth/accounts") || true
+    if [ "$code" = 201 ] || [ "$code" = 200 ]; then
+      created=$(jq -er '.data.id' "$RUN_DIR/account-response.json") || { failed="$failed $email"; continue; }
+      if (oce_attach_identity "$host" "$jar" "$created" "$sub") 2>/dev/null; then say "$email: account $created created, identity attached"; n=$((n+1))
+      else say "$email: account created but attaching failed"; failed="$failed $email"; fi
+    else
+      say "$email: could not create the account (HTTP $code; it may exist already: attach with oidc-attach $sub <user id>)"; failed="$failed $email"
+    fi
+    rm -f "$RUN_DIR/account-response.json"
+  done
+  rm -f "$jar"
+  say "$n person(s) pre-authorized"
+  [ -z "$failed" ] || die "not done for:$failed"
+}
+stage_oidc_users() { # the run step: OCE_SSO_USERS="a@x b@y"
+  # shellcheck disable=SC2086
+  stage_oidc_add ${OCE_SSO_USERS:?Set OCE_SSO_USERS (space-separated emails)}
+}
+# The recent refused SSO sign-ins of this install (subject, time, reason), from the database. Read-only.
+stage_oidc_denied() {
+  preflight
+  k -n "$DB_NS" exec postgres-0 -- psql -U postgres -d openclaw_oce -c "SELECT occurred_at, outcome, details->'__occAuditMetadata'->>'reasonCode' AS reason, details->>'subject' AS subject FROM occ.audit_events WHERE action='authentication.login' AND details->>'provider'='oidc' AND occurred_at > now() - interval '24 hours' ORDER BY occurred_at DESC LIMIT 10;"
+}
+
+# ---- credentials: how to sign in to this install ---------------------------------------------
+#   ./install-oce.sh credentials           console URL, admin email, where the password file is
+#   ./install-oce.sh credentials --copy    also put the admin password on the clipboard (macOS), without printing it
+#   ./install-oce.sh credentials --show    print the admin password (use only on a private terminal)
+# This is the local admin (password sign-in). People pre-authorized with oidc-add sign in through SSO instead.
+stage_credentials() {
+  local mode=${1:-} host cred pwfile
+  [ -s "$RUN_DIR/credentials-dir" ] || die "no credentials recorded for prefix $OCE_PREFIX (not installed yet?)"
+  cred=$(cat "$RUN_DIR/credentials-dir"); pwfile="${cred}initial-admin-password"
+  [ -s "$pwfile" ] || die "no admin password file in $cred"
+  host=$([ -s "$RUN_DIR/console.json" ] && jq -r .host "$RUN_DIR/console.json" || true)
+  printf 'install:        %s (namespace %s)\n' "$OCE_PREFIX" "$NS"
+  if [ -n "$host" ]; then printf 'console:        https://%s\n' "$host"; else printf 'console:        not published (run the console stage)\n'; fi
+  printf 'admin email:    %s\n' "$ADMIN_EMAIL"
+  printf 'password file:  %s\n' "$pwfile"
+  if [ -s "$RUN_DIR/keycloak/oidc.json" ]; then
+    printf 'SSO:            Red Hat SSO (client %s); pre-authorized people sign in with it\n' "$(jq -r .clientId "$RUN_DIR/keycloak/oidc.json")"
+  fi
+  case "$mode" in
+    --show) printf 'admin password: %s\n' "$(head -1 "$pwfile" | tr -d '\r\n')" ;;
+    --copy) command -v pbcopy >/dev/null || die "pbcopy not found (macOS only); use --show"
+            head -1 "$pwfile" | tr -d '\r\n' | pbcopy; printf 'admin password: copied to the clipboard\n' ;;
+    '')     printf 'admin password: not shown (use --copy or --show)\n' ;;
+    *)      die "usage: $0 credentials [--copy|--show]" ;;
+  esac
+}
+
+# ---- agent-routes: one public Route per Agent UI host ------------------------------------------
+# OCE derives agent-<hash>.<agentNativeAdmin.domain> for each Agent and expects the operator to route it to the
+# API Service. Reads each host from the console API as the admin, then creates the Route. Safe to rerun
+# (also after creating more Agents in the console).
+stage_agent_routes() {
+  preflight
+  [ -s "$RUN_DIR/console.json" ] || die "run the console stage first"
+  operator_session
+  local host jar uid ns agent ah n=0 sub
+  host=$(jq -er .host "$RUN_DIR/console.json"); sub=$(k get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}')
+  read -r jar uid < <(oce_admin_jar "$host")
+  for ns in $(request GET /namespaces | jq -r '.data[].id'); do
+    for agent in $(request GET "/namespaces/$ns/agents" | jq -r '.data[].id'); do
+      ah=$(curl -sS -m 30 -b "$jar" -H "Origin: https://$host" "https://$host/namespaces/$ns/agents/$agent/native-admin" | jq -r '.data.host // empty')
+      if [ -z "$ah" ]; then say "agent $agent: no Agent UI host (native access not enabled for it); skipped"; continue; fi
+      case "$ah" in *".$sub") ;; *) rm -f "$jar"; die "Agent host $ah is not under $sub: rerun the console stage so the Agent domain is $sub";; esac
+      jq -n --arg host "$ah" --arg ns "$NS" --arg agent "$agent" '{
+        apiVersion:"route.openshift.io/v1",kind:"Route",
+        metadata:{name:("agent-ui-"+($host|split(".")[0]|ltrimstr("agent-")|.[0:16])),namespace:$ns,labels:{"oce-agent-ui":"true"},annotations:{"oce-agent":$agent}},
+        spec:{host:$host,to:{kind:"Service",name:"openclaw-enterprise-api"},port:{targetPort:8080},
+              tls:{termination:"edge",insecureEdgeTerminationPolicy:"Redirect"}}}' | k apply -f - >/dev/null
+      say "Agent UI route: https://$ah/"; n=$((n+1))
+    done
+  done
+  rm -f "$jar"
+  say "$n Agent UI route(s)"
+}
+
+# ---- agent-status: can each Agent's browser UI be opened? (read-only) ---------------------------
+stage_agent_status() {
+  preflight
+  [ -s "$RUN_DIR/console.json" ] || die "run the console stage first"
+  operator_session
+  local host jar uid ns agent
+  host=$(jq -er .host "$RUN_DIR/console.json")
+  read -r jar uid < <(oce_admin_jar "$host")
+  for ns in $(request GET /namespaces | jq -r '.data[].id'); do
+    for agent in $(request GET "/namespaces/$ns/agents" | jq -r '.data[].id'); do
+      printf '%s %s ' "$ns" "$agent"
+      curl -sS -m 30 -b "$jar" -H "Origin: https://$host" "https://$host/namespaces/$ns/agents/$agent/native-admin" |
+        jq -c '.data|{status,reason,mode}'
+    done
+  done
+  rm -f "$jar"
 }
 
 stage_status() {
@@ -1179,7 +1390,7 @@ stage_run() {
   export AGENT_NAME=${AGENT_NAME:-oc-$(date +%m%d%H%M%S)}
   rm -f "$RUN_DIR"/agent-provision*.json "$RUN_DIR/agent-id" "$RUN_DIR/agent-result.json"
   local steps="images postgres callback-prepare render install worker tenant model callback bridge harness agent"
-  [ -z "${KEYCLOAK_URL:-}" ] || steps=${steps/postgres/postgres keycloak}
+  [ -z "${KEYCLOAK_URL:-}" ] || steps=${steps/postgres/postgres keycloak}; [ -z "${KEYCLOAK_URL:-}" ] || steps=${steps/ callback bridge/ callback console bridge}; [ -z "${KEYCLOAK_URL:-}" ] || steps=${steps/ harness agent/ harness agent agent-routes}; [ -z "${KEYCLOAK_URL:-}" ] || steps="$steps oidc"; [ -z "${OCE_SSO_USERS:-}" ] || steps="$steps oidc-users"
   for st in $steps; do
     [ "${skipping:-}" != yes ] || { [ "$st" = "$FROM" ] && skipping=no || continue; }
     run_step "$st" "$self" "$st" || { rc=1; break; }
@@ -1280,6 +1491,14 @@ case "${1:-}" in
   bridge) stage_bridge ;;
   harness) stage_harness ;;
   keycloak) stage_keycloak ;;
+  oidc)     stage_oidc ;;
+  agent-routes) stage_agent_routes ;;
+  agent-status) stage_agent_status ;;
+  oidc-attach) shift; stage_oidc_attach "$@" ;;
+  oidc-add) shift; stage_oidc_add "$@" ;;
+  oidc-users) stage_oidc_users ;;
+  oidc-denied) stage_oidc_denied ;;
+  credentials) shift; stage_credentials "$@" ;;
   chat) stage_chat ;;
   model)    stage_model ;;
   tenant)   stage_tenant ;;

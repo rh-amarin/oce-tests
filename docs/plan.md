@@ -353,4 +353,36 @@ Credentials are files, and neither is a Keycloak administrator: a realm initial 
 (`KEYCLOAK_SERVICE_CLIENT_ID` + `KEYCLOAK_SERVICE_CLIENT_SECRET_FILE`). Tested only against a local fake
 Keycloak. Not done: turning OIDC sign-in on in OCE (needs the recovery administrator's user ID after install).
 
-Helper: `keycloak-initial-token.sh` creates the initial access token from admin credentials in the environment and prints only the token on standard output.
+Helper: `keycloak.sh` has three commands: `token` creates an initial access token and prints only the token; `list` shows the clients install-oce.sh created and whether their install still exists; `delete <id>` removes one. Clients carry the attributes managed-by, oce-cluster, oce-prefix and oce-touched-epoch.
+
+### 2026-12-17: install with single sign-on (prefix sso1)
+
+`KEYCLOAK_URL=... KEYCLOAK_REALM=... KEYCLOAK_INITIAL_ACCESS_TOKEN=... OCE_PREFIX=sso1 ./install-oce.sh run` now also runs
+`keycloak` (client), `console` (public HTTPS Route) and, last, `oidc`. The `oidc` step signs in as the local admin, reads
+the user ID (OCE needs it as `auth.recoveryUserId`), and upgrades the release with `auth.oidc` enabled. Result on oce-test:
+run PASS (agent answered), the console lists "Red Hat SSO", `POST /api/auth/providers/oidc/start` returns the Keycloak URL,
+and Keycloak accepts the client and redirects to the Red Hat SSO broker. Not tested: a real browser login. A person also needs
+an OCE account tied to their Keycloak `sub` (attach it, or set `auth.oidc.enrollment`).
+
+### 2026-12-17: keycloak.sh service account, user lookup, pre-authorized SSO users
+
+`keycloak.sh help` lists the commands. New: `admin-credentials` (admin user and password from IBM Secrets Manager, as export
+lines), `service-account create|delete` (client `oce-tooling` with only `manage-clients` and `view-users`), `user <email> [--id]`
+(the Keycloak subject OCE matches on). `install-oce.sh` now prefers that service account for the `keycloak` step
+(`KEYCLOAK_ADMIN_CLIENT_ID` / `_SECRET`), and has `oidc-add <email>...` (find the subject, create the OCE account, attach it) and
+`oidc-attach <subject> [user id]`. `run` takes `OCE_SSO_USERS="a@x b@y"` and pre-authorizes them after `oidc`.
+Tested against local fakes and the real OCE console of `sso1`; not yet against the real Keycloak admin API.
+
+Correction (same day, tested on the real Keycloak 26.6.10): the service account `oce-tooling` must live in the master realm,
+get roles on the target realm through its `<realm>-realm` client, have "use refresh tokens for client credentials" on, and carry
+the client scope `kc-admin-api`. Without that scope the admin API answers 401 although the token and roles look right.
+`keycloak.sh whoami` shows the claims and what the admin API says. `keycloak.sh service-account create` sets all of this up.
+
+### 2026-12-17: Agent UI on oce-test
+
+`Open Agent UI` failed with a certificate error and then HTTP 503: the default host `agent-<hash>.agents.<domain>` has two labels
+(the IBM wildcard covers one) and the chart creates no route. Fix: the Agent domain is the ingress domain itself (`console`
+stage), and `agent-routes` creates one Route per Agent (`agent-status` shows whether each Agent's UI is available). OCE keeps the
+Agent's browser origin in its configuration, so an Agent created before the domain change shows "Browser access is not
+supported": create a new Agent. All installs on a cluster share one cookie scope: use one install's Agent UI at a time.
+Confirmed working on `sso2` with a new Agent.
