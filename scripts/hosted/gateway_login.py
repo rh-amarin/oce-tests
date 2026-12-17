@@ -1,72 +1,119 @@
 #!/usr/bin/env python3
-"""Log the OpenShell CLI in to a gateway with a gateway service-account bundle.
+"""Log the OpenShell CLI in to a gateway with a CI token broker gateway token.
 
 Standalone copy of `hosted_dispatch.py gateway-login` from
-openshift-online/hypershell (.hypershell/execute-sdlc). It mints an access
-token with the client-credentials grant and writes the OpenShell CLI config
-under ~/.config/openshell/gateways/NAME. The token is never printed.
+openshift-online/hypershell (.hypershell/execute-sdlc). It asks the broker
+(ci-broker-exchange.sh) for a token whose audience is the gateway ID, acting as
+the PlatformServiceAccount BROKER_SERVICE_ACCOUNT, and writes the OpenShell CLI
+config under ~/.config/openshell/gateways/NAME. The token is never printed.
+A broker token lives at most 180 seconds: run this again (or use --loop) to renew.
 
-Usage: gateway_login.py --bundle FILE --gateway NAME
+Usage: gateway_login.py --gateway NAME --gateway-file FILE [--loop SECONDS]
+  FILE is the output of `hsctl get gateway ID` (JSON).
+Exit: 0 logged in; 3 the broker refused (403); 4 gateway not ready yet; 1 other.
 """
 import argparse
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
-from urllib.error import HTTPError
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+import tempfile
+import time
+
+EXCHANGE = Path(__file__).resolve().parent / 'ci-broker-exchange.sh'
 
 
-def write_secret(path, text):
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+class NotReady(Exception):
+    pass
+
+
+def write_atomic(path, text, mode):
+    tmp = path.with_name(path.name + '.tmp')
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     with os.fdopen(fd, 'w') as handle:
         handle.write(text)
+    os.replace(tmp, path)
 
 
-def login(bundle_path, gateway):
-    cred = (json.loads(Path(bundle_path).read_text()) or {}).get('credential') or {}
-    for key in ('gateway_endpoint', 'issuer', 'token_endpoint', 'client_id', 'client_secret'):
-        if not cred.get(key):
-            raise SystemExit(f'gateway service-account bundle lacks {key}')
-    form = dict(grant_type='client_credentials', client_id=cred['client_id'], client_secret=cred['client_secret'])
-    if cred.get('audience'):
-        form['audience'] = cred['audience']
-    request = Request(cred['token_endpoint'], data=urlencode(form).encode(), method='POST',
-                      headers={'Content-Type': 'application/x-www-form-urlencoded'})
-    try:
-        with urlopen(request, timeout=30) as response:
-            access = json.loads(response.read()).get('access_token')
-    except HTTPError as exc:
+def connection(record):
+    if not isinstance(record, dict) or not record.get('id'):
+        raise NotReady('gateway record has no id')
+    oidc = record.get('oidc') or {}
+    if isinstance(oidc, str):
         try:
-            detail = json.loads(exc.read() or b'{}')
+            oidc = json.loads(oidc)
         except ValueError:
-            detail = {}
-        reason = ': '.join(str(detail[k]) for k in ('error', 'error_description') if detail.get(k))
-        raise SystemExit(f'gateway token request failed: HTTP {exc.code}' + (f' ({reason})' if reason else ''))
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f'gateway token request failed: {exc.__class__.__name__}')
+            raise NotReady('gateway oidc is not valid JSON') from None
+    endpoint = (record.get('route_address') or '').strip()
+    if endpoint.startswith('grpcs://'):
+        endpoint = 'https://' + endpoint[len('grpcs://'):]
+    elif endpoint.startswith('grpc://'):
+        endpoint = 'http://' + endpoint[len('grpc://'):]
+    missing = [k for k in ('issuer', 'client_id', 'audience') if not (isinstance(oidc, dict) and oidc.get(k))]
+    if not endpoint:
+        missing.insert(0, 'route_address')
+    if missing:
+        raise NotReady(f'gateway not ready (phase {record.get("phase") or "-"}): no {", ".join(missing)}')
+    return record['id'], endpoint, oidc
+
+
+def broker_token(gateway_id, attempts, delay, timeout):
+    with tempfile.TemporaryDirectory(prefix='gw-token-') as directory:
+        out = Path(directory, 'token')
+        env = dict(os.environ, BROKER_AUDIENCE=gateway_id,
+                   FULLSEND_EXCHANGE_ATTEMPTS=str(attempts), FULLSEND_EXCHANGE_DELAY=str(delay))
+        try:
+            rc = subprocess.run(['bash', str(EXCHANGE), str(out)], env=env, timeout=timeout).returncode
+        except subprocess.TimeoutExpired:
+            raise SystemExit(f'gateway token request timed out after {timeout}s')
+        if rc == 3:
+            print('the CI token broker refused the gateway token (HTTP 403)', file=sys.stderr)
+            sys.exit(3)
+        if rc:
+            raise SystemExit(f'gateway token request failed (exit {rc})')
+        access = out.read_text().strip() if out.is_file() else ''
     if not access:
-        raise SystemExit('gateway token response had no access_token')
+        raise SystemExit('the CI token broker returned no gateway token')
+    return access
+
+
+def login(gateway, record_path, attempts=5, delay=5, timeout=600):
+    record = json.loads(Path(record_path).read_text())
+    gateway_id, endpoint, oidc = connection(record)
+    access = broker_token(gateway_id, attempts, delay, timeout)
     if os.environ.get('GITHUB_ACTIONS') == 'true':
         print(f'::add-mask::{access}', flush=True)
     directory = Path.home() / '.config/openshell/gateways' / gateway
     directory.mkdir(parents=True, exist_ok=True)
-    metadata = dict(name=gateway, gateway_endpoint=cred['gateway_endpoint'], is_remote=True, gateway_port=0,
-                    auth_mode='oidc', oidc_issuer=cred['issuer'], oidc_client_id=cred['client_id'],
-                    oidc_audience=cred.get('audience') or cred['client_id'])
-    (directory / 'metadata.json').write_text(json.dumps(metadata))
-    write_secret(directory / 'oidc_token.json', json.dumps(dict(
-        access_token=access, issuer=cred['issuer'], client_id=cred['client_id'])))
-    (directory.parent.parent / 'active_gateway').write_text(gateway)
+    metadata = dict(name=gateway, gateway_endpoint=endpoint, is_remote=True, gateway_port=0,
+                    auth_mode='oidc', oidc_issuer=oidc['issuer'], oidc_client_id=oidc['client_id'],
+                    oidc_audience=oidc['audience'])
+    write_atomic(directory / 'metadata.json', json.dumps(metadata), 0o644)
+    write_atomic(directory / 'oidc_token.json', json.dumps(dict(
+        access_token=access, issuer=oidc['issuer'], client_id=oidc['client_id'])), 0o600)
+    write_atomic(directory.parent.parent / 'active_gateway', gateway, 0o644)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('--bundle', required=True)
     parser.add_argument('--gateway', required=True)
+    parser.add_argument('--gateway-file', required=True)
+    parser.add_argument('--loop', type=int, default=0, help='renew every N seconds until killed')
     args = parser.parse_args()
-    login(args.bundle, args.gateway)
+    try:
+        login(args.gateway, args.gateway_file)
+    except NotReady as exc:
+        print(exc, file=sys.stderr)
+        return 4
+    while args.loop:
+        time.sleep(args.loop)
+        try:
+            # A renewal must finish while the current token is still valid.
+            login(args.gateway, args.gateway_file, attempts=2, delay=2, timeout=45)
+        except (SystemExit, NotReady, OSError, ValueError) as exc:
+            print(f'gateway token renewal failed: {exc}; retrying in 15s', file=sys.stderr)
+            time.sleep(15)
     return 0
 
 

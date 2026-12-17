@@ -1,5 +1,6 @@
-Copied from openshift-online/hypershell at 19261e44d:
-  .hypershell/execute-sdlc/{keyless-exchange.sh,vertex_provider.py,hosted-install.sh}
+Copied from openshift-online/hypershell at 9e2514cbc (origin/main, 2026-12-17):
+  .hypershell/execute-sdlc/{ci-broker-exchange.sh,vertex_provider.py,hosted-install.sh}
   scripts/install-openshell.sh
   .fullsend/{profiles/google-cloud.yaml,providers/hypershell-vertex.yaml,scripts/validate-output-schema.sh}
 Local edits: hosted-install.sh (openshell path, hsctl repo).
+gateway_login.py is a standalone copy of hosted_dispatch.py gateway-login.

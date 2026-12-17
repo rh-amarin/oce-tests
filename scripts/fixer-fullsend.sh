@@ -30,8 +30,12 @@ while [ ! -e "$OCE_GW_DIR/ready" ]; do
   sleep 5
 done
 gw=$(cat "$OCE_GW_DIR/name")
-# Renew the CLI token: the run may have outlived the first one.
-python3 -I "$ROOT/scripts/hosted/gateway_login.py" --bundle "$OCE_GW_DIR/gw-admin.json" --gateway "$gw" >/dev/null
+# A broker gateway token lives at most 180 s: log in now and renew every 120 s
+# while fullsend runs.
+python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_GW_DIR/gateway.json" >/dev/null
+python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_GW_DIR/gateway.json" --loop 120 >/dev/null &
+renew=$!
+trap 'kill "$renew" 2>/dev/null || true' EXIT
 
 # The repository copy the agent edits. fullsend gives it to the sandbox as the
 # target repository; a base commit lets the agent produce a clean diff.
