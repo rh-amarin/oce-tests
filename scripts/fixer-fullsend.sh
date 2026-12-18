@@ -61,7 +61,7 @@ gw=$(cat "$OCE_GW_DIR/name")
 # A broker gateway token lives at most 180 s: log in now and renew every 120 s
 # while fullsend runs.
 python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_GW_DIR/gateway.json" >/dev/null ||
-  fixer_error gateway "could not log in to the fixer gateway $gw"
+  fixer_error gateway "could not log in to the fullsend gateway $gw"
 python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_GW_DIR/gateway.json" --loop 120 >/dev/null &
 renew=$!
 trap 'kill "$renew" 2>/dev/null || true' EXIT

@@ -1,10 +1,10 @@
 # OCE installation in Fullsend
 
 The trusted runner creates two disposable hyp0 gateways, provisions the OCE
-Keycloak client and seeds the Kubernetes Secrets. It gives the installer gateway
+Keycloak client and seeds the Kubernetes Secrets. It gives the fullsend gateway
 a narrow Kubernetes bearer credential as an OpenShell provider (see "The
 sandbox's Kubernetes identity"). The Fullsend agent receives a placeholder, a
-non-secret target gateway descriptor and public OIDC settings. The agent runs
+non-secret external gateway descriptor and public OIDC settings. The agent runs
 `install-oce.sh` in the sandbox. Its API helper calls and database
 initialization use short-lived Kubernetes Jobs. The sandbox fetches the public
 OCE source at the revision in the image label. It installs the chart with
@@ -52,9 +52,9 @@ After the sandbox finishes, the runner (admin token) runs `post-sandbox`,
 `model-source` and `agent`. The EnMaaS key is only used there, so the sandbox
 never needs `oce-enmaas-seed`.
 
-The installer gateway is placed on hyp0-spoke2, which has outbound IBM VPC rules
-for the oce-test API port. The target gateway uses the regular non-Kata placement.
-The target gateway must accept OCE's sandbox pod labels and provide its workspace.
+The fullsend gateway is placed on hyp0-spoke2, which has outbound IBM VPC rules
+for the oce-test API port. The external gateway uses the regular non-Kata placement.
+The external gateway must accept OCE's sandbox pod labels and provide its workspace.
 The protected Fullsend workflow created the workspace and completed the agent turn,
 agent routes, and OIDC in run 50325808988.
 
@@ -83,7 +83,7 @@ fixed oce-test API endpoint require a reviewed provider profile update.
   `--server-side=false` so it only reads the adopted objects.
 - The runner phase (`post-sandbox`, `model-source`, `agent`) has unit-test and
   review coverage only. A live run needs a valid OpenShell service account for
-  the target gateway.
+  the external gateway.
 
 ## Agent failure diagnostics
 
