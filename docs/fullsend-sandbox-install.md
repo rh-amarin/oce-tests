@@ -12,6 +12,12 @@ OCE source at the revision in the image label. It installs the chart with
 install`, because `occ` insists on reading Secrets. The runner deletes the
 installation and gateways independently of the agent.
 
+Helper Jobs create their egress policy before their input Secret, so the Pod
+cannot start before the policy exists. Read-only API calls retry a failed helper
+up to twice; writes are never replayed after an uncertain failure. Helper errors
+report fixed failure and termination categories and a bounded exit code, not
+private Job output.
+
 ## The sandbox's Kubernetes identity
 
 The agent can not read the seeded Secrets (`occ-openshell-oidc`,
