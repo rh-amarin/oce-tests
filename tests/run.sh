@@ -51,6 +51,9 @@ t2 newline-in-value 2 $'### OCE image channel\n\nlatest\nOCE_COMMIT=deadbeef'
 t2 keep-default 0 $'### OCE image channel\n\nlatest' 'OCE_KEEP=no'
 t2 keep-yes 0 $'### Keep the install\n\nYes' 'OCE_KEEP=yes'
 t2 keep-bad 2 $'### Keep the install\n\nforever'
+t2 gateway-default 0 $'### OCE image channel\n\nlatest' 'OCE_GATEWAY_ENV=hyp0'
+t2 gateway-hyp1 0 $'### Gateway\n\nhyp1' 'OCE_GATEWAY_ENV=hyp1'
+t2 gateway-bad 2 $'### Gateway\n\nprod'
 
 # ---------------------------------------------------------------- T4 patch guard
 G=$ROOT/scripts/guard-patch.sh
@@ -259,6 +262,43 @@ unset GH_LOG
 mkdir -p "$W13/run-dir/run"; printf 'provision request\t2\ndeployment ready and network\t180\nfirst answer (EnMaaS)\t30\n' > "$W13/run-dir/run/agent-parts.tsv"
 bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t16.md"
 check "T16 report: agent step parts" grep -q '| deployment ready and network | 180 |' "$TMP/t16.md"
+
+# T17: the report names the gateway under test.
+G17=$TMP/g17; mkdir -p "$G17"; echo oce-fs1-9 > "$G17/name"; echo 70 > "$G17/ready"; : > "$G17/deleted"
+OCE_GATEWAY_ENV=hyp0 OCE_TEST_GW_DIR=$G17 bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t17.md"
+check "T17 report: hyp0 gateway line" grep -q 'Gateway under test: hyp0, new gateway .oce-fs1-9., ready after 70 s' "$TMP/t17.md"
+rm "$G17/ready"; echo "could not create the service account" > "$G17/failed"
+OCE_GATEWAY_ENV=hyp0 OCE_TEST_GW_DIR=$G17 bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t17b.md"
+check "T17 report: says why the gateway is not ready" grep -q 'not ready.*could not create the service account' "$TMP/t17b.md"
+OCE_GATEWAY_ENV=hyp1 bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t17c.md"
+check "T17 report: hyp1 gateway line" grep -q 'Gateway under test: hyp1, shared gateway .oce-test.' "$TMP/t17c.md"
+
+# T18: the gateway sweep deletes only gateways of finished runs, and keeps kept installs.
+S18=$TMP/t18; mkdir -p "$S18/bin"
+cat > "$S18/bin/hsctl" <<'HS'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "list gateways") echo '[{"id":"a","name":"oce-fs5-100"},{"id":"b","name":"oce-fs6-101"},{"id":"c","name":"oce-fix-102-1"},{"id":"d","name":"oce-fs7-103"},{"id":"e","name":"other"}]' ;;
+  "delete gateway") echo "$3" >> "$SWEEP_LOG" ;;
+esac
+exit 0
+HS
+cat > "$S18/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$*" in
+  *runs/103*) echo in_progress ;;
+  *runs/*) echo completed ;;
+  *"issue view 6"*) echo agent/keep-install ;;
+  *"issue view"*) echo agent/oce-test ;;
+esac
+GH
+printf '#!/usr/bin/env bash\necho tok > "$1"\n' > "$S18/bin/broker"
+chmod +x "$S18/bin/"*
+mkdir -p "$S18/h"; cp "$ROOT/scripts/hosted/sweep-gateways.sh" "$S18/h/"; cp "$S18/bin/broker" "$S18/h/ci-broker-exchange.sh"
+SWEEP_LOG=$S18/deleted PATH="$S18/bin:$PATH" HYPERSHELL_API_URL=x GITHUB_REPOSITORY=o/r bash "$S18/h/sweep-gateways.sh" > "$S18/out" 2>&1
+check "T18 sweep: deletes finished, unkept gateways" [ "$(sort "$S18/deleted" | tr '\n' ' ')" = "a c " ]
+check "T18 sweep: keeps the kept install's gateway" grep -q 'issue 6 keeps its install; keeping oce-fs6-101' "$S18/out"
+check "T18 sweep: keeps a running run's gateway" grep -q 'run 103 is in_progress; keeping oce-fs7-103' "$S18/out"
 
 echo
 echo "$pass passed, $failn failed"

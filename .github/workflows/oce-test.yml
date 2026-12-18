@@ -4,7 +4,8 @@
 #   run    install with up to 3 rounds / 30 minutes; the fixer runs between rounds;
 #          always delete the install; post the report; open the learning PR
 #   sweep  nightly: delete fs* installs older than 3 hours (lost runs), except
-#          those whose issue has the label agent/keep-install
+#          those whose issue has the label agent/keep-install; then hyp0
+#          gateways left by finished runs (same exception)
 #
 # Setup: docs/setup-credentials.md. Kill switch: repository variable OCE_TEST_ENABLED=false.
 name: OCE install test
@@ -122,6 +123,7 @@ jobs:
           echo "WORK_DIR=$RUNNER_TEMP/oce-work" >> "$GITHUB_ENV"
           echo "SECRETS_DIR=$RUNNER_TEMP/oce-secrets" >> "$GITHUB_ENV"
           echo "OCE_GW_DIR=$RUNNER_TEMP/oce-gateway" >> "$GITHUB_ENV"
+          echo "OCE_TEST_GW_DIR=$RUNNER_TEMP/oce-test-gateway" >> "$GITHUB_ENV"
 
       - name: Status comment (running, updated every minute)
         env:
@@ -213,8 +215,44 @@ jobs:
           echo $! > "$OCE_GW_DIR/pid"
           echo "gateway-up started (pid $!)"
 
+      - name: Start the test gateway on hyp0 (background)
+        # The gateway OCE runs its agent sandboxes on: new for each run, made by
+        # the same account as the fixer gateway. Its service-account bundle
+        # replaces the hyp1 one in SA_FILE. The steps below delete it, unless
+        # the install is kept.
+        if: env.OCE_GATEWAY_ENV == 'hyp0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          command -v hsctl >/dev/null && command -v openshell >/dev/null || bash scripts/hosted/hosted-install.sh openshell hsctl
+          export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p "$OCE_TEST_GW_DIR"
+          rm -f "$SECRETS_DIR/sa.json"
+          # Own hsctl config: the fixer gateway's setup runs at the same time.
+          HYPERSHELL_CONFIG=$OCE_TEST_GW_DIR/hsctl-config.yaml OCE_GW_DIR=$OCE_TEST_GW_DIR OCE_GW_MODE=test OCE_GW_NAME="oce-fs$ISSUE-$GITHUB_RUN_ID" \
+            OCE_GW_STALE_PREFIX="oce-fs$ISSUE-" OCE_SA_FILE="$SECRETS_DIR/sa.json" \
+            nohup bash scripts/hosted/gateway-up.sh > "$OCE_TEST_GW_DIR/up.log" 2>&1 &
+          echo $! > "$OCE_TEST_GW_DIR/pid"
+
+      - name: Wait for the test gateway
+        if: env.OCE_GATEWAY_ENV == 'hyp0'
+        timeout-minutes: 16
+        run: |
+          set -uo pipefail
+          for i in $(seq 1 90); do
+            [ -e "$OCE_TEST_GW_DIR/ready" ] || [ -e "$OCE_TEST_GW_DIR/failed" ] && break
+            sleep 10
+          done
+          python3 -I scripts/redact.py < "$OCE_TEST_GW_DIR/up.log" | tail -n 30
+          if [ ! -e "$OCE_TEST_GW_DIR/ready" ]; then
+            echo "::error::the test gateway on hyp0 is not ready: $(cat "$OCE_TEST_GW_DIR/failed" 2>/dev/null || echo 'timed out')"
+            exit 1
+          fi
+          [ -s "$SECRETS_DIR/sa.json" ] || { echo "::error::no service-account bundle for the test gateway"; exit 1; }
+
       - name: Record the OpenShell version under test
-        # Read-only status call to the hyp1 gateway OCE uses. Never fails the run.
+        # Read-only status call to the gateway OCE uses (hyp0 or hyp1). Never fails the run.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -243,6 +281,20 @@ jobs:
         if: always()
         timeout-minutes: 15
         run: bash scripts/run-oce-test.sh cleanup 2>&1 | python3 -I scripts/redact.py
+
+      - name: Delete the test gateway
+        # After the install is gone. A kept install keeps its gateway; the
+        # nightly sweep deletes both once the label agent/keep-install is removed.
+        if: always() && env.OCE_GATEWAY_ENV == 'hyp0'
+        timeout-minutes: 5
+        run: |
+          set -uo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          if jq -e .kept "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
+            echo "keeping the test gateway $(cat "$OCE_TEST_GW_DIR/name" 2>/dev/null) with the install"
+            exit 0
+          fi
+          HYPERSHELL_CONFIG=$OCE_TEST_GW_DIR/hsctl-config.yaml OCE_GW_DIR=$OCE_TEST_GW_DIR bash scripts/hosted/gateway-down.sh 2>&1 | python3 -I scripts/redact.py
 
       - name: Delete the fixer gateway
         if: always() && env.OCE_FIXER_ON == 'true'
@@ -310,13 +362,18 @@ jobs:
 
       - name: Remove secret files
         if: always()
-        run: rm -rf "$SECRETS_DIR" "$WORK_DIR" "$OCE_GW_DIR" "$HOME/.config/openshell" "$HOME/.config/hypershell"
+        run: rm -rf "$SECRETS_DIR" "$WORK_DIR" "$OCE_GW_DIR" "$OCE_TEST_GW_DIR" "$HOME/.config/openshell" "$HOME/.config/hypershell"
 
   sweep:
     if: github.event_name == 'schedule' && vars.OCE_TEST_ENABLED != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: oce-test
+    permissions:
+      contents: read
+      issues: read
+      actions: read # is the run that made a gateway finished?
+      id-token: write # CI token broker on hyp0 (sweep-gateways.sh)
     concurrency:
       group: oce-test
       cancel-in-progress: false
@@ -361,3 +418,16 @@ jobs:
             ISSUE=$n WORK_DIR=$RUNNER_TEMP/w-$p bash scripts/run-oce-test.sh cleanup 2>&1 | python3 -I scripts/redact.py || echo "::warning::could not delete $p"
           done
           rm -rf "$d"
+
+      - name: Delete hyp0 gateways left by finished runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HYPERSHELL_API_URL: ${{ vars.FLEET_API_URL || 'https://api.hyp0.infra.hypershell.app' }}
+          CI_PROVIDER: ${{ vars.FLEET_CI_PROVIDER || 'github-actions' }}
+          FLEET_AUD: ${{ vars.FLEET_AUDIENCE || 'openshell-fleet' }}
+          BROKER_SERVICE_ACCOUNT: oce-fixer
+        run: |
+          set -euo pipefail
+          bash scripts/hosted/hosted-install.sh hsctl
+          export PATH="$HOME/.local/bin:$PATH"
+          bash scripts/hosted/sweep-gateways.sh 2>&1 | python3 -I scripts/redact.py
