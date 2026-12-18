@@ -6,7 +6,9 @@ umask 077
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 : "${ISSUE:?}" "${WORK_DIR:?}" "${OCE_GW_DIR:?}" "${OCE_TEST_API_URL:?}" "${KUBECONFIG:?}" "${SA_FILE:?}" "${ENMAAS_API_KEY_FILE:?}"
 case "$ISSUE" in *[!0-9]*|'') exit 2;; esac
-export OCE_PREFIX="fs$ISSUE" RUN_DIR="$WORK_DIR/run-dir"
+export OCE_PREFIX="${OCE_TEST_PREFIX:-fs$ISSUE}" RUN_DIR="$WORK_DIR/run-dir"
+case "$OCE_PREFIX" in fs*) digits=${OCE_PREFIX#fs} ;; *) exit 2;; esac
+case "$digits" in ''|*[!0-9]*) exit 2;; esac
 [ "${#OCE_PREFIX}" -le 16 ] || exit 2
 [ -z "${OCE_SSO_USERS:-}" ] || { echo 'SSO user seeding is not supported in sandbox mode' >&2; exit 1; }
 case "$OCE_TEST_API_URL" in https://c111-e.us-east.containers.cloud.ibm.com:31195) ;; *) echo 'unexpected Kubernetes API endpoint' >&2; exit 1;; esac

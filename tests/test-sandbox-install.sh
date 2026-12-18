@@ -19,4 +19,9 @@ if ISSUE=1 WORK_DIR="$D/work" OCE_SANDBOX_MODE=yes bash "$ROOT/scripts/run-oce-t
   echo 'cleanup accepted an unowned install' >&2; exit 1
 fi
 jq -e '.gone == false and .reason == "install ownership was not established"' "$D/work/cleanup.json" >/dev/null
+# An override must stay in the fs<digits> namespace.
+if ISSUE=1 WORK_DIR="$D/work" OCE_TEST_PREFIX=fs1-other bash "$ROOT/scripts/run-oce-test.sh" cleanup > "$D/out" 2>&1; then
+  echo 'cleanup accepted an invalid prefix override' >&2; exit 1
+fi
+grep -q 'bad prefix' "$D/out"
 echo 'sandbox credential, endpoint and cleanup checks passed'

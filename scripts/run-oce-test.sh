@@ -28,8 +28,9 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 : "${ISSUE:?Set ISSUE}"
 : "${WORK_DIR:?Set WORK_DIR}"
 case "$ISSUE" in ''|*[!0-9]*) echo "error: ISSUE must be a number" >&2; exit 1;; esac
-PREFIX=fs$ISSUE
-case "$PREFIX" in fs[0-9]*) ;; *) echo "error: bad prefix" >&2; exit 1;; esac
+PREFIX=${OCE_TEST_PREFIX:-fs$ISSUE}
+case "$PREFIX" in fs*) digits=${PREFIX#fs} ;; *) echo "error: bad prefix" >&2; exit 1;; esac
+case "$digits" in ''|*[!0-9]*) echo "error: bad prefix" >&2; exit 1;; esac
 [ "${#PREFIX}" -le 16 ] || { echo "error: prefix too long" >&2; exit 1; }
 MAX_ROUNDS=${OCE_MAX_ROUNDS:-3}
 DEADLINE_SECONDS=${OCE_DEADLINE_SECONDS:-1800}
