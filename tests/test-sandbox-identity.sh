@@ -102,7 +102,7 @@ check "prepare: succeeds with a stubbed cluster" [ "$rc" = 0 ]
 check "prepare: applies the admission guard before minting the token" \
   [ "$(grep -in 'validatingadmissionpolicy\|oce-installer-secret-guard' "$STUB_LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n 'create token' "$STUB_LOG" | head -1 | cut -d: -f1)" ]
 check "prepare: mints a 2h token for fs7-installer" grep -q 'create token fs7-installer --duration=2h' "$STUB_LOG"
-check "prepare: writes the token file with mode 0600" [ "$(cat "$S/token")" = stub-token-value -a "$(stat -f %Lp "$S/token" 2>/dev/null || stat -c %a "$S/token")" = 600 ]
+check "prepare: writes the token file with mode 0600" [ "$(cat "$S/token")" = stub-token-value -a "$(stat -c %a "$S/token" 2>/dev/null || stat -f %Lp "$S/token")" = 600 ]
 check "prepare: labels the nodes" grep -q 'label node/a oce-role=control' "$STUB_LOG"
 check "prepare: creates the three namespaces" sh -c "[ \$(grep -c 'create namespace fs7-' '$STUB_LOG') = 3 ]"
 check "prepare: SCC bindings made by the runner" sh -c "grep -q 'create rolebinding oce-nonroot-v2' '$STUB_LOG' && grep -q 'create rolebinding nonroot-v2-envoy-proxies' '$STUB_LOG'"
