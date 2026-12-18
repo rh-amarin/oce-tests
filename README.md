@@ -75,8 +75,10 @@ An issue can start a full test run:
 
 ![How a run works: start, gateways on hyp0, install from a fullsend sandbox, finish, and where things live](docs/pipeline.svg)
 
-The controller (`scripts/run-oce-test.sh`) allows 3 rounds and 30 minutes.
-A fixer can repair the scripts between rounds; its changes always come as a
-pull request. Setup: `docs/setup-credentials.md`. Design:
+A run makes one install attempt. The sandbox gets a narrow, 2-hour token
+that cannot read the seeded Secrets. When the install fails, the agent names a
+cause and can propose a patch. The runner checks the patch with
+`scripts/guard-patch.sh` and, after the install is deleted, opens it as a draft
+pull request. The patch never runs on the runner. Setup: `docs/setup-credentials.md`. Design:
 `docs/plan-fullsend-agent.md`. Tests without a cluster: `bash tests/run.sh`.
 The run logs of this public repository are public; secrets are masked.
