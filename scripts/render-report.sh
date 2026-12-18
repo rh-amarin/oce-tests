@@ -30,6 +30,24 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     echo
     echo "The controller did not finish. No state file was written."
   fi
+  if [ -s "$S" ] && jq -e '.failed_step == "agent" and (.agent_diagnostics | type == "object")' "$S" >/dev/null 2>&1; then
+    # Treat even a schema-validated agent result as untrusted; allowlist again.
+    diag=$(python3 -I "$ROOT/scripts/agent-diagnostics.py" sanitize-result "$S" 2>/dev/null || true)
+    if [ -n "$diag" ]; then
+      echo
+      echo "### Agent failure diagnostics"
+      echo
+      printf '%s\n' "$diag" | jq -r '"- Installer phase: `\(.phase)`",
+        "- Provisioning status / phase / code: `\(.provision_status)` / `\(.provision_phase)` / `\(.provision_code)`",
+        "- Last provisioning attempt code: `\(.last_attempt_code)`",
+        "- Deployment status / code: `\(.deployment_status)` / `\(.deployment_code)`",
+        "- Model probe kind / detail / retried: `\(.probe_kind)` / `\(.probe_detail)` / `\(.probe_retried)`",
+        "- Turn status: `\(.turn_status)`",
+                "- Helper mode / failure: `\(.helper_mode)` / `\(.helper_reason)`",
+        "- Helper termination / exit code: `\(.helper_termination)` / `\(.helper_exit_code)`"'
+      echo "- Unknown means no recognized structured evidence was available."
+    fi
+  fi
   echo
   echo "### Versions"
   if [ -s "$V" ]; then
@@ -94,9 +112,9 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     if [ -s "${OCE_GW_DIR:-/nonexistent}/name" ]; then
       gwn=$(head -n1 "$OCE_GW_DIR/name")
       if [ -s "$OCE_GW_DIR/ready" ]; then
-        echo "Fixer gateway \`$gwn\` on hyp0 was ready after $(head -n1 "$OCE_GW_DIR/ready") s (started with the install, deleted at the end)."
+        echo "Fullsend gateway \`$gwn\` on hyp0 was ready after $(head -n1 "$OCE_GW_DIR/ready") s (started with the install, deleted at the end)."
       else
-        echo "Fixer gateway \`$gwn\` on hyp0 did not become ready: $(head -c 200 "$OCE_GW_DIR/failed" 2>/dev/null || echo unknown)."
+        echo "Fullsend gateway \`$gwn\` on hyp0 did not become ready: $(head -c 200 "$OCE_GW_DIR/failed" 2>/dev/null || echo unknown)."
       fi
       echo
     fi
@@ -127,9 +145,9 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     echo "this section is about the test machinery.** Nothing in the script was changed."
     echo
     case $(jq -r .stage "$F") in
-      gateway) echo "- What broke: the throwaway hyp0 gateway the fixer runs on was not ready."
+      gateway) echo "- What broke: the throwaway hyp0 fullsend gateway was not ready."
                echo "- Usual causes: hyp0 refused the sign-in of the \`oce-fixer\` account, or the gateway did not start in time."
-               echo "- Where to look: the step "Delete the fixer gateway" in the run log prints the gateway setup log." ;;
+               echo "- Where to look: the step "Delete the fullsend gateway" in the run log prints the gateway setup log." ;;
       sandbox) echo "- What broke: \`fullsend run oce-fixer\` failed before the agent gave an answer."
                echo "- Usual causes: the sandbox did not start on the gateway, or the model (Vertex) was not reachable."
                echo "- Where to look: the step "Install with retries" in the run log." ;;

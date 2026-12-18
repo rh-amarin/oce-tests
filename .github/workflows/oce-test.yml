@@ -90,7 +90,7 @@ jobs:
     permissions:
       contents: read
       issues: write # the status comment (scripts/status-comment.sh)
-      id-token: write # GitHub OIDC: CI token broker on hyp0 (fixer gateway)
+      id-token: write # GitHub OIDC: CI token broker on hyp0 (fullsend gateway)
     # One install at a time on oce-test. An active run always finishes.
     concurrency:
       group: oce-test
@@ -106,7 +106,7 @@ jobs:
       KEYCLOAK_URL: ${{ vars.KEYCLOAK_URL }}
       KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
       OCE_SOURCE_REPO: ${{ vars.OCE_SOURCE_REPO }}
-      # Fixer through hosted fullsend on a throwaway hyp0 gateway (scripts/hosted/).
+      # Fullsend gateway: a throwaway hyp0 gateway where fullsend runs its agents (scripts/hosted/). OCE_FIXER_ON turns it on.
       OCE_FIXER_ON: "true"
       OCE_SANDBOX_MODE: "yes"
       FULLSEND_VERSION: v0.55.0
@@ -169,7 +169,7 @@ jobs:
             echo "KUBECONFIG=$SECRETS_DIR/kubeconfig"
             echo "SA_FILE=$SECRETS_DIR/sa.json"
             echo "ENMAAS_API_KEY_FILE=$SECRETS_DIR/enmaas"
-            echo "OCE_REDACT_FILES=$SECRETS_DIR/oce-test-token:$SECRETS_DIR/sa.json:$SECRETS_DIR/psa.json:$SECRETS_DIR/enmaas:$SECRETS_DIR/gh-token:$SECRETS_DIR/kc-secret:$SECRETS_DIR/vertex.json"
+            echo "OCE_REDACT_FILES=$WORK_DIR/installer-token:$SECRETS_DIR/oce-test-token:$SECRETS_DIR/sa.json:$SECRETS_DIR/psa.json:$SECRETS_DIR/enmaas:$SECRETS_DIR/gh-token:$SECRETS_DIR/kc-secret:$SECRETS_DIR/vertex.json"
           } >> "$GITHUB_ENV"
 
       - name: Read the issue form
@@ -197,9 +197,9 @@ jobs:
         if: env.OCE_FIXER_ON == 'true'
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
 
-      - name: Start the fixer gateway (background)
+      - name: Start the fullsend gateway (background)
         # Making a gateway takes minutes. It starts now, in parallel with the
-        # install, so a fixer call after a failed round does not wait for it.
+        # install, so the fullsend run does not wait for it.
         # The always() step below deletes it.
         if: env.OCE_FIXER_ON == 'true'
         env:
@@ -212,14 +212,14 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           python3 -I -c 'import jsonschema' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq python3-jsonschema; }
           mkdir -p "$OCE_GW_DIR"
-          GATEWAY_PLACEMENT=network/public,provider/ibm,runtime/kata GATEWAY_EXCLUDED_PLACEMENT=none \
+          OCE_ISSUE="$ISSUE" GATEWAY_PLACEMENT=network/public,provider/ibm,runtime/kata GATEWAY_EXCLUDED_PLACEMENT=none \
             nohup bash scripts/hosted/gateway-up.sh > "$OCE_GW_DIR/up.log" 2>&1 &
           echo $! > "$OCE_GW_DIR/pid"
           echo "gateway-up started (pid $!)"
 
-      - name: Start the test gateway on hyp0 (background)
+      - name: Start the external gateway on hyp0 (background)
         # The gateway OCE runs its agent sandboxes on: new for each run, made by
-        # the same account as the fixer gateway. It gives OCE's account admin on
+        # the same account as the fullsend gateway. It gives OCE's account admin on
         # it and writes SA_FILE. The steps below delete it, unless the install
         # is kept.
         env:
@@ -230,13 +230,13 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           mkdir -p "$OCE_TEST_GW_DIR"
           rm -f "$SECRETS_DIR/sa.json"
-          # Own hsctl config: the fixer gateway's setup runs at the same time.
-          HYPERSHELL_CONFIG=$OCE_TEST_GW_DIR/hsctl-config.yaml OCE_GW_DIR=$OCE_TEST_GW_DIR OCE_GW_MODE=test OCE_GW_NAME="oce-fs$ISSUE-$GITHUB_RUN_ID" \
-            OCE_GW_STALE_PREFIX="oce-fs$ISSUE-" OCE_SA_FILE="$SECRETS_DIR/sa.json" OCE_PSA_FILE="$SECRETS_DIR/psa.json" \
+          # Own hsctl config: the fullsend gateway's setup runs at the same time.
+          HYPERSHELL_CONFIG=$OCE_TEST_GW_DIR/hsctl-config.yaml OCE_GW_DIR=$OCE_TEST_GW_DIR OCE_GW_MODE=external OCE_GW_NAME="oce-test-$ISSUE-$GITHUB_RUN_ID-external" \
+            OCE_GW_STALE_PREFIX="oce-test-$ISSUE- oce-fs$ISSUE-" OCE_SA_FILE="$SECRETS_DIR/sa.json" OCE_PSA_FILE="$SECRETS_DIR/psa.json" \
             nohup bash scripts/hosted/gateway-up.sh > "$OCE_TEST_GW_DIR/up.log" 2>&1 &
           echo $! > "$OCE_TEST_GW_DIR/pid"
 
-      - name: Wait for the test gateway
+      - name: Wait for the external gateway
         timeout-minutes: 16
         run: |
           set -uo pipefail
@@ -246,10 +246,10 @@ jobs:
           done
           python3 -I scripts/redact.py < "$OCE_TEST_GW_DIR/up.log" | tail -n 30
           if [ ! -e "$OCE_TEST_GW_DIR/ready" ]; then
-            echo "::error::the test gateway on hyp0 is not ready: $(cat "$OCE_TEST_GW_DIR/failed" 2>/dev/null || echo 'timed out')"
+            echo "::error::the external gateway on hyp0 is not ready: $(cat "$OCE_TEST_GW_DIR/failed" 2>/dev/null || echo 'timed out')"
             exit 1
           fi
-          [ -s "$SECRETS_DIR/sa.json" ] || { echo "::error::no service-account bundle for the test gateway"; exit 1; }
+          [ -s "$SECRETS_DIR/sa.json" ] || { echo "::error::no service-account bundle for the external gateway"; exit 1; }
 
       - name: Record the OpenShell version under test
         # Read-only status call to the gateway OCE uses. Never fails the run.
@@ -289,8 +289,23 @@ jobs:
             ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;;
             *) failed=unknown ;;
           esac
+          diag=null
+          if [ "$failed" = agent ] && jq -e '.agent_diagnostics | type == "object"' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
+            diag=$(python3 -I scripts/agent-diagnostics.py sanitize-result "$WORK_DIR/agent-result.json" 2>/dev/null) || diag=null
+          fi
           echo "::notice title=OCE install result::result=$result stage=${failed:-none} launcher_exit=$rc"
-          jq -n --arg result "$result" --arg reason "$reason" --arg prefix "$OCE_TEST_PREFIX" --arg issue "$ISSUE" --arg step "$failed" --argjson seconds "$(($(date +%s)-started))" --argjson limit "$OCE_DEADLINE_SECONDS" '{result:$result,reason:$reason,prefix:$prefix,issue:$issue,failed_step:$step,seconds:$seconds,deadline_seconds:$limit,rounds:1,max_rounds:1}' > "$WORK_DIR/state.json"
+          if [ "$diag" != null ]; then
+            echo "::notice title=OCE agent diagnostics::$(printf '%s' "$diag" | jq -c .)"
+          fi
+          jq -n --arg result "$result" --arg reason "$reason" --arg prefix "$OCE_TEST_PREFIX" --arg issue "$ISSUE" --arg step "$failed" --argjson seconds "$(($(date +%s)-started))" --argjson limit "$OCE_DEADLINE_SECONDS" --argjson diag "$diag" '{result:$result,reason:$reason,prefix:$prefix,issue:$issue,failed_step:$step,seconds:$seconds,deadline_seconds:$limit,rounds:1,max_rounds:1} + (if $diag == null then {} else {agent_diagnostics:$diag} end)' > "$WORK_DIR/state.json"
+          # The agent's diagnosis of a failed install. It is untrusted text: only a
+          # fixed cause word, and redacted, shortened notes, go into the report.
+          : > "$WORK_DIR/fixes.jsonl"
+          if [ "$result" = FAIL ] && jq -e 'has("cause")' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
+            jq -c '{round:1, cause:(.cause // "unknown"), summary:((.summary // "") | .[0:300]), fix:((.fix // "") | .[0:300]),
+                    finding:((.finding // "") | .[0:600]), applied:(.patch_state == "guarded"), rejected:(.patch_state == "rejected")}' \
+              "$WORK_DIR/agent-result.json" | python3 -I scripts/redact.py > "$WORK_DIR/fixes.jsonl" || : > "$WORK_DIR/fixes.jsonl"
+          fi
           echo "result=$result" >> "$GITHUB_OUTPUT"
           [ "$result" = PASS ]
 
@@ -304,7 +319,7 @@ jobs:
           set -o pipefail
           bash scripts/run-oce-test.sh cleanup 2>&1 | python3 -I scripts/redact.py
 
-      - name: Delete the test gateway
+      - name: Delete the external gateway
         # After the install is gone. A kept install keeps its gateway; the
         # nightly sweep deletes both once the label agent/keep-install is removed.
         if: always()
@@ -313,12 +328,12 @@ jobs:
           set -uo pipefail
           export PATH="$HOME/.local/bin:$PATH"
           if jq -e .kept "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
-            echo "keeping the test gateway $(cat "$OCE_TEST_GW_DIR/name" 2>/dev/null) with the install"
+            echo "keeping the external gateway $(cat "$OCE_TEST_GW_DIR/name" 2>/dev/null) with the install"
             exit 0
           fi
           HYPERSHELL_CONFIG=$OCE_TEST_GW_DIR/hsctl-config.yaml OCE_GW_DIR=$OCE_TEST_GW_DIR bash scripts/hosted/gateway-down.sh 2>&1 | python3 -I scripts/redact.py
 
-      - name: Delete the fixer gateway
+      - name: Delete the fullsend gateway
         if: always() && env.OCE_FIXER_ON == 'true'
         timeout-minutes: 5
         run: |

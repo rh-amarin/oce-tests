@@ -1,0 +1,182 @@
+# Admission guard for the sandboxed OCE installer ServiceAccounts.
+#
+# Cluster-wide and shared by every run. scripts/sandbox-identity.sh applies it
+# with the runner's admin token before it mints an installer token; applying it
+# again changes nothing. It needs Kubernetes 1.30+ (OpenShift 4.17+).
+#
+# Both policies act ONLY on requests from system:serviceaccount:fs<n>-system:fs<n>-installer.
+# Every other user is untouched. failurePolicy is Fail: if the policy cannot be
+# evaluated, the installer's write is refused.
+#
+# 1. oce-installer-secret-guard: the installer cannot read Secrets with the API,
+#    so the other way to read one is to run code that mounts it. A workload
+#    (Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, ReplicationController,
+#    Job, CronJob) is refused when it
+#      - references a runner-seeded Secret (volume, projected volume, env, envFrom), or
+#      - runs as a ServiceAccount other than default or the chart's initialization one
+#        (the chart's API and worker ServiceAccounts can read OCE's own Secrets),
+#    unless it has the exact shape of OCE's own Deployments:
+#      - every container image is a digest-pinned OCE controller or runtime image,
+#      - no `command`, and `args` is exactly the API or worker entry point,
+#      - no env var that changes how the program loads code (NODE_*, LD_*),
+#      - volumes are Secrets or emptyDirs, mounted under /etc/openclaw or /run/openclaw,
+#        with no subPath.
+# 2. oce-installer-scope-guard: the installer holds cluster-wide create/update on
+#    RoleBindings and NetworkPolicies, because OCE creates tenant namespaces while
+#    the install runs. This policy limits those writes to the run's own
+#    namespaces, envoy-gateway-system and OCE tenant namespaces (label
+#    openclaw.dev/namespace), limits RoleBindings to the roles OCE's tenant step
+#    binds, and refuses any subject except OCE's ServiceAccounts or the
+#    ServiceAccounts group of the target namespace. The installer cannot bind itself.
+#
+# Seeded Secrets: occ-openshell-oidc, oce-enmaas-seed, occ-oidc-login (created by
+# the runner) and occ-private-listener-tls (a copy of the ingress certificate).
+# Keep the list in scripts/sandbox-identity.sh (SEEDED_SECRETS) in step.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: oce-installer-secret-guard
+  labels: {app.kubernetes.io/part-of: oce-tests}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["*"]
+      operations: [CREATE, UPDATE]
+      resources: [pods, replicationcontrollers]
+    - apiGroups: [apps]
+      apiVersions: ["*"]
+      operations: [CREATE, UPDATE]
+      resources: [deployments, statefulsets, daemonsets, replicasets]
+    - apiGroups: [batch]
+      apiVersions: ["*"]
+      operations: [CREATE, UPDATE]
+      resources: [jobs, cronjobs]
+  matchConditions:
+  - name: installer-only
+    expression: "request.userInfo.username.matches('^system:serviceaccount:fs[0-9]+-system:fs[0-9]+-installer$')"
+  variables:
+  - name: seeded
+    expression: "['occ-openshell-oidc', 'oce-enmaas-seed', 'occ-oidc-login', 'occ-private-listener-tls']"
+  - name: spec
+    expression: >-
+      object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec :
+      (object.kind == 'Pod' ? object.spec : object.spec.template.spec)
+  - name: containers
+    expression: >-
+      variables.spec.containers +
+      (has(variables.spec.initContainers) ? variables.spec.initContainers : []) +
+      (has(variables.spec.ephemeralContainers) ? variables.spec.ephemeralContainers : [])
+  - name: volumes
+    expression: "has(variables.spec.volumes) ? variables.spec.volumes : []"
+  - name: refsSeeded
+    expression: >-
+      variables.volumes.exists(v,
+        (has(v.secret) && v.secret.secretName in variables.seeded) ||
+        (has(v.projected) && has(v.projected.sources) &&
+          v.projected.sources.exists(s, has(s.secret) && s.secret.name in variables.seeded))) ||
+      variables.containers.exists(c,
+        (has(c.env) && c.env.exists(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef) &&
+          e.valueFrom.secretKeyRef.name in variables.seeded)) ||
+        (has(c.envFrom) && c.envFrom.exists(e, has(e.secretRef) && e.secretRef.name in variables.seeded)))
+  - name: serviceAccount
+    expression: >-
+      has(variables.spec.serviceAccountName) ? variables.spec.serviceAccountName :
+      (has(variables.spec.serviceAccount) ? variables.spec.serviceAccount : 'default')
+  - name: usesOceServiceAccount
+    expression: "!(variables.serviceAccount in ['default', 'openclaw-enterprise-initialization'])"
+  - name: ociShape
+    expression: >-
+      variables.containers.all(c,
+        c.image.matches('^ghcr[.]io/openclaw/openclaw-enterprise-(controller|runtime)@sha256:[0-9a-f]{64}$') &&
+        !has(c.command) &&
+        (!has(c.args) || c.args == ['apps/controller/src/server.mjs'] || c.args == ['apps/controller/src/worker.mjs']) &&
+        (!has(c.env) || c.env.all(e, !e.name.startsWith('NODE_') || e.name in ['NODE_ENV', 'NODE_EXTRA_CA_CERTS'])) &&
+        (!has(c.env) || c.env.all(e, !e.name.startsWith('LD_'))) &&
+        (!has(c.volumeMounts) || c.volumeMounts.all(m,
+          !has(m.subPath) && !has(m.subPathExpr) &&
+          (m.mountPath.startsWith('/etc/openclaw/') || m.mountPath.startsWith('/run/openclaw')))) &&
+        (!has(c.envFrom) || c.envFrom.all(e, !has(e.secretRef) || !(e.secretRef.name in variables.seeded)))) &&
+      variables.volumes.all(v, has(v.secret) || has(v.emptyDir) || has(v.projected)) &&
+      !(has(variables.spec.hostPID) && variables.spec.hostPID) &&
+      !(has(variables.spec.hostNetwork) && variables.spec.hostNetwork)
+  validations:
+  - expression: "!(variables.refsSeeded || variables.usesOceServiceAccount) || variables.ociShape"
+    messageExpression: >-
+      'workload ' + object.metadata.name + ' references a seeded Secret or runs as ServiceAccount ' +
+      variables.serviceAccount + ': it must use only digest-pinned OCE images, no command, the OCE entry point as args, and Secret or emptyDir volumes under /etc/openclaw or /run/openclaw'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: oce-installer-secret-guard
+  labels: {app.kubernetes.io/part-of: oce-tests}
+spec:
+  policyName: oce-installer-secret-guard
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: oce-installer-scope-guard
+  labels: {app.kubernetes.io/part-of: oce-tests}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [rbac.authorization.k8s.io]
+      apiVersions: ["*"]
+      operations: [CREATE, UPDATE]
+      resources: [rolebindings]
+    - apiGroups: [networking.k8s.io]
+      apiVersions: ["*"]
+      operations: [CREATE, UPDATE]
+      resources: [networkpolicies]
+  matchConditions:
+  - name: installer-only
+    expression: "request.userInfo.username.matches('^system:serviceaccount:fs[0-9]+-system:fs[0-9]+-installer$')"
+  variables:
+  # fs<n>- : the run prefix, from the installer's own namespace fs<n>-system.
+  - name: home
+    expression: "request.userInfo.username.split(':')[2]"
+  - name: prefix
+    expression: "variables.home.substring(0, variables.home.size() - 6)"
+  - name: target
+    expression: "request.namespace"
+  - name: allowedTarget
+    expression: >-
+      variables.target.startsWith(variables.prefix) ||
+      variables.target == 'envoy-gateway-system' ||
+      (variables.target.startsWith('oce-') && has(namespaceObject.metadata.labels) &&
+        'openclaw.dev/namespace' in namespaceObject.metadata.labels)
+  - name: allowedRoles
+    expression: >-
+      [variables.prefix + 'openclaw-tenant-api', variables.prefix + 'openclaw-tenant-configuration',
+       variables.prefix + 'openclaw-tenant-worker', 'system:openshift:scc:nonroot-v2']
+  validations:
+  - expression: "variables.allowedTarget"
+    messageExpression: >-
+      'the installer may write ' + request.resource.resource + ' only in its own namespaces, envoy-gateway-system and OCE tenant namespaces, not in ' + variables.target
+  - expression: >-
+      request.resource.resource != 'rolebindings' ||
+      (object.roleRef.kind == 'ClusterRole' && object.roleRef.name in variables.allowedRoles)
+    message: "the installer may bind only OCE's tenant roles and the nonroot-v2 SCC role"
+  - expression: >-
+      request.resource.resource != 'rolebindings' ||
+      (has(object.subjects) && object.subjects.all(s,
+        (s.kind == 'ServiceAccount' && has(s.namespace) && s.namespace == variables.home &&
+          s.name in ['openclaw-enterprise-api', 'openclaw-enterprise-worker']) ||
+        (s.kind == 'ServiceAccount' && has(s.namespace) && s.namespace == variables.target && s.name == 'default') ||
+        (s.kind == 'Group' && s.name in ['system:serviceaccounts:' + variables.target, 'system:serviceaccounts:' + variables.home])))
+    message: "the installer may bind only OCE's API and worker ServiceAccounts or the ServiceAccounts group of the target namespace"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: oce-installer-scope-guard
+  labels: {app.kubernetes.io/part-of: oce-tests}
+spec:
+  policyName: oce-installer-scope-guard
+  validationActions: [Deny]

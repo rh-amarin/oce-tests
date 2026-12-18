@@ -10,6 +10,14 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 W=${1:?usage: open-learning-pr.sh WORK_DIR}
 : "${GH_TOKEN:?}"; : "${REPOSITORY:?}"; : "${ISSUE:?}"
 cd "$ROOT"
+# A patch proposed by the sandbox agent after a failed install (see
+# .fullsend/scripts/post-oce-install.sh). It is only applied to the checkout so
+# it can be committed to a branch: it is never run in this job.
+if [ -s "$W/proposed.patch" ]; then
+  "$ROOT/scripts/guard-patch.sh" "$W/proposed.patch" >&2
+  git apply --check "$W/proposed.patch" >&2 && git apply "$W/proposed.patch" ||
+    { echo "warning: the proposed patch does not apply to this checkout" >&2; }
+fi
 changed=$(git status --porcelain -- install-oce.sh keycloak.sh knowledge | awk '{print $2}')
 [ -n "$changed" ] || exit 0
 # Anything outside the allowlist means something went wrong: stop.
@@ -46,8 +54,15 @@ body=$W/pr-body.md
   echo
   jq -r 'select(.applied) | "- Round \(.round) (cause: \(.cause)): \(.summary) Fix: \(.fix)"' "$W/fixes.jsonl" 2>/dev/null | cut -c1-600
   echo
-  [ "$result" = PASS ] && echo "The run passed after these changes." ||
-    echo "**The run did not pass after these changes.** This PR is a draft. Check it before you use it."
+  if [ -s "$W/proposed.patch" ]; then
+    echo "The install **failed** first. The agent proposed this patch from the failure log."
+    echo "It has **not been tested**: a verification run must pass before you merge it."
+  elif [ "$result" = PASS ]; then
+    echo "The run passed with these changes."
+  else
+    echo "**The run did not pass with these changes.**"
+  fi
+  [ "$result" = PASS ] || echo "This PR is a draft. Check it before you use it."
   echo
   echo "Review the diff with care: the agent wrote it. CODEOWNERS review is required."
   echo

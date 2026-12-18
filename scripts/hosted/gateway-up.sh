@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Make a throwaway OpenShell gateway on hyp0 for the fixer, the way HyperShell's
+# Make a throwaway OpenShell gateway on hyp0 for the fullsend run, the way HyperShell's
 # hosted fullsend does it (.github/workflows/fullsend.yml there):
 #
 #  1. GitHub OIDC token -> the HyperShell CI token broker, acting as the
 #     imported PlatformServiceAccount oce-fixer
 #     (.hypershell/platform/oce-fixer-psa.yaml). hsctl logs in with it.
-#  2. hsctl apply a Gateway named oce-fix-<run>-<attempt>.
+#  2. hsctl apply a Gateway named oce-test-<issue>-<run>-fullsend (oce-test-<issue>-<run>-external for the OCE gateway).
 #  3. When the gateway has a route and an OIDC client, log the openshell CLI in
 #     with a broker gateway token (audience = gateway ID, same account).
 #  4. Load the Vertex key into the gateway's google-cloud provider. The key stays
@@ -14,14 +14,18 @@
 # Usage: gateway-up.sh            (the workflow starts it in the background)
 # Env:   OCE_GW_DIR               state dir; this script writes name, id,
 #                                 gateway.json, then `ready` or `failed` (reason)
-#        OCE_GW_MODE              fixer (default): step 4 above
-#                                 test: the gateway OCE runs on. Instead of step 4,
+#        OCE_GW_MODE              fullsend (default): step 4 above
+#                                 external: the gateway OCE runs its sandboxes on. Instead of step 4,
 #                                 give the PlatformServiceAccount in OCE_PSA_FILE
 #                                 admin on it and write OCE's credential to
 #                                 OCE_SA_FILE (mode 0600)
-#        OCE_GW_NAME              gateway name (default oce-fix-<run>-<attempt>)
-#        OCE_GW_STALE_PREFIX      test mode: first delete other gateways whose
-#                                 name starts with this (a kept install's gateway)
+#        OCE_GW_NAME              gateway name (default oce-test-<issue>-<run>-fullsend;
+#                                 the workflow names the external one
+#                                 oce-test-<issue>-<run>-external)
+#        OCE_ISSUE                issue number for the default name (default 0)
+#        OCE_GW_STALE_PREFIX      external mode: space-separated name prefixes; first
+#                                 delete other gateways that start with one (a kept
+#                                 install's gateway), except those ending -fullsend
 #        HYPERSHELL_API_URL, CI_PROVIDER, FLEET_AUD, BROKER_SERVICE_ACCOUNT
 #        OCE_VERTEX_KEY_FILE, ANTHROPIC_VERTEX_PROJECT_ID, CLOUD_ML_REGION
 #        GATEWAY_PLACEMENT (default network/public,provider/ibm)
@@ -35,11 +39,11 @@ H=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$H/../.." && pwd)
 : "${OCE_GW_DIR:?Set OCE_GW_DIR}"
 : "${HYPERSHELL_API_URL:?}" "${CI_PROVIDER:?}" "${FLEET_AUD:?}" "${BROKER_SERVICE_ACCOUNT:?}"
-MODE=${OCE_GW_MODE:-fixer}
+MODE=${OCE_GW_MODE:-fullsend}
 case "$MODE" in
-  fixer) : "${OCE_VERTEX_KEY_FILE:?}" "${ANTHROPIC_VERTEX_PROJECT_ID:?}" ;;
-  test) : "${OCE_SA_FILE:?Set OCE_SA_FILE}" "${OCE_PSA_FILE:?Set OCE_PSA_FILE}" ;;
-  *) echo "gateway-up: OCE_GW_MODE must be fixer or test" >&2; exit 2 ;;
+  fullsend) : "${OCE_VERTEX_KEY_FILE:?}" "${ANTHROPIC_VERTEX_PROJECT_ID:?}" ;;
+  external) : "${OCE_SA_FILE:?Set OCE_SA_FILE}" "${OCE_PSA_FILE:?Set OCE_PSA_FILE}" ;;
+  *) echo "gateway-up: OCE_GW_MODE must be fullsend or external" >&2; exit 2 ;;
 esac
 mkdir -p "$OCE_GW_DIR"
 rm -f "$OCE_GW_DIR/ready" "$OCE_GW_DIR/failed"
@@ -60,10 +64,12 @@ rc=0; relogin || rc=$?
 [ "$rc" != 3 ] || fail "the CI token broker refused (403): PlatformServiceAccount $BROKER_SERVICE_ACCOUNT is disabled or does not trust this run"
 [ "$rc" = 0 ] || fail "CI token broker login failed (exit $rc)"
 
-name=${OCE_GW_NAME:-"oce-fix-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"}
-if [ "$MODE" = test ] && [ -n "${OCE_GW_STALE_PREFIX:-}" ]; then
+name=${OCE_GW_NAME:-"oce-test-${OCE_ISSUE:-0}-${GITHUB_RUN_ID:-local}-fullsend"}
+if [ "$MODE" = external ] && [ -n "${OCE_GW_STALE_PREFIX:-}" ]; then
   hsctl list gateways -o json | jq -r --arg p "$OCE_GW_STALE_PREFIX" --arg n "$name" \
-    '(.items // [])[] | select((.name|startswith($p)) and .name != $n) | "\(.id) \(.name)"' |
+    '($p | split(" ") | map(select(length > 0))) as $ps | (.items // [])[] |
+     select(.name != $n and (.name | endswith("-fullsend") | not) and (.name as $x | $ps | any(. as $q | $x | startswith($q)))) |
+     "\(.id) \(.name)"' |
   while read -r sid sname; do
     echo "gateway-up: deleting the earlier gateway $sname ($sid)"
     hsctl delete gateway "$sid" --yes >/dev/null || echo "gateway-up: could not delete $sname" >&2
@@ -109,7 +115,7 @@ for i in $(seq 1 24); do
   sleep 15
 done
 
-if [ "$MODE" = test ]; then
+if [ "$MODE" = external ]; then
   # The credential OCE stores. A service account may not create gateway service
   # accounts, so OCE uses a REST-created PlatformServiceAccount (OCE_PSA_FILE,
   # made once by a person). Give it admin on this gateway (an owner may grant,

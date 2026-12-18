@@ -114,6 +114,14 @@ mkdir -p "$RUN_DIR"; chmod 700 "$RUN_DIR"
 k() { kubectl --kubeconfig "$KUBECONFIG" "$@"; }
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+sandbox() { [ "${OCE_SANDBOX_MODE:-}" = yes ]; }
+# The sandbox identity has no read access to Secrets (policies/oce-installer-rbac.tmpl.yaml), and Helm's
+# default release storage is Secrets. Keep releases in ConfigMaps. `occ installation install` refuses
+# any other driver, so the sandbox installs with Helm directly (stage_install).
+if sandbox; then export HELM_DRIVER=configmap; fi
+# Create or update a Secret from a manifest on stdin without reading it first: server-side apply
+# needs create and patch only. Client-side `kubectl apply` reads the object, which the sandbox cannot.
+apply_secret() { k apply --server-side --force-conflicts -f - >/dev/null; }
 
 need() { local c; for c in "$@"; do command -v "$c" >/dev/null || die "missing tool: $c"; done; }
 
@@ -122,7 +130,8 @@ preflight() {
   # Refuse any cluster except oce-test. A wrong kubeconfig must never get a write.
   local ctx; ctx=$(k config current-context)
   case "$ctx" in *oce-test*|*dcghhsiw0ffa6kc095vg*) ;; *) die "context '$ctx' is not oce-test";; esac
-  k get clusterversion version -o name >/dev/null
+  if sandbox; then k get namespace "$NS" -o name >/dev/null   # the runner created it; the installer reads no cluster-wide config
+  else k get clusterversion version -o name >/dev/null; fi
   [ -s "$SA_FILE" ] || die "service-account file missing: $SA_FILE"
 }
 
@@ -229,13 +238,13 @@ stage_images() {
   fi
   # Source at exactly that revision (chart, jq templates, scripts). The checkout is not changed.
   rm -rf "$RUN_DIR/oce-src"; mkdir -p "$RUN_DIR/oce-src" "$RUN_DIR/bin"
-  if [ "${OCE_SANDBOX_MODE:-}" = yes ]; then
+  if sandbox || [ "${OCE_SOURCE_FROM_GITHUB:-}" = yes ]; then
     # The public repository supplies the exact source revision named by the
     # controller image. Git verifies the fetched commit and object contents.
     case "$crev" in *[!0-9a-f]*|'') die "invalid image source revision";; esac
     [ "${#crev}" = 40 ] || die "invalid image source revision length"
     rm -rf "$RUN_DIR/oce-fetch"; git init -q "$RUN_DIR/oce-fetch"
-    git -C "$RUN_DIR/oce-fetch" fetch -q --depth=1 https://github.com/openclaw/openclaw-enterprise.git "$crev"
+    git -C "$RUN_DIR/oce-fetch" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q --depth=1 https://github.com/openclaw/openclaw-enterprise.git "$crev"
     [ "$(git -C "$RUN_DIR/oce-fetch" rev-parse 'FETCH_HEAD^{commit}')" = "$crev" ] || die "fetched source revision mismatch"
     git -C "$RUN_DIR/oce-fetch" archive "$crev" | tar -x -C "$RUN_DIR/oce-src"
     rm -rf "$RUN_DIR/oce-fetch"
@@ -245,7 +254,8 @@ stage_images() {
   fi
   grep -q tlsMode "$RUN_DIR/oce-src/deploy/helm/openclaw-enterprise/templates/_gateway-routing.tpl" ||
     die "OCE revision $crev predates gatewayRouting.private.tlsMode: no public callback certificate, so sandboxes on hyp1 cannot enroll. Use a newer commit."
-  ( cd "$RUN_DIR/oce-src" && go build -o "$RUN_DIR/bin/occ" ./cmd/occ )
+  # occ is only used by the non-sandbox install; the sandbox installs with Helm directly (scripts/oce-sandbox-kube.sh).
+  if [ "${OCE_SKIP_OCC_BUILD:-}" != yes ] && ! sandbox; then ( cd "$RUN_DIR/oce-src" && go build -o "$RUN_DIR/bin/occ" ./cmd/occ ); fi
   jq -n --arg channel "$ctag" --arg rev "$crev" --arg c "$c" --arg r "$r" --arg envoy "$envoy" \
     --arg created "$(jq -r .Created "$RUN_DIR/controller.inspect.json")" \
     '{oce:{channel:$channel,revision:$rev,controller:$c,runtime:$r,image_created:$created},envoy:(if $envoy=="" then null else $envoy end)}' \
@@ -256,13 +266,15 @@ stage_images() {
 # ---- cluster prerequisites + postgres ---------------------------------------
 stage_postgres() {
   preflight
-  say "labelling the 3 workers oce-role=control (OCE node selectors; agents run on hyp1)"
-  for n in $(k get nodes -o name); do k label "$n" oce-role=control --overwrite >/dev/null; done
-  k create namespace "$NS" --dry-run=client -o yaml | k apply -f - >/dev/null
-  k create namespace "$DB_NS" --dry-run=client -o yaml | k apply -f - >/dev/null
-  # UNVERIFIED: the official postgres image runs as uid 999; OpenShift needs the nonroot-v2 SCC for it.
-  k -n "$DB_NS" create rolebinding postgres-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
-    --serviceaccount="$DB_NS:default" --dry-run=client -o yaml | k apply -f - >/dev/null
+  if ! sandbox; then
+    say "labelling the 3 workers oce-role=control (OCE node selectors; agents run on hyp1)"
+    for n in $(k get nodes -o name); do k label "$n" oce-role=control --overwrite >/dev/null; done
+    k create namespace "$NS" --dry-run=client -o yaml | k apply -f - >/dev/null
+    k create namespace "$DB_NS" --dry-run=client -o yaml | k apply -f - >/dev/null
+    # UNVERIFIED: the official postgres image runs as uid 999; OpenShift needs the nonroot-v2 SCC for it.
+    k -n "$DB_NS" create rolebinding postgres-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
+      --serviceaccount="$DB_NS:default" --dry-run=client -o yaml | k apply -f - >/dev/null
+  fi  # sandbox: the runner made the namespaces, node labels and SCC bindings (scripts/sandbox-identity.sh)
 
   local s="$RUN_DIR/secrets"; mkdir -p "$s"
   if [ ! -e "$RUN_DIR/database-ready" ]; then
@@ -300,9 +312,9 @@ CNF
     printf '%s' "$appw" > "$s/.appw"; printf '%s' "$migw" > "$s/.migw"
 
     k -n "$DB_NS" create secret generic postgres-admin --from-file=password="$s/postgres-admin-password" \
-      --dry-run=client -o yaml | k apply -f - >/dev/null
+      --dry-run=client -o yaml | apply_secret
     k -n "$DB_NS" create secret generic postgres-tls --from-file=tls.crt="$s/db-server.crt" \
-      --from-file=tls.key="$s/db-server.key" --dry-run=client -o yaml | k apply -f - >/dev/null
+      --from-file=tls.key="$s/db-server.key" --dry-run=client -o yaml | apply_secret
     k apply -n "$DB_NS" -f - <<YAML >/dev/null
 apiVersion: v1
 kind: Service
@@ -368,19 +380,17 @@ SQL
   # OCE system secrets. The gateway client secret comes from the HyperShell service account.
   say "creating OCE secrets in $NS"
   k -n "$NS" create secret generic occ-database --from-file=application-url="$s/application-url" \
-    --from-file=migration-url="$s/migration-url" --dry-run=client -o yaml | k apply -f - >/dev/null
+    --from-file=migration-url="$s/migration-url" --dry-run=client -o yaml | apply_secret
   k -n "$NS" create secret generic occ-database-ca --from-file=ca.pem="$s/database-ca.pem" \
-    --dry-run=client -o yaml | k apply -f - >/dev/null
+    --dry-run=client -o yaml | apply_secret
   k -n "$NS" create secret generic occ-auth --from-file=secret="$s/auth-secret" \
-    --dry-run=client -o yaml | k apply -f - >/dev/null
+    --dry-run=client -o yaml | apply_secret
   k -n "$NS" create secret generic occ-private-gateway-key --from-file=occ="$s/routing-key" \
-    --dry-run=client -o yaml | k apply -f - >/dev/null
-  if [ "${OCE_SANDBOX_MODE:-}" = yes ]; then
-    k -n "$NS" get secret occ-openshell-oidc -o name >/dev/null || die "runner must seed occ-openshell-oidc"
-  else
+    --dry-run=client -o yaml | apply_secret
+  if ! sandbox; then   # sandbox: the runner seeded occ-openshell-oidc; the installer cannot read it back
     jq -j '.credential.client_secret' "$SA_FILE" > "$s/openshell-client-secret"
     k -n "$NS" create secret generic occ-openshell-oidc --from-file=client-secret="$s/openshell-client-secret" \
-      --dry-run=client -o yaml | k apply -f - >/dev/null
+      --dry-run=client -o yaml | apply_secret
   fi
   # Trust bundle for the gateway and Keycloak: both use public certificates, so the system
   # trust store applies and no CA Secret is needed (UNVERIFIED: hyp1 gateway cert is Let's Encrypt).
@@ -494,13 +504,18 @@ stage_install() {
   [ ! -e "$RUN_DIR/install-receipt" ] || die "already installed (receipt exists). Upgrades are a separate stage (not written yet)."
   local controller; controller=$(jq -er .oce.controller "$RUN_DIR/versions.json")
   # OpenShift: OCE pods use uid 1000 and fsGroup 1000, which restricted-v2 rejects. nonroot-v2 allows both.
-  k -n "$NS" create rolebinding oce-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
-    --group="system:serviceaccounts:$NS" --dry-run=client -o yaml | k apply -f - >/dev/null
+  # (sandbox: the runner made this binding)
+  if ! sandbox; then
+    k -n "$NS" create rolebinding oce-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
+      --group="system:serviceaccounts:$NS" --dry-run=client -o yaml | k apply -f - >/dev/null
+  fi
   k -n "$NS" create secret generic occ-installation-startup \
-    --from-file=installation.yaml="$RUN_DIR/installation.json" --dry-run=client -o yaml | k apply -f - >/dev/null
+    --from-file=installation.yaml="$RUN_DIR/installation.json" --dry-run=client -o yaml | apply_secret
   # OpenShift: DNS pods live in openshift-dns (port 5353 on the pod). OCE's own policies name kube-system only.
   # Needed in the OCE namespace and for the Envoy proxy pods OCE creates in envoy-gateway-system.
-  for dns_ns in "$NS" envoy-gateway-system; do
+  local dns_namespaces="$NS envoy-gateway-system"
+  ! sandbox || dns_namespaces=$NS   # sandbox: the runner made the shared envoy-gateway-system policy
+  for dns_ns in $dns_namespaces; do
     k -n "$dns_ns" apply -f - <<YAML >/dev/null
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -523,19 +538,26 @@ YAML
     spec:{podSelector:{matchLabels:{"app.kubernetes.io/name":"openclaw-enterprise","app.kubernetes.io/instance":"'"$RELEASE"'","app.kubernetes.io/component":"initialization"}},
       policyTypes:["Egress"],egress:[{to:[{ipBlock:{cidr:($ip+"/32")}}],
         ports:[{protocol:"UDP",port:53},{protocol:"TCP",port:53}]}]}}' | k apply -f - >/dev/null
-  # The occ CLI generates the bootstrap credentials and Secret itself (no PVC helper in this OCE revision).
-  "$RUN_DIR/bin/occ" installation install --release "$RELEASE" \
-    --chart "$RUN_DIR/oce-src/deploy/helm/openclaw-enterprise" \
-    --kubeconfig "$KUBECONFIG" --context "$(k config current-context)" --kube-namespace "$NS" \
-    --values "$RUN_DIR/values.json" --receipt "$RUN_DIR/install-receipt" --wait-timeout 10m
-  k -n "$NS" rollout status deploy/openclaw-enterprise-api --timeout=5m
-  ls -dt "$HOME"/.local/state/occ/installation-credentials/*/ | head -1 > "$RUN_DIR/credentials-dir"
-  # OpenShift: the Envoy proxy pods OCE creates use a fixed uid; give them nonroot-v2.
-  for sa in $(k -n envoy-gateway-system get sa -o name | sed 's#serviceaccount/##' | grep -v '^\(default\|builder\|deployer\|pipeline\)$'); do
-    k -n envoy-gateway-system create rolebinding "nonroot-v2-$sa" \
-      --clusterrole=system:openshift:scc:nonroot-v2 --serviceaccount="envoy-gateway-system:$sa" \
-      --dry-run=client -o yaml | k apply -f - >/dev/null
-  done
+  if sandbox; then
+    # occ cannot run here: it refuses a Helm release store other than Secrets and reads Secrets.
+    source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/oce-sandbox-kube.sh"
+    sandbox_helm_install
+    k -n "$NS" rollout status deploy/openclaw-enterprise-api --timeout=5m
+  else
+    # The occ CLI generates the bootstrap credentials and Secret itself (no PVC helper in this OCE revision).
+    "$RUN_DIR/bin/occ" installation install --release "$RELEASE" \
+      --chart "$RUN_DIR/oce-src/deploy/helm/openclaw-enterprise" \
+      --kubeconfig "$KUBECONFIG" --context "$(k config current-context)" --kube-namespace "$NS" \
+      --values "$RUN_DIR/values.json" --receipt "$RUN_DIR/install-receipt" --wait-timeout 10m
+    k -n "$NS" rollout status deploy/openclaw-enterprise-api --timeout=5m
+    ls -dt "$HOME"/.local/state/occ/installation-credentials/*/ | head -1 > "$RUN_DIR/credentials-dir"
+    # OpenShift: the Envoy proxy pods OCE creates use a fixed uid; give them nonroot-v2.
+    for sa in $(k -n envoy-gateway-system get sa -o name | sed 's#serviceaccount/##' | grep -v '^\(default\|builder\|deployer\|pipeline\)$'); do
+      k -n envoy-gateway-system create rolebinding "nonroot-v2-$sa" \
+        --clusterrole=system:openshift:scc:nonroot-v2 --serviceaccount="envoy-gateway-system:$sa" \
+        --dry-run=client -o yaml | k apply -f - >/dev/null
+    done
+  fi
   say "OCE installed. The admin password and service key are in ~/.local/state/occ/installation-credentials/<id>/ (newest directory)."
   say "Not done by this script: tenant RoleBindings, tenant policies on oce-test (OCE renders them), worker start (replicaCount), first Agent."
 }
@@ -590,6 +612,7 @@ operator_session() {
   source "$RUN_DIR/operator-session.sh"; source "$RUN_DIR/platform.sh"
   # Override OCE's exec-based request and turn helpers with disposable Jobs.
   source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/oce-helper-jobs.sh"
+  if sandbox; then source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/oce-sandbox-kube.sh"; fi
   set -u
 }
 
@@ -632,26 +655,31 @@ stage_tenant() {
   ids=$(request GET /namespaces | jq -r '.data[].id')
   for t in $(k get ns -l openclaw.dev/namespace -o json | jq -r --arg ids "$ids" '($ids|split("\n")) as $i | .items[]|select(.metadata.labels["openclaw.dev/namespace"] as $l | $i|index($l))|.metadata.name'); do
     say "tenant namespace $t"
-    k -n "$t" create rolebinding oce-api-secrets --clusterrole="$RELEASE-openclaw-tenant-api" \
-      --serviceaccount="$api_sa" --dry-run=client -o yaml | k apply -f - >/dev/null
-    k -n "$t" create rolebinding oce-api-configuration --clusterrole="$RELEASE-openclaw-tenant-configuration" \
-      --serviceaccount="$api_sa" --dry-run=client -o yaml | k apply -f - >/dev/null
-    k -n "$t" create rolebinding openclaw-enterprise-worker --clusterrole="$RELEASE-openclaw-tenant-worker" \
-      --serviceaccount="$worker_sa" --dry-run=client -o yaml | k apply -f - >/dev/null
-    # OpenShift: agent gateway pods run as uid/fsGroup 1000, so they need nonroot-v2.
-    k -n "$t" create rolebinding nonroot-v2-tenant --clusterrole=system:openshift:scc:nonroot-v2 \
-      --group="system:serviceaccounts:$t" --dry-run=client -o yaml | k apply -f - >/dev/null
+    # One apply for all four: the worker retries a few times a second and gives up for good, so
+    # bindings that arrive one by one can leave the Namespace "failed".
+    {
+      k -n "$t" create rolebinding oce-api-secrets --clusterrole="$RELEASE-openclaw-tenant-api" \
+        --serviceaccount="$api_sa" --dry-run=client -o yaml; echo ---
+      k -n "$t" create rolebinding oce-api-configuration --clusterrole="$RELEASE-openclaw-tenant-configuration" \
+        --serviceaccount="$api_sa" --dry-run=client -o yaml; echo ---
+      k -n "$t" create rolebinding openclaw-enterprise-worker --clusterrole="$RELEASE-openclaw-tenant-worker" \
+        --serviceaccount="$worker_sa" --dry-run=client -o yaml; echo ---
+      # OpenShift: agent gateway pods run as uid/fsGroup 1000, so they need nonroot-v2.
+      k -n "$t" create rolebinding nonroot-v2-tenant --clusterrole=system:openshift:scc:nonroot-v2 \
+        --group="system:serviceaccounts:$t" --dry-run=client -o yaml
+    } | k apply -f - >/dev/null
   done
 }
 
 # ---- model: EnMaaS as the model provider (OpenAI-compatible, Responses API) ----------------
 # Adapted from HyperShell deploy/oce-kind/seed-agent.sh. Touches only oce-test.
 # ENMAAS_API_KEY_FILE: one EnMaaS key. Never printed.
+# In sandbox mode this stage only switches the Installation to the EnMaaS model provider. The
+# credential source that holds the EnMaaS key is created by the runner after the sandbox finishes
+# (stage model-source): the sandbox cannot read the seeded key and must not run code that mounts it.
 stage_model() {
   preflight
-  if [ "${OCE_SANDBOX_MODE:-}" = yes ]; then
-    k -n "$NS" get secret oce-enmaas-seed -o name >/dev/null || die "runner must seed oce-enmaas-seed"
-  else
+  if ! sandbox; then
     : "${ENMAAS_API_KEY_FILE:?Set ENMAAS_API_KEY_FILE}"
     [ -s "$ENMAAS_API_KEY_FILE" ] || die "empty key file"
   fi
@@ -668,6 +696,29 @@ stage_model() {
   else
     rm "$RUN_DIR/installation-enmaas.json"
   fi
+  if sandbox; then say "model provider configured; the runner creates the credential source afterwards"; return; fi
+  model_source_body
+}
+
+# Runner phase after a sandbox install: the Connection Template and the credential source with the
+# EnMaaS key, made with the runner's own token. The key is passed on stdin to OCE's API through a Job
+# that mounts nothing of the seeded Secrets.
+stage_model_source() {
+  preflight
+  : "${ENMAAS_API_KEY_FILE:?Set ENMAAS_API_KEY_FILE}"
+  [ -s "$ENMAAS_API_KEY_FILE" ] || die "empty key file"
+  operator_session
+  local namespace
+  namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
+  base="/namespaces/$namespace"
+  request GET "$base" | jq -e '.data.status=="ready"' >/dev/null || die "namespace not ready (run the tenant stage)"
+  model_source_body
+}
+
+model_source_body() {
+  local namespace modelSource
+  namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
+  base="/namespaces/$namespace"
   # OCE's request helper only allows /namespaces/... paths; Template creation is POST /connection-templates.
   # Use a copy of the same helper that also accepts that one path (same owner key, same API pod).
   sed 's#const scopedNamespace = namespacePath.test(path) \&\& namespacePath.test(target.pathname);#const scopedNamespace = (namespacePath.test(path) \&\& namespacePath.test(target.pathname)) || path === "/connection-templates";#' \
@@ -697,15 +748,9 @@ stage_model() {
       {host:"api.enmaas.devshift.net",port:443,path:"/v1/chat/completions",method:"POST"}]}' |
     create_once model-template /connection-templates
   local template; template=$(jq -er '.data.id' "$RUN_DIR/model-template.json")
-  if [ "${OCE_SANDBOX_MODE:-}" = yes ]; then
-    jq -n --arg token '__OCE_SEEDED_ENMAAS__' --arg tpl "$template" \
-      '{name:"oce-test-enmaas",type:"static",connectionTemplateId:$tpl,secret:$token}' |
-      OCE_SEEDED_REQUEST=yes create_once model-source "$base/credential-sources"
-  else
-    jq -n --rawfile token "$ENMAAS_API_KEY_FILE" --arg tpl "$template" \
-      '{name:"oce-test-enmaas",type:"static",connectionTemplateId:$tpl,secret:($token|gsub("^\\s+|\\s+$";""))}' |
-      create_once model-source "$base/credential-sources"
-  fi
+  jq -n --rawfile token "$ENMAAS_API_KEY_FILE" --arg tpl "$template" \
+    '{name:"oce-test-enmaas",type:"static",connectionTemplateId:$tpl,secret:($token|gsub("^\\s+|\\s+$";""))}' |
+    create_once model-source "$base/credential-sources"
   modelSource=$(jq -er '.data.id' "$RUN_DIR/model-source.json")
   request GET "$base/credential-sources/$modelSource" | jq -e '.data.state=="ready"' >/dev/null
   say "model source ready: $modelSource (EnMaaS, openai-responses)"
@@ -732,9 +777,11 @@ stage_bridge() {
   local image host
   image=$(jq -er .oce.runtime "$RUN_DIR/versions.json")
   host=$(jq -er '.backend[0].configuration.endpoint' "$RUN_DIR/installation.json" | sed -e 's#^https://##' -e 's#[:/].*$##')
-  k create namespace "$BRIDGE_NS" --dry-run=client -o yaml | k apply -f - >/dev/null
-  k -n "$BRIDGE_NS" create rolebinding bridge-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
-    --group="system:serviceaccounts:$BRIDGE_NS" --dry-run=client -o yaml | k apply -f - >/dev/null
+  if ! sandbox; then   # sandbox: the runner made the namespace and its SCC binding
+    k create namespace "$BRIDGE_NS" --dry-run=client -o yaml | k apply -f - >/dev/null
+    k -n "$BRIDGE_NS" create rolebinding bridge-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
+      --group="system:serviceaccounts:$BRIDGE_NS" --dry-run=client -o yaml | k apply -f - >/dev/null
+  fi
   k -n "$BRIDGE_NS" create configmap bridge-script --dry-run=client -o yaml \
     --from-literal=bridge.mjs='import net from "node:net";
 const [host, port] = [process.env.TARGET_HOST, Number(process.env.TARGET_PORT)];
@@ -847,11 +894,13 @@ callback_prepare() {
   [ "$OCE_PREFIX" = oce ] || label=$OCE_PREFIX-occ
   host=${OCE_CALLBACK_HOST:-$label.$sub}
   case "$host" in *".$sub") ;; *) die "host must end in .$sub";; esac
-  cert=$(k -n openshift-ingress-operator get ingresscontroller default -o jsonpath='{.spec.defaultCertificate.name}')
-  [ -n "$cert" ] || die "the default ingress controller has no custom (IBM) certificate"
-  k -n openshift-ingress get secret "$cert" -o json |
-    jq --arg ns "$NS" '{apiVersion:"v1",kind:"Secret",type:"kubernetes.io/tls",metadata:{name:"occ-private-listener-tls",namespace:$ns},data:{"tls.crt":.data["tls.crt"],"tls.key":.data["tls.key"]}}' |
-    k apply -f - >/dev/null
+  if ! sandbox; then   # sandbox: the runner copies the ingress certificate (scripts/seed-sandbox-secrets.sh)
+    cert=$(k -n openshift-ingress-operator get ingresscontroller default -o jsonpath='{.spec.defaultCertificate.name}')
+    [ -n "$cert" ] || die "the default ingress controller has no custom (IBM) certificate"
+    k -n openshift-ingress get secret "$cert" -o json |
+      jq --arg ns "$NS" '{apiVersion:"v1",kind:"Secret",type:"kubernetes.io/tls",metadata:{name:"occ-private-listener-tls",namespace:$ns},data:{"tls.crt":.data["tls.crt"],"tls.key":.data["tls.key"]}}' |
+      k apply -f - >/dev/null
+  fi
   jq -n --arg host "$host" '{host:$host,tlsSecret:"occ-private-listener-tls"}' > "$RUN_DIR/callback.json"
 }
 
@@ -964,8 +1013,7 @@ stage_keycloak() {
   preflight
   if [ "${OCE_SANDBOX_MODE:-}" = yes ]; then
     [ -s "$RUN_DIR/keycloak/oidc.json" ] || die "runner must supply OIDC settings"
-    k -n "$NS" get secret occ-oidc-login -o name >/dev/null || die "runner must seed occ-oidc-login"
-    say "using runner-provisioned Keycloak client"
+    say "using runner-provisioned Keycloak client (occ-oidc-login is seeded by the runner)"
     return
   fi
   : "${KEYCLOAK_URL:?Set KEYCLOAK_URL (https://...)}"; : "${KEYCLOAK_REALM:?Set KEYCLOAK_REALM}"
@@ -1141,10 +1189,20 @@ YAML
 }
 
 stage_agent() {
+  # Only fixed phase names are persisted; never write request bodies or messages.
+  agent_phase() {
+    printf '%s\n' "$1" > "$RUN_DIR/agent-diagnostic-phase"
+    rm -f "$RUN_DIR/agent-helper-failure.json"
+  }
+  rm -f "$RUN_DIR/agent-diagnostic-phase" "$RUN_DIR/agent-helper-failure.json" \
+    "$RUN_DIR/agent-provision-status.json" "$RUN_DIR/failed-deployment.json" "$RUN_DIR/agent-result.json"
+  agent_phase preflight
   preflight
   [ -s "$RUN_DIR/model-source.json" ] || die "run the model stage first"
   : "${AGENT_NAME:=codex-test}"; : "${AGENT_MODEL:=gpt-6-luna}"
+  agent_phase operator_session
   operator_session
+  agent_phase namespace
   local namespace modelSource request_id work status revision network_revision=""
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
   export namespace base="/namespaces/$namespace" TENANT_NAMESPACE
@@ -1156,6 +1214,7 @@ stage_agent() {
   # Time each part of this step, for the report (run/agent-parts.tsv: part, seconds).
   local parts="$RUN_DIR/run/agent-parts.tsv" t0 deploy_s=0 t1
   mkdir -p "$RUN_DIR/run"; : > "$parts"; t0=$(date +%s)
+  agent_phase provision_request
   if [ ! -e "$RUN_DIR/agent-provision-request.json" ]; then
     request_id=req_$(python3 -c 'import uuid; print(uuid.uuid4())')
     if [ "${AGENT_HARNESS:-openclaw}" = openclaw ]; then
@@ -1193,16 +1252,19 @@ JQ
   work=$(jq -er '.data.provisioning.workId' "$RUN_DIR/agent-provision.json")
   printf 'provision request\t%s\n' "$(( $(date +%s) - t0 ))" >> "$parts"; t0=$(date +%s)
   local attempt
+  agent_phase provision_status
   for attempt in $(seq 1 120); do
     request GET "$base/agents/provision/$work" > "$RUN_DIR/agent-provision-status.json"
     status=$(jq -er '.data.status' "$RUN_DIR/agent-provision-status.json")
-    [ "$status" != failed ] || { jq -c '.data' "$RUN_DIR/agent-provision-status.json" | cut -c1-900 >&2; die "provisioning failed"; }
+    [ "$status" != failed ] || die "provisioning failed; see structured agent diagnostics"
     agent=$(jq -r '.data.agentId // empty' "$RUN_DIR/agent-provision-status.json")
     revision=$(jq -r '.data.revisionId // empty' "$RUN_DIR/agent-provision-status.json")
     if [ -n "$agent" ] && [ -n "$revision" ] && [ "$network_revision" != "$revision" ]; then
       export agent
       t1=$(date +%s)
+      agent_phase deployment
       wait_deployment "$revision"
+      agent_phase provision_status
       deploy_s=$(( deploy_s + $(date +%s) - t1 ))
       network_revision=$revision
     fi
@@ -1216,10 +1278,34 @@ JQ
   printf '%s\n' 'Reply with OCE_READY.' > "$RUN_DIR/agent-prompt"
   export OCC_TEST=1
   t0=$(date +%s)
+  agent_phase turn
   turn "$RUN_DIR/agent-prompt" > "$RUN_DIR/agent-result.json"
+  agent_phase verify_reply
   printf 'first answer (EnMaaS)\t%s\n' "$(( $(date +%s) - t0 ))" >> "$parts"
   jq -e '.outcome.status=="ok" and (.outcome.terminalReply.text|contains("OCE_READY"))' "$RUN_DIR/agent-result.json" >/dev/null &&
-    say "agent answered OCE_READY" || { jq -c . "$RUN_DIR/agent-result.json" | cut -c1-600; die "agent did not answer OCE_READY"; }
+    say "agent answered OCE_READY" || die "agent did not answer OCE_READY; see structured agent diagnostics"
+  rm -f "$RUN_DIR/agent-diagnostic-phase" "$RUN_DIR/agent-helper-failure.json"
+}
+
+# ---- post-sandbox: the runner's state after a sandbox install ---------------------------------
+# The runner finishes what the sandbox must not do (credential source, Agent) with its own token and its
+# own $RUN_DIR, which holds the images stage output (same pinned revision). It needs only the API owner
+# key the sandbox's installation generated; it reads that from the bootstrap Secret with the runner's
+# token. Nothing else from the sandbox is trusted: no values, no installation file, no Helm upgrade.
+stage_post_sandbox() {
+  preflight
+  sandbox && die "post-sandbox runs with the runner's token, not in sandbox mode"
+  [ -s "$RUN_DIR/versions.json" ] || die "run the images stage first"
+  local d="$RUN_DIR/installation-credentials/post-sandbox" key
+  mkdir -p -m 700 "$d"
+  key=$(k -n "$NS" get secret occ-bootstrap-credentials -o json | jq -er '.data["admin-service-key"] | @base64d') ||
+    die "the sandbox installation left no bootstrap service key"
+  jq -nc --arg key "$key" '{data:{key:$key}}' > "$d/bootstrap-client-key.json"
+  printf '%s/\n' "$d" > "$RUN_DIR/credentials-dir"
+  # operator_session reads these only to export console settings; no stage run here upgrades Helm.
+  [ -s "$RUN_DIR/values.json" ] || printf '%s\n' '{"auth":{"baseUrl":"https://post-sandbox.invalid"},"agentNativeAdmin":{"domain":"post-sandbox.invalid"}}' > "$RUN_DIR/values.json"
+  [ -s "$RUN_DIR/installation.json" ] || printf '{}\n' > "$RUN_DIR/installation.json"
+  say "runner state ready for the credential source and the Agent"
 }
 
 # ---- chat: ask the deployed Agent one question ------------------------------------------
@@ -1572,8 +1658,8 @@ last_failed_steps() {
 
 stage_run() {
   preflight
-  [ "${OCE_SANDBOX_MODE:-}" = yes ] || : "${ENMAAS_API_KEY_FILE:?Set ENMAAS_API_KEY_FILE}"
-  if [ "${OCE_SANDBOX_MODE:-}" = yes ] && [ -n "${OCE_SSO_USERS:-}" ]; then
+  sandbox || : "${ENMAAS_API_KEY_FILE:?Set ENMAAS_API_KEY_FILE}"
+  if sandbox && [ -n "${OCE_SSO_USERS:-}" ]; then
     die "sandbox mode does not support pre-authorizing SSO users yet"
   fi
   local self rc=0
@@ -1592,11 +1678,15 @@ stage_run() {
   rm -f "$RUN_DIR"/agent-provision*.json "$RUN_DIR/agent-id" "$RUN_DIR/agent-result.json"
   local steps="images postgres callback-prepare render install worker tenant model callback bridge harness agent"
   [ -z "${KEYCLOAK_URL:-}" ] || steps=${steps/postgres/postgres keycloak}; [ -z "${KEYCLOAK_URL:-}" ] || steps=${steps/ callback bridge/ callback console bridge}; [ -z "${KEYCLOAK_URL:-}" ] || steps=${steps/ harness agent/ harness agent agent-routes}; [ -z "${KEYCLOAK_URL:-}" ] || steps="$steps oidc"; [ -z "${OCE_SSO_USERS:-}" ] || steps="$steps oidc-users"
+  if sandbox; then
+    # The Agent steps need the EnMaaS credential source, which only the runner may create (model-source).
+    steps=" $steps "; steps=${steps/ agent-routes / }; steps=${steps/ agent / }
+  fi
   for st in $steps; do
     [ "${skipping:-}" != yes ] || { [ "$st" = "$FROM" ] && skipping=no || continue; }
     run_step "$st" "$self" "$st" || { rc=1; break; }
   done
-  "$self" report || true
+  sandbox || "$self" report || true
   if [ "${DESTROY:-}" = yes ]; then CONFIRM=yes "$self" uninstall all >/dev/null 2>&1 || true; fi
   return $rc
 }
@@ -1704,6 +1794,8 @@ case "${1:-}" in
   credentials) shift; stage_credentials "$@" ;;
   chat) stage_chat ;;
   model)    stage_model ;;
+  model-source) stage_model_source ;;
+  post-sandbox) stage_post_sandbox ;;
   tenant)   stage_tenant ;;
   api)      shift; stage_api "$@" ;;
   route)    stage_route ;;

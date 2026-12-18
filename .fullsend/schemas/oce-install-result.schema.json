@@ -1,1 +1,392 @@
-{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["result","exit_code","failed_step","seconds"],"additionalProperties":false,"properties":{"result":{"enum":["PASS","FAIL"]},"exit_code":{"type":"integer"},"failed_step":{"type":"string","maxLength":80},"seconds":{"type":"integer","minimum":0}}}
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "result",
+    "exit_code",
+    "failed_step",
+    "seconds"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "result": {
+      "enum": [
+        "PASS",
+        "FAIL"
+      ]
+    },
+    "exit_code": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 255
+    },
+    "failed_step": {
+      "enum": [
+        "",
+        "unknown",
+        "images",
+        "postgres",
+        "keycloak",
+        "callback-prepare",
+        "render",
+        "install",
+        "worker",
+        "tenant",
+        "model",
+        "callback",
+        "console",
+        "bridge",
+        "harness",
+        "agent",
+        "agent-routes",
+        "oidc",
+        "oidc-users"
+      ]
+    },
+    "seconds": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "agent_diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "phase",
+        "provision_status",
+        "provision_phase",
+        "provision_code",
+        "last_attempt_code",
+        "deployment_status",
+        "deployment_code",
+        "probe_kind",
+        "probe_detail",
+        "probe_retried",
+        "turn_status",
+        "helper_mode",
+        "helper_reason",
+        "helper_termination",
+        "helper_exit_code"
+      ],
+      "properties": {
+        "phase": {
+          "enum": [
+            "preflight",
+            "operator_session",
+            "namespace",
+            "provision_request",
+            "provision_status",
+            "deployment",
+            "turn",
+            "verify_reply",
+            "unknown"
+          ]
+        },
+        "provision_status": {
+          "enum": [
+            "queued",
+            "pending",
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled",
+            "unknown"
+          ]
+        },
+        "provision_phase": {
+          "enum": [
+            "admitted",
+            "configuration",
+            "transport",
+            "handoff",
+            "unknown"
+          ]
+        },
+        "provision_code": {
+          "$ref": "#/$defs/agentDiagnosticCode"
+        },
+        "last_attempt_code": {
+          "$ref": "#/$defs/agentDiagnosticCode"
+        },
+        "deployment_status": {
+          "enum": [
+            "queued",
+            "pending",
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled",
+            "unknown"
+          ]
+        },
+        "deployment_code": {
+          "$ref": "#/$defs/agentDiagnosticCode"
+        },
+        "probe_kind": {
+          "enum": [
+            "PROBE_STATUS",
+            "PROCESS_EXIT",
+            "INVALID_OUTPUT",
+            "WRAPPER_ERROR",
+            "unknown"
+          ]
+        },
+        "probe_detail": {
+          "enum": [
+            "format",
+            "rate_limit",
+            "billing",
+            "model_not_found",
+            "no_model",
+            "other",
+            "turn-failed",
+            "error-event",
+            "tool-event",
+            "unexpected-event",
+            "no-reply",
+            "unknown",
+            "json",
+            "shape",
+            "exit-1",
+            "exit-2",
+            "exit-126",
+            "exit-127",
+            "exit-137",
+            "exit-143",
+            "signal-SIGKILL",
+            "signal-SIGTERM",
+            "error-ENOENT",
+            "error-EACCES",
+            "error-ENOBUFS",
+            "error-ECONNREFUSED",
+            "error-ETIMEDOUT"
+          ]
+        },
+        "probe_retried": {
+          "enum": [
+            "yes",
+            "no",
+            "unknown"
+          ]
+        },
+        "turn_status": {
+          "enum": [
+            "ok",
+            "error",
+            "unknown"
+          ]
+        },
+        "helper_mode": {
+          "enum": [
+            "request",
+            "request-seeded",
+            "turn",
+            "audit",
+            "unknown"
+          ]
+        },
+        "helper_reason": {
+          "enum": [
+            "source_pod",
+            "source_metadata",
+            "job_create",
+            "job_uid",
+            "input_create",
+            "policy_create",
+            "job_poll",
+            "job_failed",
+            "job_timeout",
+            "job_logs",
+            "cleanup",
+            "unknown"
+          ]
+        },
+        "helper_termination": {
+          "enum": [
+            "Completed",
+            "Error",
+            "OOMKilled",
+            "DeadlineExceeded",
+            "ContainerCannotRun",
+            "unknown"
+          ]
+        },
+        "helper_exit_code": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 255
+        }
+      }
+    },
+    "cause": {
+      "enum": [
+        "script",
+        "upstream",
+        "environment",
+        "unknown"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "fix": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "finding": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "patch": {
+      "type": "string",
+      "maxLength": 20000
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "agent_diagnostics"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "const": "FAIL"
+          },
+          "failed_step": {
+            "const": "agent"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "agentDiagnosticCode": {
+      "enum": [
+        "ACTIVE_REVISION_CHANGED",
+        "ACTIVE_REVISION_RECOVERY",
+        "ACTOR_REVOKED",
+        "AGENT_GATEWAY_UNAUTHORIZED",
+        "AGENT_GATEWAY_UNAVAILABLE",
+        "AGENT_STOP_YIELDED",
+        "AUTHORIZATION_DENIED",
+        "BACKEND_UNAVAILABLE",
+        "COMPUTE_DRIVER_MISMATCH",
+        "CONVERGENCE_DEADLINE_EXCEEDED",
+        "CREDENTIAL_ACTIVATION_PENDING",
+        "CREDENTIAL_GATEWAY_MISMATCH",
+        "CREDENTIAL_SOURCE_ENVIRONMENT_CONFLICT",
+        "CREDENTIAL_SOURCE_UNAVAILABLE",
+        "CREDENTIAL_WITHDRAWN",
+        "DEPENDENCY_UNAVAILABLE",
+        "DEVELOPMENT_MODE_REQUIRED",
+        "EGRESS_PROVIDER_UNAVAILABLE",
+        "EXECUTION_ADMISSION_UNAVAILABLE",
+        "EXECUTION_ADMISSION_WITHDRAWAL_PENDING",
+        "EXECUTION_ADMISSION_WITHDRAWN",
+        "GATEWAY_CREDENTIAL_DELIVERY_REFUSED",
+        "GITHUB_APP_CONFIGURATION_REQUIRED",
+        "HARNESS_AUTH_REQUIRED",
+        "HARNESS_AUTH_SOURCE_CHANGED",
+        "HARNESS_AUTH_SOURCE_UNAVAILABLE",
+        "HARNESS_CREDENTIAL_BOOTSTRAP_FAILED",
+        "HARNESS_CREDENTIAL_BOOTSTRAP_PENDING",
+        "HARNESS_CREDENTIAL_BOOTSTRAP_TIMEOUT",
+        "HARNESS_DESCRIPTOR_MISMATCH",
+        "INVALID_ACTIVE_REVISION",
+        "INVALID_ADMITTED_REVISION",
+        "INVALID_AGENT_PRINCIPAL",
+        "INVALID_DRIVER_OBSERVATION",
+        "INVALID_GATEWAY_CONFIGURATION",
+        "INVALID_HARNESS_AUTH",
+        "INVALID_REPOSITORY_ATTEMPT_OWNER",
+        "INVALID_REPOSITORY_DRIVER_OBSERVATION",
+        "INVALID_REVISION_OWNER",
+        "INVALID_SECRET_BINDINGS",
+        "INVALID_TARGET",
+        "KUBERNETES_API_UNAVAILABLE",
+        "KUBERNETES_SECRET_WRITE_FORBIDDEN",
+        "LEASE_EXPIRED",
+        "NAMESPACE_NOT_READY",
+        "NAMESPACE_POD_QUOTA_EXCEEDED",
+        "OAUTH_RECONNECT_REQUIRED",
+        "PLUGIN_DRIVER_MISMATCH",
+        "PREDECESSOR_STOP_RECOVERY",
+        "PREDECESSOR_STOP_YIELDED",
+        "PROVISIONING_CANCELLED",
+        "PROVISIONING_DEPENDENCY_UNAVAILABLE",
+        "PROVISIONING_DEPLOYMENT_FAILED",
+        "PROVISIONING_DEPLOYMENT_PENDING",
+        "PROVISIONING_FAILED",
+        "PROVISIONING_OUTCOME_UNKNOWN",
+        "PROVISIONING_REJECTED",
+        "PROVISIONING_WORK_NOT_FOUND",
+        "REFUSED_CANDIDATE_STOP_PENDING",
+        "REPOSITORY_BINDING_CHANGED",
+        "REPOSITORY_BINDING_UNAVAILABLE",
+        "REPOSITORY_CREDENTIAL_DEADLINE_EXCEEDED",
+        "REPOSITORY_DRIVER_MISMATCH",
+        "REPOSITORY_EXECUTION_CHANGED",
+        "REPOSITORY_EXECUTION_CLOSED",
+        "REPOSITORY_EXECUTION_REDEPLOY_REQUIRED",
+        "REPOSITORY_EXECUTION_REPLACED",
+        "REPOSITORY_EXECUTION_UNVERIFIED",
+        "REPOSITORY_GIT_MATERIAL_PENDING",
+        "REPOSITORY_GIT_PROFILE_UNSUPPORTED",
+        "REPOSITORY_GIT_ROUTE_BLOCKED",
+        "REPOSITORY_GIT_ROUTE_PENDING",
+        "REPOSITORY_GIT_SENDER_UNQUALIFIED",
+        "REPOSITORY_GIT_TOKEN_PENDING",
+        "REPOSITORY_GIT_TOKEN_QUARANTINED",
+        "REPOSITORY_POLICY_PLACEMENT_UNSUPPORTED",
+        "REPOSITORY_PREPARED_ADMISSION_UNAVAILABLE",
+        "REPOSITORY_PROXY_ADMISSION_MISMATCH",
+        "REPOSITORY_REVISION_STOPPED",
+        "REPOSITORY_REVISION_SUPERSEDED",
+        "REPOSITORY_RUNTIME_UNSUPPORTED",
+        "REPOSITORY_SESSION_NO_LONGER_CURRENT",
+        "REPOSITORY_SESSION_RECOVERY_UNSAFE",
+        "REPOSITORY_STANDING_APPROVAL_REMOVED",
+        "REPOSITORY_STANDING_POLICY_CHANGED",
+        "REVISION_IMAGE_PULL_FAILED",
+        "REVISION_INCOMPLETE",
+        "REVISION_SNAPSHOT_CONFLICT",
+        "REVISION_STOPPED",
+        "REVISION_SUPERSEDED",
+        "REVISION_UNSCHEDULABLE",
+        "RUNTIME_AUTHENTICATION_FAILED",
+        "RUNTIME_CODEX_PERMISSION_POLICY_INCOMPATIBLE",
+        "RUNTIME_CODEX_REQUIREMENTS_TOO_LARGE",
+        "RUNTIME_CPU_STARVED",
+        "RUNTIME_LOGIN_FAILED",
+        "RUNTIME_MODEL_PROBE_FAILED",
+        "RUNTIME_MODEL_PROBE_TIMEOUT",
+        "RUNTIME_STARTUP_FAILED",
+        "RUNTIME_STATE_LOCK_UNVERIFIED",
+        "SANDBOX_ADMISSION_LIMIT_REACHED",
+        "SANDBOX_GATEWAY_UNAUTHORIZED",
+        "SANDBOX_GATEWAY_UNAVAILABLE",
+        "SANDBOX_HARNESS_UNSUPPORTED",
+        "SANDBOX_POD_LABELS_NOT_PERMITTED",
+        "SANDBOX_POLICY_REJECTED",
+        "SANDBOX_RECREATION_REQUIRED",
+        "SANDBOX_REPOSITORY_RECIPIENT_UNVERIFIED",
+        "SANDBOX_SECRET_ENVIRONMENT_UNSUPPORTED",
+        "SANDBOX_WORKLOAD_IMMUTABLE",
+        "SECRET_BINDING_UNAVAILABLE",
+        "SECRET_DRIVER_MISMATCH",
+        "SERVICE_ACCOUNT_BACKEND_MISMATCH",
+        "SUPERSEDED_STOP_YIELDED",
+        "UNKNOWN_FAILURE",
+        "WORKSPACE_NODE_BINDING_PENDING",
+        "WORKSPACE_NODE_PENDING",
+        "WORKSPACE_NODE_RECONNECT_PENDING",
+        "WORKSPACE_SETUP_REFUSED",
+        "WORKSPACE_SETUP_RETRYING",
+        "WORKSPACE_SETUP_UNSUPPORTED",
+        "unknown"
+      ]
+    }
+  }
+}
