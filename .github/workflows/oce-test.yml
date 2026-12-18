@@ -17,6 +17,10 @@ on:
       issue_number:
         description: "Issue number (the gate still applies)"
         required: true
+      silent_test:
+        description: "Write the report to the Actions summary instead of the issue"
+        type: boolean
+        default: false
   schedule:
     - cron: "17 3 * * *" # nightly sweep
 
@@ -28,7 +32,8 @@ jobs:
   gate:
     if: >-
       vars.OCE_TEST_ENABLED != 'false' && github.event_name != 'schedule' &&
-      (github.event_name != 'issues' || github.event.label.name == 'agent/oce-test')
+      (github.event_name != 'issues' || (github.event.label.name == 'agent/oce-test' &&
+       !contains(github.event.issue.labels.*.name, 'agent/oce-test-manual-only')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -58,7 +63,7 @@ jobs:
           [ "$rc" = 0 ] || [ "$rc" = 3 ]
 
       - name: Status comment (queued)
-        if: steps.gate.outputs.authorized == 'true'
+        if: steps.gate.outputs.authorized == 'true' && github.event.inputs.silent_test != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -92,6 +97,7 @@ jobs:
       cancel-in-progress: false
     env:
       ISSUE: ${{ needs.gate.outputs.issue }}
+      OCE_SILENT_TEST: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.silent_test == 'true' && 'true' || 'false' }}
       REPOSITORY: ${{ github.repository }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       OCE_MAX_ROUNDS: "3"
@@ -126,6 +132,7 @@ jobs:
           echo "OCE_TEST_GW_DIR=$RUNNER_TEMP/oce-test-gateway" >> "$GITHUB_ENV"
 
       - name: Status comment (running, updated every minute)
+        if: env.OCE_SILENT_TEST != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -316,7 +323,7 @@ jobs:
       - name: Open the learning pull request
         id: pr
         # A planted-bug run fixes a bug main does not have: no PR.
-        if: always() && env.OCE_PLANT_BUG != 'yes'
+        if: always() && env.OCE_PLANT_BUG != 'yes' && env.OCE_SILENT_TEST != 'true'
         run: |
           set -euo pipefail
           GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") bash scripts/open-learning-pr.sh "$WORK_DIR" > "$RUNNER_TEMP/pr-url" || echo "::warning::learning PR failed"
@@ -324,7 +331,7 @@ jobs:
 
       - name: Report on the issue
         id: report
-        if: always()
+        if: always() && env.OCE_SILENT_TEST != 'true'
         env:
           PR_URL: ${{ steps.pr.outputs.url }}
         run: |
@@ -351,7 +358,7 @@ jobs:
           fi
 
       - name: Status comment (final)
-        if: always()
+        if: always() && env.OCE_SILENT_TEST != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           JOB_STATUS: ${{ job.status }}
@@ -367,6 +374,11 @@ jobs:
             msg="**OCE install test: stopped** - the run ended before the controller finished (job status: $JOB_STATUS). See the run log."
           fi
           bash scripts/status-comment.sh set "$msg"
+
+      - name: Write silent test summary
+        if: always() && env.OCE_SILENT_TEST == 'true'
+        run: |
+          bash scripts/render-report.sh "$WORK_DIR" "$RUN_URL" "" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove secret files
         if: always()
