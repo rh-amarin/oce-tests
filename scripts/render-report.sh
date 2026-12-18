@@ -49,6 +49,20 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
   else
     echo "- OpenShell (gateway under test): not read"
   fi
+  # Which gateway the agent sandboxes ran on (issue form field "Gateway").
+  TG=${OCE_TEST_GW_DIR:-}
+  case "${OCE_GATEWAY_ENV:-}" in
+    hyp0)
+      gname=$(cat "$TG/name" 2>/dev/null || echo "?")
+      if [ -e "$TG/failed" ]; then
+        echo "- Gateway under test: hyp0, new gateway \`$gname\` - **not ready**: $(head -c 300 "$TG/failed")"
+      elif [ -e "$TG/ready" ]; then
+        echo "- Gateway under test: hyp0, new gateway \`$gname\`, ready after $(cat "$TG/ready") s"
+      else
+        echo "- Gateway under test: hyp0, new gateway \`$gname\` (did not finish setting up)"
+      fi ;;
+    hyp1) echo "- Gateway under test: hyp1, shared gateway \`oce-test\`" ;;
+  esac
   if [ -s "$STEPS" ]; then
     echo
     echo "### Steps"
@@ -145,9 +159,14 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
       echo "- **Install \`$(jq -r .prefix "$W/cleanup.json")\` kept on oce-test**, as the issue asked."
       host=$(jq -r '.host // empty' "$W/run-dir/console.json" 2>/dev/null || true)
       [ -z "$host" ] || echo "- Console: https://$host/ (sign in with SSO)"
+      [ "${OCE_GATEWAY_ENV:-}" != hyp0 ] || echo "- Its hyp0 gateway \`$(cat "${OCE_TEST_GW_DIR:-}/name" 2>/dev/null)\` is kept with it."
       echo "- To delete it: remove the label \`agent/keep-install\`. The nightly sweep then deletes it. A new run on this issue also deletes it first."
     elif jq -e .gone "$W/cleanup.json" >/dev/null; then
       echo "- Install \`$(jq -r .prefix "$W/cleanup.json")\` deleted."
+      if [ "${OCE_GATEWAY_ENV:-}" = hyp0 ] && [ -s "${OCE_TEST_GW_DIR:-}/name" ]; then
+        if [ -e "$OCE_TEST_GW_DIR/deleted" ]; then echo "- hyp0 gateway \`$(cat "$OCE_TEST_GW_DIR/name")\` deleted."
+        else echo "- **hyp0 gateway \`$(cat "$OCE_TEST_GW_DIR/name")\` may be left over.** The nightly sweep will retry."; fi
+      fi
     else
       echo "- **LEFTOVER: \`$(jq -r .prefix "$W/cleanup.json")\` is still on oce-test.** The nightly sweep will retry."
     fi

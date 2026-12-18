@@ -41,3 +41,9 @@ body:
       label: Keep the install
       description: "yes = leave the OCE install on oce-test after the test, to use it. The issue gets the label agent/keep-install and stays open. Remove that label to have the nightly sweep delete the install."
       options: ["no", "yes"]
+  - type: dropdown
+    id: gateway
+    attributes:
+      label: Gateway
+      description: "Where the agent sandboxes run. hyp0 = a new gateway made for this run and deleted with the install (kept with it when the install is kept). hyp1 = the shared gateway oce-test on hyp1."
+      options: ["hyp0", "hyp1"]
