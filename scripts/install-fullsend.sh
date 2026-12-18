@@ -23,7 +23,7 @@ done
 export SA_DESCRIPTOR="$WORK_DIR/input/gateway.json"
 bash "$ROOT/scripts/seed-sandbox-secrets.sh"
 # Keycloak credentials stay on the runner; only public OIDC settings cross over.
-bash "$ROOT/install-oce.sh" keycloak
+OCE_NEW_KEYCLOAK_ONLY=yes bash "$ROOT/install-oce.sh" keycloak
 install -m 600 "$RUN_DIR/keycloak/oidc.json" "$WORK_DIR/input/oidc.json"
 gw_host=$(jq -er '.credential.gateway_endpoint | sub("^https://"; "") | split(":")[0]' "$SA_DESCRIPTOR")
 export OCE_GATEWAY_IP

@@ -1027,6 +1027,7 @@ stage_keycloak() {
     code=$(kc_call GET "$adm?clientId=$cid" "$tok"); [ "$code" = 200 ] || kc_fail "looking up client $cid" "$code"
     uuid=$(jq -r --arg c "$cid" '[.[]|select(.clientId==$c)][0].id // empty' "$kd/response.json")
     if [ -n "$uuid" ]; then
+      [ "${OCE_NEW_KEYCLOAK_ONLY:-}" != yes ] || die "Keycloak client $cid already exists; refusing to overwrite it"
       jq --arg id "$uuid" '. + {id:$id}' "$kd/request.json" > "$kd/request.upd.json"
       code=$(kc_call PUT "$adm/$uuid" "$tok" "$kd/request.upd.json"); rm -f "$kd/request.upd.json"
       [ "$code" = 204 ] || kc_fail "updating client $cid" "$code"
