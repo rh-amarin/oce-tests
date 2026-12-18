@@ -278,7 +278,7 @@ S18=$TMP/t18; mkdir -p "$S18/bin"
 cat > "$S18/bin/hsctl" <<'HS'
 #!/usr/bin/env bash
 case "$1 $2" in
-  "list gateways") echo '[{"id":"a","name":"oce-fs5-100"},{"id":"b","name":"oce-fs6-101"},{"id":"c","name":"oce-fix-102-1"},{"id":"d","name":"oce-fs7-103"},{"id":"e","name":"other"}]' ;;
+  "list gateways") echo '{"kind":"GatewayList","items":[{"id":"a","name":"oce-fs5-100"},{"id":"b","name":"oce-fs6-101"},{"id":"c","name":"oce-fix-102-1"},{"id":"d","name":"oce-fs7-103"},{"id":"e","name":"other"}]}' ;;
   "delete gateway") echo "$3" >> "$SWEEP_LOG" ;;
 esac
 exit 0
@@ -299,6 +299,9 @@ SWEEP_LOG=$S18/deleted PATH="$S18/bin:$PATH" HYPERSHELL_API_URL=x GITHUB_REPOSIT
 check "T18 sweep: deletes finished, unkept gateways" [ "$(sort "$S18/deleted" | tr '\n' ' ')" = "a c " ]
 check "T18 sweep: keeps the kept install's gateway" grep -q 'issue 6 keeps its install; keeping oce-fs6-101' "$S18/out"
 check "T18 sweep: keeps a running run's gateway" grep -q 'run 103 is in_progress; keeping oce-fs7-103' "$S18/out"
+# hsctl prints "items": null when the account sees no gateways.
+printf '#!/usr/bin/env bash\necho \x27{"kind":"GatewayList","total":0,"items":null}\x27\n' > "$S18/bin/hsctl"
+check "T18 sweep: no gateways (items null)" sh -c "PATH='$S18/bin:$PATH' HYPERSHELL_API_URL=x GITHUB_REPOSITORY=o/r bash '$S18/h/sweep-gateways.sh' | grep -q '0 gateway(s) deleted'"
 
 echo
 echo "$pass passed, $failn failed"

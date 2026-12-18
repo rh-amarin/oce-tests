@@ -63,11 +63,11 @@ rc=0; relogin || rc=$?
 name=${OCE_GW_NAME:-"oce-fix-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"}
 if [ "$MODE" = test ] && [ -n "${OCE_GW_STALE_PREFIX:-}" ]; then
   hsctl list gateways -o json | jq -r --arg p "$OCE_GW_STALE_PREFIX" --arg n "$name" \
-    '(if type == "array" then . else .items end)[] | select((.name|startswith($p)) and .name != $n) | "\(.id) \(.name)"' |
+    '(.items // [])[] | select((.name|startswith($p)) and .name != $n) | "\(.id) \(.name)"' |
   while read -r sid sname; do
     echo "gateway-up: deleting the earlier gateway $sname ($sid)"
     hsctl delete gateway "$sid" --yes >/dev/null || echo "gateway-up: could not delete $sname" >&2
-  done
+  done || echo "gateway-up: could not list earlier gateways; the nightly sweep removes them" >&2
 fi
 sel=$(printf '%s' "${GATEWAY_PLACEMENT:-network/public,provider/ibm}" | jq -R 'split(",")')
 excl='[]'
