@@ -22,7 +22,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "44 13 * * *" # nightly sweep (TEMP test, restore 17 3)
+    - cron: "17 3 * * *" # nightly sweep
 
 permissions:
   contents: read
