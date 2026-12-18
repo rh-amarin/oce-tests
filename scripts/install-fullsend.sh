@@ -32,7 +32,7 @@ export OCE_GATEWAY_IP
 OCE_GATEWAY_IP=$(getent ahostsv4 "x--y.$gw_host" | awk 'NR==1 {print $1}')
 [ -n "$OCE_GATEWAY_IP" ] || { echo 'gateway wildcard DNS did not resolve' >&2; exit 1; }
 while [ ! -e "$OCE_GW_DIR/ready" ]; do
-  [ ! -e "$OCE_GW_DIR/failed" ] || { echo 'installer gateway failed' >&2; exit 1; }
+  [ ! -e "$OCE_GW_DIR/failed" ] || { echo 'fullsend gateway failed' >&2; exit 1; }
   sleep 5
 done
 gw=$(cat "$OCE_GW_DIR/name")

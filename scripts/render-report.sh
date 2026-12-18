@@ -94,9 +94,9 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     if [ -s "${OCE_GW_DIR:-/nonexistent}/name" ]; then
       gwn=$(head -n1 "$OCE_GW_DIR/name")
       if [ -s "$OCE_GW_DIR/ready" ]; then
-        echo "Fixer gateway \`$gwn\` on hyp0 was ready after $(head -n1 "$OCE_GW_DIR/ready") s (started with the install, deleted at the end)."
+        echo "Fullsend gateway \`$gwn\` on hyp0 was ready after $(head -n1 "$OCE_GW_DIR/ready") s (started with the install, deleted at the end)."
       else
-        echo "Fixer gateway \`$gwn\` on hyp0 did not become ready: $(head -c 200 "$OCE_GW_DIR/failed" 2>/dev/null || echo unknown)."
+        echo "Fullsend gateway \`$gwn\` on hyp0 did not become ready: $(head -c 200 "$OCE_GW_DIR/failed" 2>/dev/null || echo unknown)."
       fi
       echo
     fi
@@ -127,9 +127,9 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     echo "this section is about the test machinery.** Nothing in the script was changed."
     echo
     case $(jq -r .stage "$F") in
-      gateway) echo "- What broke: the throwaway hyp0 gateway the fixer runs on was not ready."
+      gateway) echo "- What broke: the throwaway hyp0 fullsend gateway was not ready."
                echo "- Usual causes: hyp0 refused the sign-in of the \`oce-fixer\` account, or the gateway did not start in time."
-               echo "- Where to look: the step "Delete the fixer gateway" in the run log prints the gateway setup log." ;;
+               echo "- Where to look: the step "Delete the fullsend gateway" in the run log prints the gateway setup log." ;;
       sandbox) echo "- What broke: \`fullsend run oce-fixer\` failed before the agent gave an answer."
                echo "- Usual causes: the sandbox did not start on the gateway, or the model (Vertex) was not reachable."
                echo "- Where to look: the step "Install with retries" in the run log." ;;

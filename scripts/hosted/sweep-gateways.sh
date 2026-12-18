@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Nightly: delete hyp0 gateways this workflow made and left behind.
-#   oce-fs<issue>-<run>   test gateways (kept while the issue has agent/keep-install)
-#   oce-fix-<run>-<try>   fixer gateways
+#   oce-test-<issue>-<run>-external   external gateways (kept while the issue has agent/keep-install)
+#   oce-test-<issue>-<run>-fullsend   fullsend gateways
+# Old names, still swept for a transition:
+#   oce-fs<issue>-<run>   old external gateways (same keep rule)
+#   oce-fix-<run>-<try>   old fullsend gateways
 # A gateway is deleted only when its run has finished. When the run or the issue
 # labels cannot be read, the gateway is kept: never delete by mistake.
 # Env: HYPERSHELL_API_URL, CI_PROVIDER, FLEET_AUD, BROKER_SERVICE_ACCOUNT,
@@ -19,6 +22,8 @@ hsctl list gateways -o json | jq -r '(.items // [])[] | "\(.id) \(.name)"' > "$d
 n=0
 while read -r id name; do
   case "$name" in
+    oce-test-*-*-external) issue=${name#oce-test-}; run=${issue#*-}; run=${run%-external}; issue=${issue%%-*} ;;
+    oce-test-*-*-fullsend) issue=""; run=${name#oce-test-}; run=${run#*-}; run=${run%-fullsend} ;;
     oce-fs*-*) issue=${name#oce-fs}; run=${issue#*-}; issue=${issue%%-*} ;;
     oce-fix-*-*) issue=""; run=${name#oce-fix-}; run=${run%%-*} ;;
     *) continue ;;

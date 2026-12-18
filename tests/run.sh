@@ -147,7 +147,7 @@ check "T3 fixer crash: report says the fixer could not run" grep -q "The fixer c
 ctl nogw STUB_FIXER=nogateway
 check "T3 no gateway: reason names the gateway" sh -c "jq -r .reason '$W/state.json' | grep -q 'could not run in round 1 (gateway)'"
 bash "$R/scripts/render-report.sh" "$W" https://run "" > "$TMP/nogw.md"
-check "T3 no gateway: report explains it" grep -q "hyp0 gateway the fixer runs on was not ready" "$TMP/nogw.md"
+check "T3 no gateway: report explains it" grep -q "hyp0 fullsend gateway was not ready" "$TMP/nogw.md"
 check "T3 no gateway: report shows the detail" grep -q "broker refused (403)" "$TMP/nogw.md"
 ctl fixok STUB_FIXER=fix
 check "T3 fix: no fixer-error file when the fixer worked" test ! -e "$W/fixer-error.json"
@@ -209,15 +209,15 @@ cat > "$F/fullsend.out" <<'OUT'
 OUT
 ( D=$F; fullsend() { echo "fullsend v0.55.0"; }
   eval "$(sed -n '/^run_summary()/,/^}/p' "$ROOT/scripts/fixer-fullsend.sh")"
-  run_summary oce-fix-1-1 0 75 )
+  run_summary oce-test-1-1-fullsend 0 75 )
 check "T13 run summary: model, effort, cost, agent time" sh -c "jq -e '.model==\"claude-opus-5-5\" and .effort==\"medium\" and .cost==\"\$0.40\" and .agent_time==\"30.5s\" and .validation==\"passed\" and .seconds==75' '$F/out/run.json' >/dev/null"
 W13=$TMP/w13; mkdir -p "$W13"; echo '{"result":"PASS","reason":"passed in round 2","prefix":"fs1","rounds":2,"max_rounds":3,"seconds":600,"deadline_seconds":1800,"failed_step":""}' > "$W13/state.json"
 jq -c '{round:1} + .' "$F/out/run.json" > "$W13/fixer-runs.jsonl"
 echo '{"round":1,"applied":true,"cause":"script","summary":"s","fix":"f"}' > "$W13/fixes.jsonl"
-mkdir -p "$F/gw"; echo oce-fix-1-1 > "$F/gw/name"; echo 95 > "$F/gw/ready"
+mkdir -p "$F/gw"; echo oce-test-1-1-fullsend > "$F/gw/name"; echo 95 > "$F/gw/ready"
 OCE_GW_DIR=$F/gw bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t13.md"
 check "T13 report: fixer runs table" grep -q '| 1 | claude-opus-5-5 | medium | 30.5s | 75s | \$0.40 | passed | patch applied |' "$TMP/t13.md"
-check "T13 report: gateway line" grep -q 'oce-fix-1-1. on hyp0 was ready after 95 s' "$TMP/t13.md"
+check "T13 report: gateway line" grep -q 'oce-test-1-1-fullsend. on hyp0 was ready after 95 s' "$TMP/t13.md"
 
 # T14: the OpenShell version of the gateway under test is in the report.
 echo '{"gateway_server":"https://gw-x.hyp1-hub.example:443","version":"0.1.11-rhaiv.1","status":"Connected"}' > "$W13/openshell.json"
@@ -231,12 +231,12 @@ check "T14 report: says why the version is missing" grep -q 'not read (gateway l
 S15=$TMP/t15; mkdir -p "$S15/w/run-dir/run" "$S15/w/fix/round-1/out" "$S15/gw" "$S15/bin"
 printf '1\t1\trender\t40\n' > "$S15/w/rounds.tsv"
 printf 'images\tpass\t20\npostgres\tpass\t30\nrender\tfail\t1\n' > "$S15/w/run-dir/run/steps.tsv"
-echo oce-fix-1-1 > "$S15/gw/name"; : > "$S15/gw/ready"
+echo oce-test-1-1-fullsend > "$S15/gw/name"; : > "$S15/gw/ready"
 P=$(REPOSITORY=o/r ISSUE=1 GITHUB_RUN_ID=9 WORK_DIR=$S15/w OCE_GW_DIR=$S15/gw bash "$ROOT/scripts/status-comment.sh" progress "$(date +%s)")
 check "T15 status: round 2 of 3" sh -c "printf '%s' \"\$1\" | grep -q 'Round 2 of 3'" _ "$P"
 check "T15 status: steps passed and last step" sh -c "printf '%s' \"\$1\" | grep -q 'Steps passed: 2; last finished: .render fail.'" _ "$P"
 check "T15 status: fixer working" sh -c "printf '%s' \"\$1\" | grep -q 'Round 1 failed; the fixer is working on it'" _ "$P"
-check "T15 status: gateway ready" sh -c "printf '%s' \"\$1\" | grep -q 'oce-fix-1-1.: ready'" _ "$P"
+check "T15 status: gateway ready" sh -c "printf '%s' \"\$1\" | grep -q 'oce-test-1-1-fullsend.: ready'" _ "$P"
 # Stub gh: records calls; lists a marker comment only after one was posted.
 cat > "$S15/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -292,7 +292,7 @@ S18=$TMP/t18; mkdir -p "$S18/bin"
 cat > "$S18/bin/hsctl" <<'HS'
 #!/usr/bin/env bash
 case "$1 $2" in
-  "list gateways") echo '{"kind":"GatewayList","items":[{"id":"a","name":"oce-fs5-100"},{"id":"b","name":"oce-fs6-101"},{"id":"c","name":"oce-fix-102-1"},{"id":"d","name":"oce-fs7-103"},{"id":"e","name":"other"}]}' ;;
+  "list gateways") echo '{"kind":"GatewayList","items":[{"id":"a","name":"oce-fs5-100"},{"id":"b","name":"oce-fs6-101"},{"id":"c","name":"oce-fix-102-1"},{"id":"d","name":"oce-fs7-103"},{"id":"f","name":"oce-test-8-104-external"},{"id":"g","name":"oce-test-6-105-external"},{"id":"h","name":"oce-test-9-106-fullsend"},{"id":"i","name":"oce-test-5-103-external"},{"id":"e","name":"other"}]}' ;;
   "delete gateway") echo "$3" >> "$SWEEP_LOG" ;;
 esac
 exit 0
@@ -310,9 +310,11 @@ printf '#!/usr/bin/env bash\necho tok > "$1"\n' > "$S18/bin/broker"
 chmod +x "$S18/bin/"*
 mkdir -p "$S18/h"; cp "$ROOT/scripts/hosted/sweep-gateways.sh" "$S18/h/"; cp "$S18/bin/broker" "$S18/h/ci-broker-exchange.sh"
 SWEEP_LOG=$S18/deleted PATH="$S18/bin:$PATH" HYPERSHELL_API_URL=x GITHUB_REPOSITORY=o/r bash "$S18/h/sweep-gateways.sh" > "$S18/out" 2>&1
-check "T18 sweep: deletes finished, unkept gateways" [ "$(sort "$S18/deleted" | tr '\n' ' ')" = "a c " ]
+check "T18 sweep: deletes finished, unkept gateways" [ "$(sort "$S18/deleted" | tr '\n' ' ')" = "a c f h " ]
 check "T18 sweep: keeps the kept install's gateway" grep -q 'issue 6 keeps its install; keeping oce-fs6-101' "$S18/out"
 check "T18 sweep: keeps a running run's gateway" grep -q 'run 103 is in_progress; keeping oce-fs7-103' "$S18/out"
+check "T18 sweep: keeps a kept install's new-name gateway" grep -q 'issue 6 keeps its install; keeping oce-test-6-105-external' "$S18/out"
+check "T18 sweep: keeps a running run's new-name gateway" grep -q 'run 103 is in_progress; keeping oce-test-5-103-external' "$S18/out"
 # hsctl prints "items": null when the account sees no gateways.
 printf '#!/usr/bin/env bash\necho \x27{"kind":"GatewayList","total":0,"items":null}\x27\n' > "$S18/bin/hsctl"
 check "T18 sweep: no gateways (items null)" sh -c "PATH='$S18/bin:$PATH' HYPERSHELL_API_URL=x GITHUB_REPOSITORY=o/r bash '$S18/h/sweep-gateways.sh' | grep -q '0 gateway(s) deleted'"

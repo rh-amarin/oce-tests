@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Delete the gateway made by gateway-up.sh (fixer or test), if there is one.
+# Delete the gateway made by gateway-up.sh (fullsend or external), if there is one.
 # Usage: gateway-down.sh   (env as gateway-up.sh; OCE_GW_DIR picks which one)
 set -euo pipefail
 umask 077

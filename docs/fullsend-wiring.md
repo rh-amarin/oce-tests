@@ -80,7 +80,7 @@ gcloud iam service-accounts keys create /dev/stdout --project "$PROJECT" \
    failure would use most of the 30-minute limit. `scripts/hosted/gateway-up.sh`:
    1. GitHub OIDC token, sent to the hyp0 CI token broker, which answers with a
       HyperShell token for the account `oce-fixer`.
-   2. `hsctl apply` a Gateway `oce-fix-<run>-<attempt>`, then log `openshell` in
+   2. `hsctl apply` a Gateway `oce-test-<issue>-<run>-fullsend` (the OCE gateway is `oce-test-<issue>-<run>-external`), then log `openshell` in
       with a broker gateway token. Broker tokens live 3 minutes and are renewed.
    3. Load `OCE_VERTEX_SA_KEY` into the gateway's `google-cloud` provider.
 3. Each fixer call is `scripts/fixer-fullsend.sh`, which runs
@@ -99,4 +99,4 @@ gcloud iam service-accounts keys create /dev/stdout --project "$PROJECT" \
 1. Step 3 check: the account is active with `gateway:creator`.
 2. A dispatch run with the fixer on and a planted script bug (test plan T8):
    expect a gateway created, a fixer result, PASS in round 2, gateway deleted.
-3. Check the hyp0 gateway list afterwards: no `oce-fix-*` left.
+3. Check the hyp0 gateway list afterwards: no `oce-test-*` (or old `oce-fix-*`, `oce-fs*`) left.
