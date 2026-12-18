@@ -14,6 +14,7 @@ effort: medium
 timeout_minutes: 45
 env:
   runner:
+    OCE_INSTALL_INPUT: ${OCE_INSTALL_INPUT}
     OCE_INSTALL_OUTPUT: ${OCE_INSTALL_OUTPUT}
   sandbox:
     CLAUDE_CODE_USE_VERTEX: "1"
