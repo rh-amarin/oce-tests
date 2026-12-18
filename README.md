@@ -63,8 +63,8 @@ An issue can start a full test run:
 
 1. Open an issue with the "OCE install test" form.
 2. The repository owner adds the label `agent/oce-test`.
-3. The run makes a new gateway on hyp0, installs OCE with the prefix
-   `fs<issue>`, posts the report on the issue, and deletes the install and the
+3. The run makes two new gateways on hyp0, installs OCE with the prefix
+   `fs<issue>` from a fullsend sandbox on one of them, posts the report on the issue, and deletes the install and the
    gateway (unless the form asks to keep them). A status comment on the issue
    shows progress while it runs.
 4. When the install and its tests pass and the install is deleted, the issue
@@ -73,7 +73,7 @@ An issue can start a full test run:
 
 ### How a run works
 
-![How a run works: start, gateways on hyp0, install and repair loop, finish](docs/pipeline.svg)
+![How a run works: start, gateways on hyp0, install from a fullsend sandbox, finish, and where things live](docs/pipeline.svg)
 
 The controller (`scripts/run-oce-test.sh`) allows 3 rounds and 30 minutes.
 A fixer can repair the scripts between rounds; its changes always come as a
