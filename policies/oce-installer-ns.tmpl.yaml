@@ -1,0 +1,51 @@
+# The installer's Role in each of the three namespaces of a run (system, db,
+# bridge). scripts/sandbox-identity.sh renders it once per namespace (__NS__).
+# Secrets: create, update, patch and delete only. No get, list or watch.
+# No pods/exec, pods/attach, pods/portforward, pods/proxy or services/proxy.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: __PREFIX__-installer
+  namespace: __NS__
+  labels: {oce-test-install: __PREFIX__}
+rules:
+- apiGroups: [""]
+  resources: [configmaps, services, serviceaccounts, persistentvolumeclaims]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [""]
+  resources: [secrets]
+  verbs: [create, update, patch, delete]
+- apiGroups: [""]
+  resources: [pods, pods/log, events, endpoints]
+  verbs: [get, list, watch]
+- apiGroups: [apps]
+  resources: [deployments, statefulsets]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [apps]
+  resources: [replicasets, daemonsets]
+  verbs: [get, list, watch]
+- apiGroups: [batch]
+  resources: [jobs]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [route.openshift.io]
+  resources: [routes, routes/custom-host]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [gateway.networking.k8s.io]
+  resources: [gateways, httproutes]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [gateway.envoyproxy.io]
+  resources: [envoyproxies, securitypolicies, backendtrafficpolicies, clienttrafficpolicies]
+  verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: __PREFIX__-installer
+  namespace: __NS__
+  labels: {oce-test-install: __PREFIX__}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: __PREFIX__-installer}
+subjects: [{kind: ServiceAccount, name: __PREFIX__-installer, namespace: __PREFIX__-system}]

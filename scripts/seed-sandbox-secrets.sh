@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Trusted runner phase for sandbox installs. Secrets never enter the sandbox
-# through its environment or the provider's body rewriter.
+# through its environment or the provider's body rewriter, and the sandbox's
+# Kubernetes identity cannot read them back (scripts/sandbox-identity.sh).
+# Seeded Secrets: occ-openshell-oidc, oce-enmaas-seed, occ-oidc-login and
+# occ-private-listener-tls. Keep policies/oce-installer-guard.yaml in step.
 set -euo pipefail
 set +x
 umask 077
@@ -24,7 +27,8 @@ jq -erj '.credential.client_secret | strings | select(length > 0)' "$SA_FILE" > 
 # Build a descriptor containing only the fields needed to render configuration.
 jq -e '{name, gateway_id, gateway_name, credential: (.credential | {gateway_endpoint, token_endpoint, client_id, audience, scope, issuer, gateway_name})}' "$SA_FILE" > "$tmp/descriptor"
 jq -e '.credential | .gateway_endpoint and .token_endpoint and .client_id and .audience' "$tmp/descriptor" >/dev/null
-k create namespace "$ns" --dry-run=client -o yaml | k apply --server-side -f - >/dev/null
+# The namespace normally exists already (sandbox-identity.sh prepare); never re-apply it, which would drop its labels.
+k get namespace "$ns" -o name >/dev/null 2>&1 || k create namespace "$ns" >/dev/null
 k -n "$ns" create secret generic occ-openshell-oidc --from-file=client-secret="$tmp/client-secret" --dry-run=client -o yaml | k -n "$ns" apply --server-side -f - >/dev/null
 k -n "$ns" create secret generic oce-enmaas-seed --from-file=api-key="$ENMAAS_API_KEY_FILE" --dry-run=client -o yaml | k -n "$ns" apply --server-side -f - >/dev/null
 if [ -n "${KEYCLOAK_CLIENT_ID_FILE:-}${KEYCLOAK_CLIENT_SECRET_FILE:-}" ]; then
@@ -33,5 +37,12 @@ if [ -n "${KEYCLOAK_CLIENT_ID_FILE:-}${KEYCLOAK_CLIENT_SECRET_FILE:-}" ]; then
   [ -s "$KEYCLOAK_CLIENT_ID_FILE" ] && [ -s "$KEYCLOAK_CLIENT_SECRET_FILE" ] || { echo 'empty Keycloak input file' >&2; exit 1; }
   k -n "$ns" create secret generic occ-oidc-login --from-file=client-id="$KEYCLOAK_CLIENT_ID_FILE" --from-file=client-secret="$KEYCLOAK_CLIENT_SECRET_FILE" --dry-run=client -o yaml | k -n "$ns" apply --server-side -f - >/dev/null
 fi
+# The cluster's ingress wildcard certificate and key, copied for OCE's private callback listener. The
+# installer cannot read the source Secret in openshift-ingress, so the runner makes the copy.
+cert=$(k -n openshift-ingress-operator get ingresscontroller default -o jsonpath='{.spec.defaultCertificate.name}')
+[ -n "$cert" ] || { echo 'the default ingress controller has no custom certificate' >&2; exit 1; }
+k -n openshift-ingress get secret "$cert" -o json |
+  jq --arg ns "$ns" '{apiVersion:"v1",kind:"Secret",type:"kubernetes.io/tls",metadata:{name:"occ-private-listener-tls",namespace:$ns},data:{"tls.crt":.data["tls.crt"],"tls.key":.data["tls.key"]}}' |
+  k apply --server-side --force-conflicts -f - >/dev/null
 install -m 600 "$tmp/descriptor" "$SA_DESCRIPTOR"
 printf 'Seeded secrets for %s and wrote gateway descriptor.\n' "$ns"

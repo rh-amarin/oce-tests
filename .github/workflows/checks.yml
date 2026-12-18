@@ -21,6 +21,7 @@ jobs:
         run: |
           bash tests/run.sh
           bash tests/test-sandbox-install.sh
+          bash tests/test-sandbox-identity.sh
           bash tests/test-oce-helper-job.sh
           python3 -I tests/test-sandbox-policy.py
           python3 -I tests/test-agent-diagnostics.py

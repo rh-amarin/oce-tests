@@ -1,0 +1,134 @@
+# Kubernetes identity of the sandboxed OCE installer (one per run).
+#
+# scripts/sandbox-identity.sh renders this template with the run prefix
+# (fs<n>) and applies it with the runner's admin token. The runner mints a
+# short-lived token for the ServiceAccount and gives it to the sandbox provider.
+#
+# What the installer can NOT do, by design:
+#   - get, list or watch Secrets (so it cannot read the seeded Secrets);
+#   - exec, attach, port-forward or proxy into a Pod or Service;
+#   - write anything cluster-wide except RoleBindings and NetworkPolicies, and
+#     policies/oce-installer-guard.yaml limits those to this run's namespaces,
+#     envoy-gateway-system and OCE tenant namespaces.
+# Every object carries the label oce-test-install=__PREFIX__ so cleanup finds it.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: __PREFIX__-installer
+  namespace: __PREFIX__-system
+  labels: {oce-test-install: __PREFIX__}
+---
+# envoy-gateway-system is shared with other installs: only the objects OCE's
+# callback and per-Agent network steps write there, and read access to find the
+# Envoy Service and Pods. No Secrets at all.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: __PREFIX__-installer
+  namespace: envoy-gateway-system
+  labels: {oce-test-install: __PREFIX__}
+rules:
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [route.openshift.io]
+  resources: [routes, routes/custom-host]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [""]
+  resources: [services, pods]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: __PREFIX__-installer
+  namespace: envoy-gateway-system
+  labels: {oce-test-install: __PREFIX__}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: __PREFIX__-installer}
+subjects: [{kind: ServiceAccount, name: __PREFIX__-installer, namespace: __PREFIX__-system}]
+---
+# Read-only discovery the render and console steps do in system namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: __PREFIX__-installer-discovery
+  labels: {oce-test-install: __PREFIX__}
+rules:
+- apiGroups: [""]
+  resources: [services, pods]
+  verbs: [get, list]
+- apiGroups: [""]
+  resources: [configmaps]
+  resourceNames: [dns-default]
+  verbs: [get]
+- apiGroups: [discovery.k8s.io]
+  resources: [endpointslices]
+  verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: __PREFIX__-installer-discovery
+  namespace: default
+  labels: {oce-test-install: __PREFIX__}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: __PREFIX__-installer-discovery}
+subjects: [{kind: ServiceAccount, name: __PREFIX__-installer, namespace: __PREFIX__-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: __PREFIX__-installer-discovery
+  namespace: openshift-dns
+  labels: {oce-test-install: __PREFIX__}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: __PREFIX__-installer-discovery}
+subjects: [{kind: ServiceAccount, name: __PREFIX__-installer, namespace: __PREFIX__-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: __PREFIX__-installer-discovery
+  namespace: openshift-ingress
+  labels: {oce-test-install: __PREFIX__}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: __PREFIX__-installer-discovery}
+subjects: [{kind: ServiceAccount, name: __PREFIX__-installer, namespace: __PREFIX__-system}]
+---
+# OCE creates tenant namespaces while the install runs, so their names are not
+# known in advance. These rules are cluster-wide, and policies/oce-installer-guard.yaml
+# restricts every write to OCE tenant namespaces (label openclaw.dev/namespace),
+# this run's namespaces and envoy-gateway-system. `bind` is limited to the
+# roles OCE's tenant step binds. No Secret verbs here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: __PREFIX__-installer-tenant
+  labels: {oce-test-install: __PREFIX__}
+rules:
+- apiGroups: [""]
+  resources: [namespaces]
+  verbs: [get, list, watch]
+- apiGroups: [""]
+  resources: [services]
+  verbs: [get, list]
+- apiGroups: [config.openshift.io]
+  resources: [ingresses]
+  resourceNames: [cluster]
+  verbs: [get]
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [rolebindings]
+  verbs: [get, list, create, update, patch]
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [clusterroles]
+  resourceNames: [__PREFIX__-openclaw-tenant-api, __PREFIX__-openclaw-tenant-configuration, __PREFIX__-openclaw-tenant-worker, "system:openshift:scc:nonroot-v2"]
+  verbs: [bind]
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [get, list, create, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: __PREFIX__-installer-tenant
+  labels: {oce-test-install: __PREFIX__}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: __PREFIX__-installer-tenant}
+subjects: [{kind: ServiceAccount, name: __PREFIX__-installer, namespace: __PREFIX__-system}]

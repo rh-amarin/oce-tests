@@ -19,14 +19,14 @@ clusters:
   cluster:
     server: $OCE_TEST_API_URL
 users:
-- name: fs-agent
+- name: fs-installer
   user:
     token: $KUBE_TOKEN
 contexts:
 - name: oce-test
   context:
     cluster: oce-test
-    user: fs-agent
+    user: fs-installer
 current-context: oce-test
 YAML
 started=$(date +%s)
