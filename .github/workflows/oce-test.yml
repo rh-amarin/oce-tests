@@ -22,7 +22,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "44 13 * * *" # nightly sweep (TEMP test, restore 17 3)
+    - cron: "17 3 * * *" # nightly sweep
 
 permissions:
   contents: read
@@ -98,6 +98,7 @@ jobs:
     env:
       ISSUE: ${{ needs.gate.outputs.issue }}
       OCE_SILENT_TEST: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.silent_test == 'true' && 'true' || 'false' }}
+      OCE_TEST_PREFIX: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.silent_test == 'true' && format('fs{0}', github.run_id) || format('fs{0}', needs.gate.outputs.issue) }}
       REPOSITORY: ${{ github.repository }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       OCE_MAX_ROUNDS: "3"
@@ -283,7 +284,13 @@ jobs:
           elif [ -s "$WORK_DIR/agent-result.json" ]; then
             failed=$(jq -r '.failed_step // ""' "$WORK_DIR/agent-result.json")
           fi
-          jq -n --arg result "$result" --arg reason "$reason" --arg prefix "fs$ISSUE" --arg issue "$ISSUE" --arg step "$failed" --argjson seconds "$(($(date +%s)-started))" --argjson limit "$OCE_DEADLINE_SECONDS" '{result:$result,reason:$reason,prefix:$prefix,issue:$issue,failed_step:$step,seconds:$seconds,deadline_seconds:$limit,rounds:1,max_rounds:1}' > "$WORK_DIR/state.json"
+          # The validated result is still untrusted. Emit only a fixed stage name.
+          case "$failed" in
+            ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;;
+            *) failed=unknown ;;
+          esac
+          echo "::notice title=OCE install result::result=$result stage=${failed:-none} launcher_exit=$rc"
+          jq -n --arg result "$result" --arg reason "$reason" --arg prefix "$OCE_TEST_PREFIX" --arg issue "$ISSUE" --arg step "$failed" --argjson seconds "$(($(date +%s)-started))" --argjson limit "$OCE_DEADLINE_SECONDS" '{result:$result,reason:$reason,prefix:$prefix,issue:$issue,failed_step:$step,seconds:$seconds,deadline_seconds:$limit,rounds:1,max_rounds:1}' > "$WORK_DIR/state.json"
           echo "result=$result" >> "$GITHUB_OUTPUT"
           [ "$result" = PASS ]
 
