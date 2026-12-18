@@ -15,7 +15,7 @@ d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 BROKER_AUDIENCE=hypershell-api bash "$H/ci-broker-exchange.sh" "$d/t"
 hsctl login --token-file "$d/t" --url "$HYPERSHELL_API_URL" >/dev/null
 rm -f "$d/t"
-hsctl list gateways -o json | jq -r '(if type == "array" then . else .items end)[] | "\(.id) \(.name)"' > "$d/gws"
+hsctl list gateways -o json | jq -r '(.items // [])[] | "\(.id) \(.name)"' > "$d/gws"
 n=0
 while read -r id name; do
   case "$name" in
