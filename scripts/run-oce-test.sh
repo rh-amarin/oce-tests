@@ -28,8 +28,9 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 : "${ISSUE:?Set ISSUE}"
 : "${WORK_DIR:?Set WORK_DIR}"
 case "$ISSUE" in ''|*[!0-9]*) echo "error: ISSUE must be a number" >&2; exit 1;; esac
-PREFIX=fs$ISSUE
-case "$PREFIX" in fs[0-9]*) ;; *) echo "error: bad prefix" >&2; exit 1;; esac
+PREFIX=${OCE_TEST_PREFIX:-fs$ISSUE}
+case "$PREFIX" in fs*) digits=${PREFIX#fs} ;; *) echo "error: bad prefix" >&2; exit 1;; esac
+case "$digits" in ''|*[!0-9]*) echo "error: bad prefix" >&2; exit 1;; esac
 [ "${#PREFIX}" -le 16 ] || { echo "error: prefix too long" >&2; exit 1; }
 MAX_ROUNDS=${OCE_MAX_ROUNDS:-3}
 DEADLINE_SECONDS=${OCE_DEADLINE_SECONDS:-1800}
@@ -208,6 +209,20 @@ cmd_cleanup() {
     return 0
   fi
   say "deleting install $PREFIX"
+  if [ "${OCE_SANDBOX_MODE:-}" = yes ]; then
+    if [ ! -e "$WORK_DIR/owned-install" ]; then
+      jq -n --arg prefix "$PREFIX" '{prefix:$prefix, gone:false, reason:"install ownership was not established"}' > "$WORK_DIR/cleanup.json"
+      return 1
+    fi
+    CONFIRM=yes with_timeout "$CLEANUP_TIMEOUT" "$INSTALL" uninstall all > "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
+    if [ "$rc" = 0 ]; then
+      local remaining
+      if remaining=$(kubectl --kubeconfig "$KUBECONFIG" get ns "$PREFIX-system" "$PREFIX-db" "$PREFIX-bridge" --ignore-not-found -o name) && [ -z "$remaining" ]; then gone=yes; fi
+    fi
+    jq -n --arg prefix "$PREFIX" --argjson rc "$rc" --arg gone "$gone" '{prefix:$prefix, delete_exit:$rc, gone:($gone=="yes")}' > "$WORK_DIR/cleanup.json"
+    [ "$gone" = yes ] && [ "$rc" = 0 ]
+    return
+  fi
   CONFIRM=yes with_timeout "$CLEANUP_TIMEOUT" "$INSTALL" delete "$PREFIX" > "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
   if "$INSTALL" list 2>/dev/null | awk '{print $1}' | grep -qx "$PREFIX"; then gone=no; else gone=yes; fi
   jq -n --arg prefix "$PREFIX" --argjson rc "$rc" --arg gone "$gone" \

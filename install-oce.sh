@@ -126,6 +126,68 @@ preflight() {
   [ -s "$SA_FILE" ] || die "service-account file missing: $SA_FILE"
 }
 
+# Run initial SQL in a short-lived in-cluster Job. SQL and the CA are mounted
+# from a temporary Secret; the database password remains in postgres-admin.
+# Never retry an uncertain initialization: the caller must inspect the DB first.
+database_setup_job() {
+  local s=$1 name uid state attempts=0 rc=0
+  name="oce-db-init-$(openssl rand -hex 6)"
+  if ! k -n "$DB_NS" create -f - >/dev/null <<YAML
+apiVersion: batch/v1
+kind: Job
+metadata: {name: $name}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: setup
+        image: $POSTGRES_IMAGE
+        command: [psql, -v, ON_ERROR_STOP=1, -q, -f, /input/setup.sql]
+        env:
+        - {name: PGHOST, value: postgres.$DB_NS.svc}
+        - {name: PGUSER, value: postgres}
+        - {name: PGDATABASE, value: postgres}
+        - {name: PGSSLMODE, value: verify-full}
+        - {name: PGSSLROOTCERT, value: /input/ca.pem}
+        - name: PGPASSWORD
+          valueFrom: {secretKeyRef: {name: postgres-admin, key: password}}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        volumeMounts: [{name: input, mountPath: /input, readOnly: true}]
+      volumes:
+      - name: input
+        secret: {secretName: $name}
+YAML
+  then return 1
+  fi
+  uid=$(k -n "$DB_NS" get job "$name" -o jsonpath='{.metadata.uid}') || rc=1
+  if [ "$rc" = 0 ]; then
+    k -n "$DB_NS" create secret generic "$name" \
+      --from-file=setup.sql="$s/database-setup.sql" --from-file=ca.pem="$s/database-ca.pem" \
+      --dry-run=client -o json | jq --arg name "$name" --arg uid "$uid" \
+      '.metadata.ownerReferences=[{apiVersion:"batch/v1",kind:"Job",name:$name,uid:$uid,controller:true,blockOwnerDeletion:false}]' | \
+      k -n "$DB_NS" create -f - >/dev/null || rc=1
+  fi
+  while [ "$rc" = 0 ]; do
+    state=$(k -n "$DB_NS" get job "$name" -o json | jq -r '
+      if any(.status.conditions[]?; .type == "Complete" and .status == "True") then "complete"
+      elif any(.status.conditions[]?; .type == "Failed" and .status == "True") then "failed"
+      else "pending" end') || { rc=1; break; }
+    case "$state" in complete) break;; failed) rc=1; break;; esac
+    attempts=$((attempts + 1))
+    if [ "$attempts" -ge 155 ]; then rc=1; break; fi
+    sleep 2
+  done
+  # Logs can contain SQL values on failure. Keep them private and never print them.
+  k -n "$DB_NS" logs "job/$name" > "$s/database-setup.log" 2>&1 || rc=1
+  k -n "$DB_NS" delete job "$name" --ignore-not-found --wait=false >/dev/null || rc=1
+  k -n "$DB_NS" delete secret "$name" --ignore-not-found >/dev/null || rc=1
+  [ "$rc" = 0 ] || { printf 'error: database Job failed or cleanup failed; inspect private log and database state before retrying\n' >&2; return 1; }
+}
+
 # ---- images ----------------------------------------------------------------
 stage_images() {
   preflight
@@ -166,9 +228,21 @@ stage_images() {
     say "Envoy data plane image: $envoy"
   fi
   # Source at exactly that revision (chart, jq templates, scripts). The checkout is not changed.
-  git -C "$OCE_REPO" cat-file -e "$crev^{commit}" 2>/dev/null || git -C "$OCE_REPO" fetch -q origin
   rm -rf "$RUN_DIR/oce-src"; mkdir -p "$RUN_DIR/oce-src" "$RUN_DIR/bin"
-  git -C "$OCE_REPO" archive "$crev" | tar -x -C "$RUN_DIR/oce-src"
+  if [ "${OCE_SANDBOX_MODE:-}" = yes ]; then
+    # The public repository supplies the exact source revision named by the
+    # controller image. Git verifies the fetched commit and object contents.
+    case "$crev" in *[!0-9a-f]*|'') die "invalid image source revision";; esac
+    [ "${#crev}" = 40 ] || die "invalid image source revision length"
+    rm -rf "$RUN_DIR/oce-fetch"; git init -q "$RUN_DIR/oce-fetch"
+    git -C "$RUN_DIR/oce-fetch" fetch -q --depth=1 https://github.com/openclaw/openclaw-enterprise.git "$crev"
+    [ "$(git -C "$RUN_DIR/oce-fetch" rev-parse 'FETCH_HEAD^{commit}')" = "$crev" ] || die "fetched source revision mismatch"
+    git -C "$RUN_DIR/oce-fetch" archive "$crev" | tar -x -C "$RUN_DIR/oce-src"
+    rm -rf "$RUN_DIR/oce-fetch"
+  else
+    git -C "$OCE_REPO" cat-file -e "$crev^{commit}" 2>/dev/null || git -C "$OCE_REPO" fetch -q origin
+    git -C "$OCE_REPO" archive "$crev" | tar -x -C "$RUN_DIR/oce-src"
+  fi
   grep -q tlsMode "$RUN_DIR/oce-src/deploy/helm/openclaw-enterprise/templates/_gateway-routing.tpl" ||
     die "OCE revision $crev predates gatewayRouting.private.tlsMode: no public callback certificate, so sandboxes on hyp1 cannot enroll. Use a newer commit."
   ( cd "$RUN_DIR/oce-src" && go build -o "$RUN_DIR/bin/occ" ./cmd/occ )
@@ -273,7 +347,7 @@ spec:
 YAML
     k -n "$DB_NS" rollout status statefulset/postgres --timeout=5m
     # Roles per OCE's guide: no superuser, no createdb/createrole, no replication, no RLS bypass.
-    k -n "$DB_NS" exec -i postgres-0 -- psql -U postgres -v ON_ERROR_STOP=1 -q <<SQL > "$s/database-setup.log" 2>&1
+    cat > "$s/database-setup.sql" <<SQL
 CREATE ROLE occ_app LOGIN PASSWORD '$appw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE occ_migrator LOGIN PASSWORD '$migw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE DATABASE openclaw_oce;
@@ -285,6 +359,8 @@ CREATE SCHEMA occ AUTHORIZATION occ_migrator;
 CREATE SCHEMA drizzle AUTHORIZATION occ_migrator;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 SQL
+    database_setup_job "$s"
+    rm -f "$s/database-setup.sql"
     rm -f "$s/.appw" "$s/.migw"
     touch "$RUN_DIR/database-ready"
   fi
@@ -299,9 +375,13 @@ SQL
     --dry-run=client -o yaml | k apply -f - >/dev/null
   k -n "$NS" create secret generic occ-private-gateway-key --from-file=occ="$s/routing-key" \
     --dry-run=client -o yaml | k apply -f - >/dev/null
-  jq -j '.credential.client_secret' "$SA_FILE" > "$s/openshell-client-secret"
-  k -n "$NS" create secret generic occ-openshell-oidc --from-file=client-secret="$s/openshell-client-secret" \
-    --dry-run=client -o yaml | k apply -f - >/dev/null
+  if [ "${OCE_SANDBOX_MODE:-}" = yes ]; then
+    k -n "$NS" get secret occ-openshell-oidc -o name >/dev/null || die "runner must seed occ-openshell-oidc"
+  else
+    jq -j '.credential.client_secret' "$SA_FILE" > "$s/openshell-client-secret"
+    k -n "$NS" create secret generic occ-openshell-oidc --from-file=client-secret="$s/openshell-client-secret" \
+      --dry-run=client -o yaml | k apply -f - >/dev/null
+  fi
   # Trust bundle for the gateway and Keycloak: both use public certificates, so the system
   # trust store applies and no CA Secret is needed (UNVERIFIED: hyp1 gateway cert is Let's Encrypt).
 }
@@ -359,7 +439,11 @@ stage_render() {
   # selector is meaningless for a remote gateway; local egress policies carry the traffic.
   local gw_host gw_ip
   gw_host="$(printf '%s' "$endpoint" | sed -e 's#^https://##' -e 's#[:/].*$##')"
-  gw_ip="$(dig +short "x--y.$gw_host" | grep -E '^[0-9.]+$' | head -1)"
+  if [ "${OCE_SANDBOX_MODE:-}" = yes ]; then
+    gw_ip=${OCE_GATEWAY_IP:?runner must provide the public gateway address}
+  else
+    gw_ip="$(dig +short "x--y.$gw_host" | grep -E '^[0-9.]+$' | head -1)"
+  fi
   [ -n "$gw_ip" ] || die "cannot resolve x--y.$gw_host"
   jq --arg gwip "$gw_ip" --arg ep "$endpoint" --arg tok "$token_url" --arg cid "$client_id" --arg aud "$audience" --arg scope "$scope" '
       .backend[0].configuration |= (
@@ -504,6 +588,8 @@ operator_session() {
   set +u
   # shellcheck disable=SC1091
   source "$RUN_DIR/operator-session.sh"; source "$RUN_DIR/platform.sh"
+  # Override OCE's exec-based request and turn helpers with disposable Jobs.
+  source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/oce-helper-jobs.sh"
   set -u
 }
 
@@ -563,8 +649,12 @@ stage_tenant() {
 # ENMAAS_API_KEY_FILE: one EnMaaS key. Never printed.
 stage_model() {
   preflight
-  : "${ENMAAS_API_KEY_FILE:?Set ENMAAS_API_KEY_FILE}"
-  [ -s "$ENMAAS_API_KEY_FILE" ] || die "empty key file"
+  if [ "${OCE_SANDBOX_MODE:-}" = yes ]; then
+    k -n "$NS" get secret oce-enmaas-seed -o name >/dev/null || die "runner must seed oce-enmaas-seed"
+  else
+    : "${ENMAAS_API_KEY_FILE:?Set ENMAAS_API_KEY_FILE}"
+    [ -s "$ENMAAS_API_KEY_FILE" ] || die "empty key file"
+  fi
   operator_session
   local url=https://api.enmaas.devshift.net/v1 namespace modelSource
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
@@ -584,13 +674,9 @@ stage_model() {
     "$RUN_DIR/request.mts" > "$RUN_DIR/request-templates.mts"
   grep -q '"/connection-templates"' "$RUN_DIR/request-templates.mts" || die "could not build the template request helper"
   request_template() {
-    local pod ip body
+    local pod ip
     read -r pod ip < <(api_pod) || return 1
-    body=$(mktemp "$RUN_DIR/request.XXXXXXXX"); cat > "$body"
-    jq -nc --arg ip "$ip" --slurpfile key "$OCC_SERVICE_KEY_FILE" --slurpfile body "$body" \
-      '{method:"POST",path:"/connection-templates",ip:$ip,key:$key[0].data.key,responseMode:"body",body:$body[0]}' |
-      kube -n "$PLATFORM_NS" exec -i "$pod" -c api -- node --input-type=module-typescript -e "$(cat "$RUN_DIR/request-templates.mts")"
-    local rc=$?; rm -f "$body"; return $rc
+    OCE_REQUEST_CODE="$RUN_DIR/request-templates.mts" _request_at_pod "$pod" "$ip" body POST /connection-templates --data-binary @-
   }
   # These APIs have no idempotency key: never replay an uncertain write.
   create_once() {
@@ -611,9 +697,15 @@ stage_model() {
       {host:"api.enmaas.devshift.net",port:443,path:"/v1/chat/completions",method:"POST"}]}' |
     create_once model-template /connection-templates
   local template; template=$(jq -er '.data.id' "$RUN_DIR/model-template.json")
-  jq -n --rawfile token "$ENMAAS_API_KEY_FILE" --arg tpl "$template" \
-    '{name:"oce-test-enmaas",type:"static",connectionTemplateId:$tpl,secret:($token|gsub("^\\s+|\\s+$";""))}' |
-    create_once model-source "$base/credential-sources"
+  if [ "${OCE_SANDBOX_MODE:-}" = yes ]; then
+    jq -n --arg token '__OCE_SEEDED_ENMAAS__' --arg tpl "$template" \
+      '{name:"oce-test-enmaas",type:"static",connectionTemplateId:$tpl,secret:$token}' |
+      OCE_SEEDED_REQUEST=yes create_once model-source "$base/credential-sources"
+  else
+    jq -n --rawfile token "$ENMAAS_API_KEY_FILE" --arg tpl "$template" \
+      '{name:"oce-test-enmaas",type:"static",connectionTemplateId:$tpl,secret:($token|gsub("^\\s+|\\s+$";""))}' |
+      create_once model-source "$base/credential-sources"
+  fi
   modelSource=$(jq -er '.data.id' "$RUN_DIR/model-source.json")
   request GET "$base/credential-sources/$modelSource" | jq -e '.data.state=="ready"' >/dev/null
   say "model source ready: $modelSource (EnMaaS, openai-responses)"
@@ -870,6 +962,12 @@ kc_fail() { # kc_fail WHAT CODE: print Keycloak's error text only (never a token
 
 stage_keycloak() {
   preflight
+  if [ "${OCE_SANDBOX_MODE:-}" = yes ]; then
+    [ -s "$RUN_DIR/keycloak/oidc.json" ] || die "runner must supply OIDC settings"
+    k -n "$NS" get secret occ-oidc-login -o name >/dev/null || die "runner must seed occ-oidc-login"
+    say "using runner-provisioned Keycloak client"
+    return
+  fi
   : "${KEYCLOAK_URL:?Set KEYCLOAK_URL (https://...)}"; : "${KEYCLOAK_REALM:?Set KEYCLOAK_REALM}"
   case "$KEYCLOAK_URL" in https://*) ;; *) die "KEYCLOAK_URL must start with https://";; esac
   local url=${KEYCLOAK_URL%/} realm=$KEYCLOAK_REALM kd="$RUN_DIR/keycloak" mode cid host redirect scopes
@@ -929,6 +1027,7 @@ stage_keycloak() {
     code=$(kc_call GET "$adm?clientId=$cid" "$tok"); [ "$code" = 200 ] || kc_fail "looking up client $cid" "$code"
     uuid=$(jq -r --arg c "$cid" '[.[]|select(.clientId==$c)][0].id // empty' "$kd/response.json")
     if [ -n "$uuid" ]; then
+      [ "${OCE_NEW_KEYCLOAK_ONLY:-}" != yes ] || die "Keycloak client $cid already exists; refusing to overwrite it"
       jq --arg id "$uuid" '. + {id:$id}' "$kd/request.json" > "$kd/request.upd.json"
       code=$(kc_call PUT "$adm/$uuid" "$tok" "$kd/request.upd.json"); rm -f "$kd/request.upd.json"
       [ "$code" = 204 ] || kc_fail "updating client $cid" "$code"
@@ -985,7 +1084,9 @@ uninstall_keycloak() {
 # Here the gateway is on hyp1, so this stage replaces it with policies on oce-test only (see plan.md).
 local_deployment_network() {
   local suffix gw
-  suffix=$(printf '%s' "$agent" | shasum -a 256 | cut -c1-12)
+  suffix=$(printf '%s' "$agent" | openssl dgst -sha256 -r | cut -c1-12) || return 1
+  case "$suffix" in *[!0-9a-f]*|'') die "cannot hash agent ID";; esac
+  [ "${#suffix}" = 12 ] || die "cannot hash agent ID"
   gw=gateway-$suffix
   say "local network policies for agent $agent (tenant namespace $TENANT_NAMESPACE)"
   # DNS for every pod in the tenant namespace (OpenShift DNS lives in openshift-dns, port 5353).
@@ -1027,7 +1128,7 @@ YAML
   k -n envoy-gateway-system apply -f - <<YAML >/dev/null
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: oce-proxy-to-$suffix}
+metadata: {name: oce-proxy-to-$suffix, labels: {oce-test-install: "$OCE_PREFIX"}}
 spec:
   podSelector: {matchLabels: {app.kubernetes.io/component: proxy, gateway.envoyproxy.io/owning-gateway-name: oce-agent-gateways}}
   policyTypes: [Egress]
@@ -1167,6 +1268,7 @@ uninstall_oce() {
   helm --kubeconfig "$KUBECONFIG" -n "$NS" uninstall "$RELEASE" --wait 2>/dev/null || say "no Helm release $RELEASE"
   k -n envoy-gateway-system delete route "$RELEASE-callback" --ignore-not-found >/dev/null 2>&1 || true
   k -n envoy-gateway-system delete networkpolicy "$RELEASE-callback-from-router" --ignore-not-found >/dev/null 2>&1 || true
+  k -n envoy-gateway-system delete networkpolicy -l "oce-test-install=$OCE_PREFIX" --ignore-not-found >/dev/null
   k -n "$NS" delete route oce-console --ignore-not-found >/dev/null 2>&1 || true
   k -n "$NS" delete route -l oce-agent-ui=true --ignore-not-found >/dev/null 2>&1 || true
   for t in rolebinding secret pvc networkpolicy job pod; do
@@ -1325,7 +1427,15 @@ stage_oidc_users() { # the run step: OCE_SSO_USERS="a@x b@y"
 # The recent refused SSO sign-ins of this install (subject, time, reason), from the database. Read-only.
 stage_oidc_denied() {
   preflight
-  k -n "$DB_NS" exec postgres-0 -- psql -U postgres -d openclaw_oce -c "SELECT occurred_at, outcome, details->'__occAuditMetadata'->>'reasonCode' AS reason, details->>'subject' AS subject FROM occ.audit_events WHERE action='authentication.login' AND details->>'provider'='oidc' AND occurred_at > now() - interval '24 hours' ORDER BY occurred_at DESC LIMIT 10;"
+  local s="$RUN_DIR/secrets"
+  [ -s "$s/database-ca.pem" ] || die "database CA missing in $s"
+  cat > "$s/database-setup.sql" <<'SQL'
+\connect openclaw_oce
+SELECT occurred_at, outcome, details->'__occAuditMetadata'->>'reasonCode' AS reason, details->>'subject' AS subject FROM occ.audit_events WHERE action='authentication.login' AND details->>'provider'='oidc' AND occurred_at > now() - interval '24 hours' ORDER BY occurred_at DESC LIMIT 10;
+SQL
+  database_setup_job "$s" || return 1
+  rm -f "$s/database-setup.sql"
+  cat "$s/database-setup.log"
 }
 
 # ---- credentials: how to sign in to this install ---------------------------------------------
@@ -1462,7 +1572,10 @@ last_failed_steps() {
 
 stage_run() {
   preflight
-  : "${ENMAAS_API_KEY_FILE:?Set ENMAAS_API_KEY_FILE}"
+  [ "${OCE_SANDBOX_MODE:-}" = yes ] || : "${ENMAAS_API_KEY_FILE:?Set ENMAAS_API_KEY_FILE}"
+  if [ "${OCE_SANDBOX_MODE:-}" = yes ] && [ -n "${OCE_SSO_USERS:-}" ]; then
+    die "sandbox mode does not support pre-authorizing SSO users yet"
+  fi
   local self rc=0
   self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
   if [ "${FRESH:-}" = yes ] && [ -z "${FROM:-}" ] && [ -e "$RUN_DIR" ]; then
@@ -1510,7 +1623,7 @@ stage_report() {
   fi
   # Gateway side (read-only): version and the sandbox OCE created.
   local gw_version="unknown" gw_bundle="" hs_lock=""
-  if [ -s "$SA_FILE" ]; then
+  if [ "${OCE_SANDBOX_MODE:-}" != yes ] && [ -s "$SA_FILE" ]; then
     local tok ep scope_arg=""
     [ -z "$(jq -r '.credential.scope // empty' "$SA_FILE")" ] || scope_arg="scope=$(jq -r .credential.scope "$SA_FILE")"
     ep=$(jq -er '.backend[0].configuration.endpoint' "$RUN_DIR/installation.json" | sed -e 's#^https://##')

@@ -1,0 +1,1 @@
+{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["result","exit_code","failed_step","seconds"],"additionalProperties":false,"properties":{"result":{"enum":["PASS","FAIL"]},"exit_code":{"type":"integer"},"failed_step":{"type":"string","maxLength":80},"seconds":{"type":"integer","minimum":0}}}

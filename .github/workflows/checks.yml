@@ -3,7 +3,7 @@ name: Checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "codex/**"]
 
 permissions:
   contents: read
@@ -18,7 +18,11 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Tests (T1-T5, no cluster)
-        run: bash tests/run.sh
+        run: |
+          bash tests/run.sh
+          bash tests/test-sandbox-install.sh
+          bash tests/test-oce-helper-job.sh
+          python3 -I tests/test-sandbox-policy.py
       - name: shellcheck
         run: shellcheck -S error scripts/*.sh scripts/hosted/*.sh .fullsend/scripts/*.sh install-oce.sh keycloak.sh tests/*.sh
       - name: ASCII hyphens only (no em dash)
