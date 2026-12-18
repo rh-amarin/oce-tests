@@ -19,7 +19,7 @@ on:
         description: "Issue number (the gate still applies)"
         required: true
   schedule:
-    - cron: "17 3 * * *" # nightly sweep
+    - cron: "44 13 * * *" # nightly sweep (TEMP test, restore 17 3)
 
 permissions:
   contents: read
