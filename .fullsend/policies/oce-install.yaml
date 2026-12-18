@@ -21,7 +21,7 @@ network_policies:
       - {host: proxy.golang.org, port: 443, protocol: rest, enforcement: enforce, access: read-only}
       - {host: sum.golang.org, port: 443, protocol: rest, enforcement: enforce, access: read-only}
       - {host: storage.googleapis.com, port: 443, protocol: rest, enforcement: enforce, access: read-only}
-      - {host: "*.us-east.containers.appdomain.cloud", port: 443, protocol: rest, enforcement: enforce, access: full}
+      - {host: "*.oce-test-4c28435107377e996c6eb39230b7bcf5-0000.us-east.containers.appdomain.cloud", port: 443, protocol: rest, enforcement: enforce, access: full}
     binaries:
       - {path: "**/git"}
       - {path: "**/git-remote-https"}
