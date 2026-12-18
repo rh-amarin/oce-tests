@@ -6,7 +6,7 @@ Full feasibility report: `docs/reviews/2026-12-15-oce-test-on-hyp1-feasibility.m
 ## Goal of the project
 
 Test OpenClaw Enterprise (OCE) releases against the OpenShell version HyperShell deploys.
-OCE runs on its own cluster. Its agent sandboxes run on a HyperShell-managed gateway on hyp1.
+OCE runs on its own cluster. Its agent sandboxes run on a HyperShell-managed gateway. The issue-triggered test makes a new gateway on hyp0 for each run (docs/setup-credentials.md, section 2); the hand-made setup below used the hyp1 gateway `oce-test`.
 
 ## State on 2026-12-15
 

@@ -16,12 +16,12 @@
 #                                 gateway.json, then `ready` or `failed` (reason)
 #        OCE_GW_MODE              fixer (default): step 4 above
 #                                 test: the gateway OCE runs on. Instead of step 4,
-#                                 create an openshell-admin service account on it
-#                                 and write its bundle to OCE_SA_FILE (mode 0600)
+#                                 give the PlatformServiceAccount in OCE_PSA_FILE
+#                                 admin on it and write OCE's credential to
+#                                 OCE_SA_FILE (mode 0600)
 #        OCE_GW_NAME              gateway name (default oce-fix-<run>-<attempt>)
 #        OCE_GW_STALE_PREFIX      test mode: first delete other gateways whose
 #                                 name starts with this (a kept install's gateway)
-#        OCE_SA_EXPIRES_IN        test mode: service-account lifetime (default 720h)
 #        HYPERSHELL_API_URL, CI_PROVIDER, FLEET_AUD, BROKER_SERVICE_ACCOUNT
 #        OCE_VERTEX_KEY_FILE, ANTHROPIC_VERTEX_PROJECT_ID, CLOUD_ML_REGION
 #        GATEWAY_PLACEMENT (default network/public,provider/ibm)
@@ -38,7 +38,7 @@ ROOT=$(cd "$H/../.." && pwd)
 MODE=${OCE_GW_MODE:-fixer}
 case "$MODE" in
   fixer) : "${OCE_VERTEX_KEY_FILE:?}" "${ANTHROPIC_VERTEX_PROJECT_ID:?}" ;;
-  test) : "${OCE_SA_FILE:?Set OCE_SA_FILE}" ;;
+  test) : "${OCE_SA_FILE:?Set OCE_SA_FILE}" "${OCE_PSA_FILE:?Set OCE_PSA_FILE}" ;;
   *) echo "gateway-up: OCE_GW_MODE must be fixer or test" >&2; exit 2 ;;
 esac
 mkdir -p "$OCE_GW_DIR"
@@ -110,24 +110,56 @@ for i in $(seq 1 24); do
 done
 
 if [ "$MODE" = test ]; then
-  # The credential OCE stores: a gateway service account (gateway owners may
-  # create one, GTW-ACC-12). Retried: a new gateway's realm can lag its route.
+  # The credential OCE stores. A service account may not create gateway service
+  # accounts, so OCE uses a REST-created PlatformServiceAccount (OCE_PSA_FILE,
+  # made once by a person). Give it admin on this gateway (an owner may grant,
+  # GTW-ACC-04); its tokens then carry this gateway's roles when they ask for
+  # the gateway scope hs-gw-<gateway client> (PLAT-PSA-09).
+  psa_id=$(jq -er .id "$OCE_PSA_FILE") || fail "OCE_PSA_FILE has no account id"
   ok=false
   for i in 1 2 3 4 5 6; do
     if [ $((SECONDS - login_at)) -ge 120 ]; then relogin || true; fi
-    rm -f "$OCE_SA_FILE"
-    if hsctl create serviceAccount --gateway-id "$id" --name oce --role openshell-admin \
-         --expires-in "${OCE_SA_EXPIRES_IN:-720h}" --description "OCE install test ($name)" \
-         --output-file "$OCE_SA_FILE" >/dev/null 2>"$OCE_GW_DIR/sa.err"; then
+    if hsctl create gatewayAccess --gateway-id "$id" --service-account-id "$psa_id" --role admin \
+         >/dev/null 2>"$OCE_GW_DIR/grant.err" || grep -qi "already" "$OCE_GW_DIR/grant.err"; then
       ok=true; break
     fi
-    echo "gateway-up: service account attempt $i/6 failed: $(tail -n1 "$OCE_GW_DIR/sa.err" | cut -c1-200); retrying in 20s"
+    echo "gateway-up: grant attempt $i/6 failed: $(tail -n1 "$OCE_GW_DIR/grant.err" | cut -c1-200); retrying in 20s"
     sleep 20
   done
-  [ "$ok" = true ] || fail "could not create the service account on $name: $(tail -n1 "$OCE_GW_DIR/sa.err" | cut -c1-200)"
-  chmod 600 "$OCE_SA_FILE"
+  [ "$ok" = true ] || fail "could not give the OCE account admin on $name: $(tail -n1 "$OCE_GW_DIR/grant.err" | cut -c1-200)"
+  hsctl get gateway "$id" > "$OCE_GW_DIR/gateway.json" || fail "could not read gateway $name"
+  rm -f "$OCE_SA_FILE"
+  python3 -I - "$OCE_GW_DIR/gateway.json" "$OCE_PSA_FILE" "$OCE_SA_FILE" "$name" <<'PY' || fail "could not build the OCE credential for $name"
+import json, os, sys
+gw, psa = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+oidc = gw.get('oidc') or {}
+if isinstance(oidc, str):
+    oidc = json.loads(oidc)
+ep = (gw.get('route_address') or '').strip()
+for a, b in (('grpcs://', 'https://'), ('grpc://', 'http://')):
+    if ep.startswith(a):
+        ep = b + ep[len(a):]
+c = psa.get('credential') or {}
+bundle = {'name': psa.get('name'), 'gateway_id': gw['id'], 'gateway_name': sys.argv[4],
+          'credential': {'grant_type': 'client_credentials', 'issuer': c.get('issuer') or oidc.get('issuer'),
+                         'token_endpoint': c['token_endpoint'], 'client_id': c['client_id'],
+                         'client_secret': c['client_secret'], 'audience': oidc['audience'],
+                         'scope': 'hs-gw-' + oidc['client_id'], 'gateway_endpoint': ep,
+                         'gateway_name': sys.argv[4]}}
+fd = os.open(sys.argv[3], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, 'w') as f:
+    json.dump(bundle, f)
+PY
+  # Check the account really gets a token for this gateway (Keycloak links the scope).
+  ok=false
+  for i in 1 2 3 4 5 6; do
+    python3 -I "$ROOT/scripts/sa_login.py" --bundle "$OCE_SA_FILE" --gateway "$name" 2>"$OCE_GW_DIR/token.err" && { ok=true; break; }
+    echo "gateway-up: gateway token attempt $i/6 failed: $(tail -n1 "$OCE_GW_DIR/token.err" | cut -c1-200); retrying in 20s"
+    sleep 20
+  done
+  [ "$ok" = true ] || fail "the OCE account gets no token for $name: $(tail -n1 "$OCE_GW_DIR/token.err" | cut -c1-200)"
   printf '%s\n' "$SECONDS" > "$OCE_GW_DIR/ready"
-  echo "gateway-up: $name ready (service account created)"
+  echo "gateway-up: $name ready (OCE account has admin)"
   exit 0
 fi
 

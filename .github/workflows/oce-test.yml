@@ -139,7 +139,7 @@ jobs:
           OCE_TEST_API_URL: ${{ secrets.OCE_TEST_API_URL }}
           OCE_TEST_CA: ${{ secrets.OCE_TEST_CA }}
           OCE_TEST_TOKEN: ${{ secrets.OCE_TEST_TOKEN }}
-          OCE_GATEWAY_SA_JSON: ${{ secrets.OCE_GATEWAY_SA_JSON }}
+          OCE_HYP0_PSA_JSON: ${{ secrets.OCE_HYP0_PSA_JSON }}
           ENMAAS_API_KEY: ${{ secrets.ENMAAS_API_KEY }}
           OCE_AGENT_APP_ID: ${{ secrets.OCE_AGENT_APP_ID }}
           OCE_AGENT_APP_KEY: ${{ secrets.OCE_AGENT_APP_KEY }}
@@ -149,7 +149,10 @@ jobs:
           umask 077
           mkdir -p "$SECRETS_DIR"
           bash scripts/make-kubeconfig.sh "$SECRETS_DIR/kubeconfig"
-          printf '%s' "$OCE_GATEWAY_SA_JSON" > "$SECRETS_DIR/sa.json"
+          # OCE's account on hyp0 (a REST-created PlatformServiceAccount); each run
+          # gives it admin on the run's gateway and builds SA_FILE from it.
+          [ -n "$OCE_HYP0_PSA_JSON" ] || { echo "::error::set the secret OCE_HYP0_PSA_JSON (docs/setup-credentials.md)"; exit 1; }
+          printf '%s' "$OCE_HYP0_PSA_JSON" > "$SECRETS_DIR/psa.json"
           printf '%s' "$ENMAAS_API_KEY" > "$SECRETS_DIR/enmaas"
           bash scripts/app-token.sh "$SECRETS_DIR/gh-token"
           printf '%s' "$OCE_VERTEX_SA_KEY" > "$SECRETS_DIR/vertex.json"
@@ -158,7 +161,7 @@ jobs:
             echo "KUBECONFIG=$SECRETS_DIR/kubeconfig"
             echo "SA_FILE=$SECRETS_DIR/sa.json"
             echo "ENMAAS_API_KEY_FILE=$SECRETS_DIR/enmaas"
-            echo "OCE_REDACT_FILES=$SECRETS_DIR/oce-test-token:$SECRETS_DIR/sa.json:$SECRETS_DIR/enmaas:$SECRETS_DIR/gh-token:$SECRETS_DIR/kc-secret:$SECRETS_DIR/vertex.json"
+            echo "OCE_REDACT_FILES=$SECRETS_DIR/oce-test-token:$SECRETS_DIR/sa.json:$SECRETS_DIR/psa.json:$SECRETS_DIR/enmaas:$SECRETS_DIR/gh-token:$SECRETS_DIR/kc-secret:$SECRETS_DIR/vertex.json"
           } >> "$GITHUB_ENV"
 
       - name: Read the issue form
@@ -217,10 +220,9 @@ jobs:
 
       - name: Start the test gateway on hyp0 (background)
         # The gateway OCE runs its agent sandboxes on: new for each run, made by
-        # the same account as the fixer gateway. Its service-account bundle
-        # replaces the hyp1 one in SA_FILE. The steps below delete it, unless
-        # the install is kept.
-        if: env.OCE_GATEWAY_ENV == 'hyp0'
+        # the same account as the fixer gateway. It gives OCE's account admin on
+        # it and writes SA_FILE. The steps below delete it, unless the install
+        # is kept.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -231,12 +233,11 @@ jobs:
           rm -f "$SECRETS_DIR/sa.json"
           # Own hsctl config: the fixer gateway's setup runs at the same time.
           HYPERSHELL_CONFIG=$OCE_TEST_GW_DIR/hsctl-config.yaml OCE_GW_DIR=$OCE_TEST_GW_DIR OCE_GW_MODE=test OCE_GW_NAME="oce-fs$ISSUE-$GITHUB_RUN_ID" \
-            OCE_GW_STALE_PREFIX="oce-fs$ISSUE-" OCE_SA_FILE="$SECRETS_DIR/sa.json" \
+            OCE_GW_STALE_PREFIX="oce-fs$ISSUE-" OCE_SA_FILE="$SECRETS_DIR/sa.json" OCE_PSA_FILE="$SECRETS_DIR/psa.json" \
             nohup bash scripts/hosted/gateway-up.sh > "$OCE_TEST_GW_DIR/up.log" 2>&1 &
           echo $! > "$OCE_TEST_GW_DIR/pid"
 
       - name: Wait for the test gateway
-        if: env.OCE_GATEWAY_ENV == 'hyp0'
         timeout-minutes: 16
         run: |
           set -uo pipefail
@@ -252,7 +253,7 @@ jobs:
           [ -s "$SECRETS_DIR/sa.json" ] || { echo "::error::no service-account bundle for the test gateway"; exit 1; }
 
       - name: Record the OpenShell version under test
-        # Read-only status call to the gateway OCE uses (hyp0 or hyp1). Never fails the run.
+        # Read-only status call to the gateway OCE uses. Never fails the run.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -285,7 +286,7 @@ jobs:
       - name: Delete the test gateway
         # After the install is gone. A kept install keeps its gateway; the
         # nightly sweep deletes both once the label agent/keep-install is removed.
-        if: always() && env.OCE_GATEWAY_ENV == 'hyp0'
+        if: always()
         timeout-minutes: 5
         run: |
           set -uo pipefail
@@ -390,14 +391,15 @@ jobs:
           KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
           KEYCLOAK_ADMIN_CLIENT_ID: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_ID }}
           KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
-          OCE_GATEWAY_SA_JSON: ${{ secrets.OCE_GATEWAY_SA_JSON }}
+          OCE_HYP0_PSA_JSON: ${{ secrets.OCE_HYP0_PSA_JSON }}
           GH_TOKEN: ${{ github.token }} # read issue labels (agent/keep-install)
         run: |
           set -euo pipefail
           umask 077
           d=$RUNNER_TEMP/s; mkdir -p "$d"
           bash scripts/make-kubeconfig.sh "$d/kubeconfig"
-          printf '%s' "$OCE_GATEWAY_SA_JSON" > "$d/sa.json"
+          # install-oce.sh wants an SA_FILE to exist; delete does not use it.
+          printf '%s' "$OCE_HYP0_PSA_JSON" > "$d/sa.json"
           export KUBECONFIG=$d/kubeconfig SA_FILE=$d/sa.json OCE_REDACT_FILES="$d/oce-test-token:$d/sa.json"
           export OCE_REDACT_VARS=KEYCLOAK_ADMIN_CLIENT_SECRET
           cutoff=$(( $(date +%s) - 3 * 3600 ))

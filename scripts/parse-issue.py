@@ -20,8 +20,6 @@ FIELDS = {
     'planted test bug': ('OCE_PLANT_BUG', r'yes|no', 'no'),
     # yes = do not delete the install after the test (label agent/keep-install).
     'keep the install': ('OCE_KEEP', r'yes|no', 'no'),
-    # hyp0 = a new gateway per run (deleted with the install); hyp1 = the shared oce-test gateway.
-    'gateway': ('OCE_GATEWAY_ENV', r'hyp0|hyp1', 'hyp0'),
 }
 EMAIL = re.compile(r'[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}')
 EMPTY = {'', '_no response_', 'none', '-'}
@@ -46,7 +44,7 @@ def parse(body):
     for heading, (var, pattern, default) in FIELDS.items():
         raw = found.get(heading, '')
         value = '' if raw.lower() in EMPTY else raw
-        if var in ('OCE_PLANT_BUG', 'OCE_KEEP', 'OCE_GATEWAY_ENV'):
+        if var in ('OCE_PLANT_BUG', 'OCE_KEEP'):
             value = value.lower()
         if var == 'OCE_SSO_USERS':
             users = value.replace(',', ' ').split()

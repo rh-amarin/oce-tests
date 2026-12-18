@@ -49,7 +49,7 @@ deny 'base64[[:space:]]+(-d|--decode)[^|]*\|[[:space:]]*(cat|tee)' "decodes a se
 deny '(curl|wget)[^#]*https?://' "adds a call to a literal URL (hosts come from variables only)"
 deny '(nc|ncat|socat|telnet)[[:space:]]' "adds a raw network tool"
 deny 'kubectl[^#]*delete[^#]*(--all-namespaces|-A([[:space:]]|$))' "deletes across all namespaces"
-deny 'hsctl[[:space:]]+(create|delete|update|apply|patch)' "writes to HyperShell (hyp1 is read-only)"
+deny 'hsctl[[:space:]]+(create|delete|update|apply|patch)' "writes to HyperShell (only the workflow manages gateways)"
 deny 'chmod[[:space:]]+[0-7]*[67][0-7][0-7][[:space:]]|umask[[:space:]]+0?0[0-6][0-6]' "weakens file modes"
 
 # 4. removed lines that hold safety checks
