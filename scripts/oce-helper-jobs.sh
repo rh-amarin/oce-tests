@@ -36,14 +36,16 @@ oce_helper_job() {
   printf '%s' "$arg1" > "$d/arg1"; printf '%s' "$arg2" > "$d/arg2"
   k -n "$PLATFORM_NS" create -f "$d/job.json" >/dev/null || { helper_mark job_create; rm -rf "$d"; return 1; }
   uid=$(k -n "$PLATFORM_NS" get job "$name" -o jsonpath='{.metadata.uid}') || { rc=1; failure=job_uid; }
+  # The Pod cannot start without its input Secret. Create the egress policy
+  # first, so it cannot make its request before the policy even exists.
+  if [ "$rc" = 0 ]; then
+    jq -n --arg name "$name" --arg uid "$uid" --arg ip "$ip/32" '{apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",metadata:{name:$name,ownerReferences:[{apiVersion:"batch/v1",kind:"Job",name:$name,uid:$uid,controller:true,blockOwnerDeletion:false}]},spec:{podSelector:{matchLabels:{"oce-test-job":$name}},policyTypes:["Egress"],egress:[{to:[{ipBlock:{cidr:$ip}}],ports:[{protocol:"TCP",port:8080}]},{ports:[{protocol:"TCP",port:443},{protocol:"TCP",port:5432},{protocol:"TCP",port:53},{protocol:"UDP",port:53}]}]}}' |
+      k -n "$PLATFORM_NS" create -f - >/dev/null || { rc=1; failure=policy_create; }
+  fi
   if [ "$rc" = 0 ]; then
     k -n "$PLATFORM_NS" create secret generic "$name" --from-file=code="$code" --from-file=input="$input" --from-file=arg1="$d/arg1" --from-file=arg2="$d/arg2" --dry-run=client -o json |
       jq --arg name "$name" --arg uid "$uid" '.metadata.ownerReferences=[{apiVersion:"batch/v1",kind:"Job",name:$name,uid:$uid,controller:true,blockOwnerDeletion:false}]' |
       k -n "$PLATFORM_NS" create -f - >/dev/null || { rc=1; failure=input_create; }
-  fi
-  if [ "$rc" = 0 ]; then
-    jq -n --arg name "$name" --arg uid "$uid" --arg ip "$ip/32" '{apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",metadata:{name:$name,ownerReferences:[{apiVersion:"batch/v1",kind:"Job",name:$name,uid:$uid,controller:true,blockOwnerDeletion:false}]},spec:{podSelector:{matchLabels:{"oce-test-job":$name}},policyTypes:["Egress"],egress:[{to:[{ipBlock:{cidr:$ip}}],ports:[{protocol:"TCP",port:8080}]},{ports:[{protocol:"TCP",port:443},{protocol:"TCP",port:5432},{protocol:"TCP",port:53},{protocol:"UDP",port:53}]}]}}' |
-      k -n "$PLATFORM_NS" create -f - >/dev/null || { rc=1; failure=policy_create; }
   fi
   while [ "$rc" = 0 ]; do
     state=$(k -n "$PLATFORM_NS" get job "$name" -o json | jq -r 'if any(.status.conditions[]?; .type=="Complete" and .status=="True") then "complete" elif any(.status.conditions[]?; .type=="Failed" and .status=="True") then "failed" else "pending" end') || { rc=1; failure=job_poll; break; }
@@ -65,11 +67,16 @@ oce_helper_job() {
   k -n "$PLATFORM_NS" delete job "$name" --ignore-not-found --wait=false >/dev/null || { rc=1; [ -n "$failure" ] || failure=cleanup; }
   k -n "$PLATFORM_NS" delete secret "$name" --ignore-not-found >/dev/null || { rc=1; [ -n "$failure" ] || failure=cleanup; }
   k -n "$PLATFORM_NS" delete networkpolicy "$name" --ignore-not-found >/dev/null || { rc=1; [ -n "$failure" ] || failure=cleanup; }
-  if [ "$rc" = 0 ]; then cat "$d/result"; rm -rf "$d"; else helper_mark "${failure:-unknown}"; printf 'helper Job failed; private diagnostics in %s\n' "$d" >&2; return 1; fi
+  if [ "$rc" = 0 ]; then cat "$d/result"; rm -rf "$d"; else
+    helper_mark "${failure:-unknown}"
+    # All fields below are fixed vocabulary or bounded integers, never logs.
+    printf 'helper Job failed: mode=%s reason=%s termination=%s exit=%s\n' "$mode" "${failure:-unknown}" "$(jq -r .termination <<<"$pod_info")" "$(jq -r .exit_code <<<"$pod_info")" >&2
+    return 1
+  fi
 }
 
 _request_at_pod() {
-  local pod=$1 ip=$2 response_mode=$3 method=$4 path=$5 body input rc=0
+  local pod=$1 ip=$2 response_mode=$3 method=$4 path=$5 body input rc=0 attempts=0
   shift 5
   body=$(mktemp "$RUN_DIR/request.XXXXXXXX") || return 1
   input=$(mktemp "$RUN_DIR/request.XXXXXXXX") || { rm -f "$body"; return 1; }
@@ -80,7 +87,16 @@ _request_at_pod() {
   jq -nc --arg method "$method" --arg path "$path" --arg ip "$ip" --arg mode "$response_mode" \
     --slurpfile key "$OCC_SERVICE_KEY_FILE" --slurpfile body "$body" \
     '{method:$method,path:$path,ip:$ip,key:$key[0].data.key,responseMode:$mode} + (if $body[0]==null then {} else {body:$body[0]} end)' > "$input" || rc=1
-  [ "$rc" != 0 ] || oce_helper_job "$pod" "${OCE_REQUEST_CODE:-$RUN_DIR/request.mts}" "$input" request || rc=1
+  if [ "$rc" = 0 ]; then
+    while :; do
+      if oce_helper_job "$pod" "${OCE_REQUEST_CODE:-$RUN_DIR/request.mts}" "$input" request; then break; fi
+      attempts=$((attempts+1))
+      # Only reads are safe to replay. A failed write may have reached OCE.
+      if [ "$method" != GET ] || [ "$attempts" -ge 3 ]; then rc=1; break; fi
+      printf 'helper read failed; retrying (%s/3)\n' "$((attempts+1))" >&2
+      sleep 3
+    done
+  fi
   rm -f "$body" "$input"
   return "$rc"
 }
