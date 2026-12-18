@@ -28,7 +28,12 @@ if jq -e '(.result == "FAIL") and ((.patch // "") | gsub("[[:space:]]"; "") | le
   if [ "$rc" = 0 ]; then mv "$patch_file.tmp" "$patch_file"; state=guarded
   else rm -f "$patch_file.tmp"; state=rejected; fi
 fi
-jq --arg state "$state" 'del(.patch) + {patch_state: $state}' "$src" > "$OCE_INSTALL_OUTPUT.tmp"
+# A result with no patch field is saved as it is.
+if jq -e 'has("patch")' "$src" >/dev/null; then
+  jq --arg state "$state" 'del(.patch) + {patch_state: $state}' "$src" > "$OCE_INSTALL_OUTPUT.tmp"
+else
+  cp "$src" "$OCE_INSTALL_OUTPUT.tmp"
+fi
 install -m 600 "$OCE_INSTALL_OUTPUT.tmp" "$OCE_INSTALL_OUTPUT"
 rm -f "$OCE_INSTALL_OUTPUT.tmp"
 echo "post-oce-install: result=$(jq -r .result "$src") cause=$(jq -r '.cause // "none"' "$src") patch=$state"
