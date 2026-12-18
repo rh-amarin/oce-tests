@@ -315,13 +315,14 @@ stage_render() {
   # OCE's templates and helpers name the example namespace "oce-system" and one example Envoy Service.
   rm -rf "$assets"; cp -R "$src/docs/snippets/openshell-quickstart/kubernetes" "$assets"
   for f in "$assets"/*; do [ -f "$f" ] && perl -pi -e "s/oce-system/$NS/g" "$f"; done
-  local controller runtime endpoint token_url client_id audience gwhost
+  local controller runtime endpoint token_url client_id audience scope gwhost
   controller=$(jq -er .oce.controller "$RUN_DIR/versions.json")
   runtime=$(jq -er .oce.runtime "$RUN_DIR/versions.json")
   endpoint=$(jq -er .credential.gateway_endpoint "$SA_FILE")
   token_url=$(jq -er .credential.token_endpoint "$SA_FILE")
   client_id=$(jq -er .credential.client_id "$SA_FILE")
   audience=$(jq -er .credential.audience "$SA_FILE")
+  scope=$(jq -r '.credential.scope // empty' "$SA_FILE")  # set for a PlatformServiceAccount (hs-gw-<client>)
   gwhost=$(printf '%s' "$endpoint" | sed -e 's#^https://##' -e 's#:[0-9]*$##')
 
   # Approved egress destinations as /32 lists: database and the Kubernetes API.
@@ -360,12 +361,13 @@ stage_render() {
   gw_host="$(printf '%s' "$endpoint" | sed -e 's#^https://##' -e 's#[:/].*$##')"
   gw_ip="$(dig +short "x--y.$gw_host" | grep -E '^[0-9.]+$' | head -1)"
   [ -n "$gw_ip" ] || die "cannot resolve x--y.$gw_host"
-  jq --arg gwip "$gw_ip" --arg ep "$endpoint" --arg tok "$token_url" --arg cid "$client_id" --arg aud "$audience" '
+  jq --arg gwip "$gw_ip" --arg ep "$endpoint" --arg tok "$token_url" --arg cid "$client_id" --arg aud "$audience" --arg scope "$scope" '
       .backend[0].configuration |= (
         .endpoint = $ep
         | del(.rootCertificatePath)
-        | .auth = {mode:"oidcClientCredentials", tokenUrl:$tok, clientId:$cid,
-                   clientSecretPath:"/run/openclaw-development/openshell-client-secret", audience:$aud})
+        | .auth = ({mode:"oidcClientCredentials", tokenUrl:$tok, clientId:$cid,
+                   clientSecretPath:"/run/openclaw-development/openshell-client-secret", audience:$aud}
+                   + (if $scope != "" then {scope:$scope} else {} end)))
       | .drivers.compute.configuration.network.providerHarness =
           {namespace:"oce-system", podLabels:{"app.kubernetes.io/name":"openshell"},
            address:$gwip, port:443}
@@ -1509,11 +1511,13 @@ stage_report() {
   # Gateway side (read-only): version and the sandbox OCE created.
   local gw_version="unknown" gw_bundle="" hs_lock=""
   if [ -s "$SA_FILE" ]; then
-    local tok ep
+    local tok ep scope_arg=""
+    [ -z "$(jq -r '.credential.scope // empty' "$SA_FILE")" ] || scope_arg="scope=$(jq -r .credential.scope "$SA_FILE")"
     ep=$(jq -er '.backend[0].configuration.endpoint' "$RUN_DIR/installation.json" | sed -e 's#^https://##')
     tok=$(curl -s -m 20 -X POST "$(jq -r .credential.token_endpoint "$SA_FILE")" -d grant_type=client_credentials \
       -d client_id="$(jq -r .credential.client_id "$SA_FILE")" --data-urlencode client_secret="$(jq -r .credential.client_secret "$SA_FILE")" \
-      -d audience="$(jq -r .credential.audience "$SA_FILE")" | jq -r '.access_token // empty')
+      -d audience="$(jq -r .credential.audience "$SA_FILE")" \
+      ${scope_arg:+-d "$scope_arg"} | jq -r '.access_token // empty')
     if [ -n "$tok" ] && command -v grpcurl >/dev/null; then
       local ws; ws=$(k get ns -l openclaw.dev/namespace -o jsonpath='{.items[*].metadata.name}')
       for w in $ws; do

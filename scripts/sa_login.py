@@ -32,6 +32,8 @@ def login(bundle_path, gateway):
     form = dict(grant_type='client_credentials', client_id=cred['client_id'], client_secret=cred['client_secret'])
     if cred.get('audience'):
         form['audience'] = cred['audience']
+    if cred.get('scope'):  # PlatformServiceAccount: the gateway scope hs-gw-<client>
+        form['scope'] = cred['scope']
     request = Request(cred['token_endpoint'], data=urlencode(form).encode(), method='POST',
                       headers={'Content-Type': 'application/x-www-form-urlencoded'})
     try:
@@ -48,6 +50,18 @@ def login(bundle_path, gateway):
         raise SystemExit(f'gateway token request failed: {exc.__class__.__name__}')
     if not access:
         raise SystemExit('gateway token response had no access_token')
+    if cred.get('scope') and cred.get('audience'):
+        # Keycloak issues a token even when the gateway scope is not linked yet;
+        # such a token lacks the gateway audience and the gateway rejects it.
+        import base64
+        try:
+            part = access.split('.')[1]
+            claims = json.loads(base64.urlsafe_b64decode(part + '=' * (-len(part) % 4)))
+        except (IndexError, ValueError):
+            raise SystemExit('gateway token is not a JWT') from None
+        aud = claims.get('aud')
+        if cred['audience'] not in (aud if isinstance(aud, list) else [aud]):
+            raise SystemExit('gateway token lacks the gateway audience (scope not linked yet)')
     if os.environ.get('GITHUB_ACTIONS') == 'true':
         print(f'::add-mask::{access}', flush=True)
     directory = Path.home() / '.config/openshell/gateways' / gateway

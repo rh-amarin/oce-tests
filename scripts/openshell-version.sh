@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Record the OpenShell version of the gateway under test (the hyp1 gateway that
+# Record the OpenShell version of the gateway under test (the hyp0 gateway that
 # OCE sends its sandboxes to; SA_FILE holds its service-account bundle).
-# Read-only: one `openshell status` call. hyp1 stays read-only.
+# Read-only: one `openshell status` call.
 #
 # Usage: openshell-version.sh OUT_JSON
 # Writes {"gateway_server": "...", "version": "...", "status": "..."}; on any

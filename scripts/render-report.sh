@@ -41,7 +41,7 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
   else
     echo "- Not resolved (the run stopped before the images step finished)."
   fi
-  # OpenShell of the gateway under test (hyp1), read live by openshell-version.sh.
+  # OpenShell of the gateway under test, read live by openshell-version.sh.
   if [ -s "$W/openshell.json" ] && [ -n "$(jq -r '.version // empty' "$W/openshell.json")" ]; then
     jq -r '"- OpenShell (gateway under test): `\(.version)` at `\(.gateway_server | sub("^https://"; ""))`"' "$W/openshell.json"
   elif [ -s "$W/openshell.json" ]; then
@@ -49,9 +49,9 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
   else
     echo "- OpenShell (gateway under test): not read"
   fi
-  # Which gateway the agent sandboxes ran on (issue form field "Gateway").
+  # The hyp0 gateway made for this run; the agent sandboxes run on it.
   TG=${OCE_TEST_GW_DIR:-}
-  case "${OCE_GATEWAY_ENV:-}" in
+  case "${TG:+hyp0}" in
     hyp0)
       gname=$(cat "$TG/name" 2>/dev/null || echo "?")
       if [ -e "$TG/failed" ]; then
@@ -61,7 +61,6 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
       else
         echo "- Gateway under test: hyp0, new gateway \`$gname\` (did not finish setting up)"
       fi ;;
-    hyp1) echo "- Gateway under test: hyp1, shared gateway \`oce-test\`" ;;
   esac
   if [ -s "$STEPS" ]; then
     echo
@@ -159,11 +158,11 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
       echo "- **Install \`$(jq -r .prefix "$W/cleanup.json")\` kept on oce-test**, as the issue asked."
       host=$(jq -r '.host // empty' "$W/run-dir/console.json" 2>/dev/null || true)
       [ -z "$host" ] || echo "- Console: https://$host/ (sign in with SSO)"
-      [ "${OCE_GATEWAY_ENV:-}" != hyp0 ] || echo "- Its hyp0 gateway \`$(cat "${OCE_TEST_GW_DIR:-}/name" 2>/dev/null)\` is kept with it."
+      [ -z "${OCE_TEST_GW_DIR:-}" ] || echo "- Its hyp0 gateway \`$(cat "${OCE_TEST_GW_DIR:-}/name" 2>/dev/null)\` is kept with it."
       echo "- To delete it: remove the label \`agent/keep-install\`. The nightly sweep then deletes it. A new run on this issue also deletes it first."
     elif jq -e .gone "$W/cleanup.json" >/dev/null; then
       echo "- Install \`$(jq -r .prefix "$W/cleanup.json")\` deleted."
-      if [ "${OCE_GATEWAY_ENV:-}" = hyp0 ] && [ -s "${OCE_TEST_GW_DIR:-}/name" ]; then
+      if [ -s "${OCE_TEST_GW_DIR:-}/name" ]; then
         if [ -e "$OCE_TEST_GW_DIR/deleted" ]; then echo "- hyp0 gateway \`$(cat "$OCE_TEST_GW_DIR/name")\` deleted."
         else echo "- **hyp0 gateway \`$(cat "$OCE_TEST_GW_DIR/name")\` may be left over.** The nightly sweep will retry."; fi
       fi

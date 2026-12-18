@@ -61,15 +61,19 @@ unset. The IBM public endpoint has a publicly trusted (DigiCert) certificate. Th
 5. Scope: cluster-admin on oce-test only. It is needed because the script creates namespaces, RBAC and SCC bindings. oce-test is a throwaway cluster.
 6. Rotate every 90 days: delete the Secret `fs-agent-token`, apply it again, repeat step 3.
 
-## 2. hyp1 gateway service account
+## 2. OCE's account on hyp0
 
-Secret: `OCE_GATEWAY_SA_JSON`.
+Secret: `OCE_HYP0_PSA_JSON`.
 
-1. Use the file `install-oce.sh` already reads (`~/.config/hypershell/oce-test-sa.json`).
-2. Check its scope: role `openshell-admin` on gateway `oce-test` only.
-3. Store it: `gh secret set OCE_GATEWAY_SA_JSON --env oce-test --repo rh-amarin/oce-tests < ~/.config/hypershell/oce-test-sa.json`
-4. A new service account is a write on hyp1. Only a person does that, with `hsctl create serviceAccount` and a private `HYPERSHELL_CONFIG`. Check the saved URL before the write.
-5. Rotate when oce-test is rebuilt, or every 90 days.
+Each run makes a new gateway on hyp0 (as `oce-fixer`), gives this account `admin` on it, and builds OCE's credential from it. A service account cannot create gateway service accounts, so OCE needs this separate account with a client secret. It is a REST-created PlatformServiceAccount, made once by a person.
+
+1. Use a private hsctl config, so other sessions are not affected:
+   `export HYPERSHELL_CONFIG=$HOME/.config/hypershell/hyp0-oce.yaml`
+2. Log in to hyp0: `hsctl login --url https://api.hyp0.infra.hypershell.app`. Check that `hsctl config` shows the hyp0 URL.
+3. Create the account and write its bundle to a new 0600 file:
+   `hsctl create platformServiceAccount --name oce-test-runner --description "OCE install test (rh-amarin/oce-tests)" --cost-center oce-tests --output-file ~/.config/hypershell/oce-test-runner.json`
+4. Store it: `gh secret set OCE_HYP0_PSA_JSON --env oce-test --repo rh-amarin/oce-tests < ~/.config/hypershell/oce-test-runner.json`
+5. The secret does not expire. Regenerate it if it leaks (`regenerate_secret`); disabling the account stops every run.
 
 ## 3. Keycloak service account
 

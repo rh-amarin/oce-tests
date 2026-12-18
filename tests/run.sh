@@ -51,9 +51,6 @@ t2 newline-in-value 2 $'### OCE image channel\n\nlatest\nOCE_COMMIT=deadbeef'
 t2 keep-default 0 $'### OCE image channel\n\nlatest' 'OCE_KEEP=no'
 t2 keep-yes 0 $'### Keep the install\n\nYes' 'OCE_KEEP=yes'
 t2 keep-bad 2 $'### Keep the install\n\nforever'
-t2 gateway-default 0 $'### OCE image channel\n\nlatest' 'OCE_GATEWAY_ENV=hyp0'
-t2 gateway-hyp1 0 $'### Gateway\n\nhyp1' 'OCE_GATEWAY_ENV=hyp1'
-t2 gateway-bad 2 $'### Gateway\n\nprod'
 
 # ---------------------------------------------------------------- T4 patch guard
 G=$ROOT/scripts/guard-patch.sh
@@ -265,13 +262,30 @@ check "T16 report: agent step parts" grep -q '| deployment ready and network | 1
 
 # T17: the report names the gateway under test.
 G17=$TMP/g17; mkdir -p "$G17"; echo oce-fs1-9 > "$G17/name"; echo 70 > "$G17/ready"; : > "$G17/deleted"
-OCE_GATEWAY_ENV=hyp0 OCE_TEST_GW_DIR=$G17 bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t17.md"
+OCE_TEST_GW_DIR=$G17 bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t17.md"
 check "T17 report: hyp0 gateway line" grep -q 'Gateway under test: hyp0, new gateway .oce-fs1-9., ready after 70 s' "$TMP/t17.md"
 rm "$G17/ready"; echo "could not create the service account" > "$G17/failed"
-OCE_GATEWAY_ENV=hyp0 OCE_TEST_GW_DIR=$G17 bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t17b.md"
+OCE_TEST_GW_DIR=$G17 bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t17b.md"
 check "T17 report: says why the gateway is not ready" grep -q 'not ready.*could not create the service account' "$TMP/t17b.md"
-OCE_GATEWAY_ENV=hyp1 bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t17c.md"
-check "T17 report: hyp1 gateway line" grep -q 'Gateway under test: hyp1, shared gateway .oce-test.' "$TMP/t17c.md"
+# T19: the token check refuses a token without the gateway audience (scope not linked).
+python3 - "$TMP" <<'PY'
+import base64, json, sys
+def jwt(aud):
+    b = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip('=')
+    return b({'alg': 'none'}) + '.' + b({'aud': aud}) + '.x'
+for name, aud in (('good', ['gw-aud', 'account']), ('bad', 'account')):
+    open(f'{sys.argv[1]}/tok-{name}', 'w').write(jwt(aud))
+PY
+cat > "$TMP/fake_urlopen.py" <<'PY'
+import io, json, os, urllib.request
+class R(io.BytesIO):
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+urllib.request.urlopen = lambda req, timeout=0: R(json.dumps({'access_token': open(os.environ['FAKE_TOKEN']).read()}).encode())
+PY
+echo '{"credential":{"gateway_endpoint":"https://g:443","issuer":"https://k/realms/r","token_endpoint":"https://k/t","client_id":"hs-psa-1","client_secret":"s","audience":"gw-aud","scope":"hs-gw-c"}}' > "$TMP/b19.json"
+check "T19 token check: accepts the gateway audience" sh -c "! (env -u GITHUB_ACTIONS HOME=$TMP/h19 FAKE_TOKEN=$TMP/tok-good python3 -c \"import sys; sys.path.insert(0, '$TMP'); import fake_urlopen; sys.argv=['x','--bundle','$TMP/b19.json','--gateway','g']; exec(open('$ROOT/scripts/sa_login.py').read())\" 2>&1 | grep -q .)"
+check "T19 token check: refuses a token without it" sh -c "HOME=$TMP/h19 FAKE_TOKEN=$TMP/tok-bad python3 -c \"import sys; sys.path.insert(0, '$TMP'); import fake_urlopen; sys.argv=['x','--bundle','$TMP/b19.json','--gateway','g']; exec(open('$ROOT/scripts/sa_login.py').read())\" 2>&1 | grep -q 'lacks the gateway audience'"
 
 # T18: the gateway sweep deletes only gateways of finished runs, and keeps kept installs.
 S18=$TMP/t18; mkdir -p "$S18/bin"
