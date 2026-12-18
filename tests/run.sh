@@ -284,7 +284,7 @@ class R(io.BytesIO):
 urllib.request.urlopen = lambda req, timeout=0: R(json.dumps({'access_token': open(os.environ['FAKE_TOKEN']).read()}).encode())
 PY
 echo '{"credential":{"gateway_endpoint":"https://g:443","issuer":"https://k/realms/r","token_endpoint":"https://k/t","client_id":"hs-psa-1","client_secret":"s","audience":"gw-aud","scope":"hs-gw-c"}}' > "$TMP/b19.json"
-check "T19 token check: accepts the gateway audience" sh -c "! (HOME=$TMP/h19 FAKE_TOKEN=$TMP/tok-good python3 -c \"import sys; sys.path.insert(0, '$TMP'); import fake_urlopen; sys.argv=['x','--bundle','$TMP/b19.json','--gateway','g']; exec(open('$ROOT/scripts/sa_login.py').read())\" 2>&1 | grep -q .)"
+check "T19 token check: accepts the gateway audience" sh -c "! (env -u GITHUB_ACTIONS HOME=$TMP/h19 FAKE_TOKEN=$TMP/tok-good python3 -c \"import sys; sys.path.insert(0, '$TMP'); import fake_urlopen; sys.argv=['x','--bundle','$TMP/b19.json','--gateway','g']; exec(open('$ROOT/scripts/sa_login.py').read())\" 2>&1 | grep -q .)"
 check "T19 token check: refuses a token without it" sh -c "HOME=$TMP/h19 FAKE_TOKEN=$TMP/tok-bad python3 -c \"import sys; sys.path.insert(0, '$TMP'); import fake_urlopen; sys.argv=['x','--bundle','$TMP/b19.json','--gateway','g']; exec(open('$ROOT/scripts/sa_login.py').read())\" 2>&1 | grep -q 'lacks the gateway audience'"
 
 # T18: the gateway sweep deletes only gateways of finished runs, and keeps kept installs.
