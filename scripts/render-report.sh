@@ -30,6 +30,24 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     echo
     echo "The controller did not finish. No state file was written."
   fi
+  if [ -s "$S" ] && jq -e '.failed_step == "agent" and (.agent_diagnostics | type == "object")' "$S" >/dev/null 2>&1; then
+    # Treat even a schema-validated agent result as untrusted; allowlist again.
+    diag=$(python3 -I "$ROOT/scripts/agent-diagnostics.py" sanitize-result "$S" 2>/dev/null || true)
+    if [ -n "$diag" ]; then
+      echo
+      echo "### Agent failure diagnostics"
+      echo
+      printf '%s\n' "$diag" | jq -r '"- Installer phase: `\(.phase)`",
+        "- Provisioning status / phase / code: `\(.provision_status)` / `\(.provision_phase)` / `\(.provision_code)`",
+        "- Last provisioning attempt code: `\(.last_attempt_code)`",
+        "- Deployment status / code: `\(.deployment_status)` / `\(.deployment_code)`",
+        "- Model probe kind / detail / retried: `\(.probe_kind)` / `\(.probe_detail)` / `\(.probe_retried)`",
+        "- Turn status: `\(.turn_status)`",
+                "- Helper mode / failure: `\(.helper_mode)` / `\(.helper_reason)`",
+        "- Helper termination / exit code: `\(.helper_termination)` / `\(.helper_exit_code)`"'
+      echo "- Unknown means no recognized structured evidence was available."
+    fi
+  fi
   echo
   echo "### Versions"
   if [ -s "$V" ]; then
