@@ -9,27 +9,22 @@ oce_helper_job() {
   name="oce-helper-$(openssl rand -hex 6)"
   k -n "$PLATFORM_NS" get pod "$pod" -o json > "$d/source.json" || { rm -rf "$d"; return 1; }
   ip=$(jq -er '.status.podIP | strings | select(test("^[0-9.]+$"))' "$d/source.json") || { rm -rf "$d"; return 1; }
-  # The Job must never carry the API deployment's Service selector labels.
-  local seeded_cmd
-  seeded_cmd=$(cat <<'CMD'
-node -e 'const f=require("node:fs");const x=JSON.parse(f.readFileSync("/oce-job/input","utf8"));if(!x.body||x.body.secret!=="__OCE_SEEDED_ENMAAS__")process.exit(2);x.body.secret=f.readFileSync("/oce-seed/api-key","utf8").trim();process.stdout.write(JSON.stringify(x));' | node --input-type=module-typescript -e "$(cat /oce-job/code)" 2>/dev/null
-CMD
-)
-  jq --arg name "$name" --arg mode "$mode" --arg seeded_cmd "$seeded_cmd" '
+  # The Job must never carry the API deployment's Service selector labels. It mounts no seeded Secret:
+  # the sandbox identity could not create such a Job (policies/oce-installer-guard.yaml).
+  jq --arg name "$name" --arg mode "$mode" '
 
     . as $p | ($p.spec.containers | map(select(.name==(if $mode=="audit" then "worker" else "api" end))) | first) as $c |
     {apiVersion:"batch/v1", kind:"Job", metadata:{name:$name}, spec:{backoffLimit:0,activeDeadlineSeconds:900,ttlSecondsAfterFinished:600,
       template:{metadata:{labels:{app:"occ-operator", "oce-test-job":$name}}, spec:{restartPolicy:"Never",
         automountServiceAccountToken:false, securityContext:$p.spec.securityContext,
         imagePullSecrets:($p.spec.imagePullSecrets // []),
-        volumes:((if $mode=="turn" then [($p.spec.volumes // [])[] | select(.name=="installation-startup" or .name=="gateway-api-key")] elif $mode=="audit" then [($p.spec.volumes // [])[] | select(.name=="database-ca")] else [] end) + [{name:"oce-job-input",secret:{secretName:$name}}] + (if $mode=="request-seeded" then [{name:"oce-seeded-key",secret:{secretName:"oce-enmaas-seed"}}] else [] end)),
+        volumes:((if $mode=="turn" then [($p.spec.volumes // [])[] | select(.name=="installation-startup" or .name=="gateway-api-key")] elif $mode=="audit" then [($p.spec.volumes // [])[] | select(.name=="database-ca")] else [] end) + [{name:"oce-job-input",secret:{secretName:$name}}]),
         containers:[($c | del(.ports,.livenessProbe,.readinessProbe,.startupProbe,.lifecycle) |
           .name="helper" | .env=(if $mode=="turn" then [(.env // [])[] | select(.name=="OCC_CONFIG_PATH" or .name=="OCC_CHART_GATEWAY_ROUTING" or .name=="OCC_GATEWAY_API_KEY_PATH")] elif $mode=="audit" then [(.env // [])[] | select(.name=="OCC_DATABASE_URL" or .name=="NODE_EXTRA_CA_CERTS")] else [] end) | del(.envFrom) | .command=["/bin/sh","-c"] |
           .args=[if $mode=="request" then "exec node --input-type=module-typescript -e \"$(cat /oce-job/code)\" < /oce-job/input 2>/dev/null"
-                 elif $mode=="request-seeded" then $seeded_cmd
                  elif $mode=="turn" then "export OCE_TEST_NAMESPACE_ID=\"$(cat /oce-job/arg1)\" OCE_TEST_AGENT_ID=\"$(cat /oce-job/arg2)\" OCE_TEST_PROMPT=\"$(cat /oce-job/input)\"; exec node --input-type=module-typescript < /oce-job/code 2>/dev/null"
                  else "exec node --input-type=module-typescript - \"$(cat /oce-job/arg1)\" \"$(cat /oce-job/arg2)\" \"$(cat /oce-job/input)\" < /oce-job/code 2>/dev/null" end] |
-          .volumeMounts=((if $mode=="turn" then [(.volumeMounts // [])[] | select(.name=="installation-startup" or .name=="gateway-api-key")] elif $mode=="audit" then [(.volumeMounts // [])[] | select(.name=="database-ca")] else [] end) + [{name:"oce-job-input",mountPath:"/oce-job",readOnly:true}] + (if $mode=="request-seeded" then [{name:"oce-seeded-key",mountPath:"/oce-seed",readOnly:true}] else [] end)))]}}}}' "$d/source.json" > "$d/job.json" || { rm -rf "$d"; return 1; }
+          .volumeMounts=((if $mode=="turn" then [(.volumeMounts // [])[] | select(.name=="installation-startup" or .name=="gateway-api-key")] elif $mode=="audit" then [(.volumeMounts // [])[] | select(.name=="database-ca")] else [] end) + [{name:"oce-job-input",mountPath:"/oce-job",readOnly:true}]))]}}}}' "$d/source.json" > "$d/job.json" || { rm -rf "$d"; return 1; }
   printf '%s' "$arg1" > "$d/arg1"; printf '%s' "$arg2" > "$d/arg2"
   k -n "$PLATFORM_NS" create -f "$d/job.json" >/dev/null || { rm -rf "$d"; return 1; }
   uid=$(k -n "$PLATFORM_NS" get job "$name" -o jsonpath='{.metadata.uid}') || rc=1
@@ -57,7 +52,7 @@ CMD
 }
 
 _request_at_pod() {
-  local pod=$1 ip=$2 response_mode=$3 method=$4 path=$5 body input jobmode=request rc=0
+  local pod=$1 ip=$2 response_mode=$3 method=$4 path=$5 body input rc=0
   shift 5
   body=$(mktemp "$RUN_DIR/request.XXXXXXXX") || return 1
   input=$(mktemp "$RUN_DIR/request.XXXXXXXX") || { rm -f "$body"; return 1; }
@@ -68,10 +63,7 @@ _request_at_pod() {
   jq -nc --arg method "$method" --arg path "$path" --arg ip "$ip" --arg mode "$response_mode" \
     --slurpfile key "$OCC_SERVICE_KEY_FILE" --slurpfile body "$body" \
     '{method:$method,path:$path,ip:$ip,key:$key[0].data.key,responseMode:$mode} + (if $body[0]==null then {} else {body:$body[0]} end)' > "$input" || rc=1
-  if [ "${OCE_SEEDED_REQUEST:-}" = yes ] && [ "$method" = POST ]; then
-    case "$path" in /namespaces/*/credential-sources) jobmode=request-seeded;; *) rc=1;; esac
-  fi
-  [ "$rc" != 0 ] || oce_helper_job "$pod" "${OCE_REQUEST_CODE:-$RUN_DIR/request.mts}" "$input" "$jobmode" || rc=1
+  [ "$rc" != 0 ] || oce_helper_job "$pod" "${OCE_REQUEST_CODE:-$RUN_DIR/request.mts}" "$input" request || rc=1
   rm -f "$body" "$input"
   return "$rc"
 }

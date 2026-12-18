@@ -213,7 +213,13 @@ cmd_cleanup() {
       jq -n --arg prefix "$PREFIX" '{prefix:$prefix, gone:false, reason:"install ownership was not established"}' > "$WORK_DIR/cleanup.json"
       return 1
     fi
-    CONFIRM=yes with_timeout "$CLEANUP_TIMEOUT" "$INSTALL" uninstall all > "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
+    # The installer ServiceAccount first: its token stops working at once. Then the install itself,
+    # then the cluster-scoped leftovers of the narrow identity (found by the prefix label).
+    IDENTITY=${OCE_IDENTITY_SCRIPT:-$ROOT/scripts/sandbox-identity.sh}
+    rm -f "$WORK_DIR/installer-token"
+    with_timeout "$CLEANUP_TIMEOUT" bash "$IDENTITY" cleanup > "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
+    CONFIRM=yes with_timeout "$CLEANUP_TIMEOUT" "$INSTALL" uninstall all >> "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
+    with_timeout "$CLEANUP_TIMEOUT" bash "$IDENTITY" cleanup >> "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
     if [ "$rc" = 0 ]; then
       local remaining
       if remaining=$(kubectl --kubeconfig "$KUBECONFIG" get ns "$PREFIX-system" "$PREFIX-db" "$PREFIX-bridge" --ignore-not-found -o name) && [ -z "$remaining" ]; then gone=yes; fi

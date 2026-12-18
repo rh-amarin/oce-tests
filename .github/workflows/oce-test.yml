@@ -168,7 +168,7 @@ jobs:
             echo "KUBECONFIG=$SECRETS_DIR/kubeconfig"
             echo "SA_FILE=$SECRETS_DIR/sa.json"
             echo "ENMAAS_API_KEY_FILE=$SECRETS_DIR/enmaas"
-            echo "OCE_REDACT_FILES=$SECRETS_DIR/oce-test-token:$SECRETS_DIR/sa.json:$SECRETS_DIR/psa.json:$SECRETS_DIR/enmaas:$SECRETS_DIR/gh-token:$SECRETS_DIR/kc-secret:$SECRETS_DIR/vertex.json"
+            echo "OCE_REDACT_FILES=$WORK_DIR/installer-token:$SECRETS_DIR/oce-test-token:$SECRETS_DIR/sa.json:$SECRETS_DIR/psa.json:$SECRETS_DIR/enmaas:$SECRETS_DIR/gh-token:$SECRETS_DIR/kc-secret:$SECRETS_DIR/vertex.json"
           } >> "$GITHUB_ENV"
 
       - name: Read the issue form
