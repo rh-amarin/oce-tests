@@ -21,6 +21,7 @@ jobs:
         run: |
           bash tests/run.sh
           bash tests/test-sandbox-install.sh
+          bash tests/test-oce-helper-job.sh
       - name: shellcheck
         run: shellcheck -S error scripts/*.sh scripts/hosted/*.sh .fullsend/scripts/*.sh install-oce.sh keycloak.sh tests/*.sh
       - name: ASCII hyphens only (no em dash)

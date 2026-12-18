@@ -4,6 +4,7 @@ description: Kubernetes bearer credential held by the OpenShell gateway
 category: data
 credentials:
   - name: kube_token
+    description: oce-test ServiceAccount token
     env_vars: [KUBE_TOKEN]
     auth_style: bearer
     header_name: authorization
