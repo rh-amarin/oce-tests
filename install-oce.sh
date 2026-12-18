@@ -1189,10 +1189,20 @@ YAML
 }
 
 stage_agent() {
+  # Only fixed phase names are persisted; never write request bodies or messages.
+  agent_phase() {
+    printf '%s\n' "$1" > "$RUN_DIR/agent-diagnostic-phase"
+    rm -f "$RUN_DIR/agent-helper-failure.json"
+  }
+  rm -f "$RUN_DIR/agent-diagnostic-phase" "$RUN_DIR/agent-helper-failure.json" \
+    "$RUN_DIR/agent-provision-status.json" "$RUN_DIR/failed-deployment.json" "$RUN_DIR/agent-result.json"
+  agent_phase preflight
   preflight
   [ -s "$RUN_DIR/model-source.json" ] || die "run the model stage first"
   : "${AGENT_NAME:=codex-test}"; : "${AGENT_MODEL:=gpt-6-luna}"
+  agent_phase operator_session
   operator_session
+  agent_phase namespace
   local namespace modelSource request_id work status revision network_revision=""
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
   export namespace base="/namespaces/$namespace" TENANT_NAMESPACE
@@ -1204,6 +1214,7 @@ stage_agent() {
   # Time each part of this step, for the report (run/agent-parts.tsv: part, seconds).
   local parts="$RUN_DIR/run/agent-parts.tsv" t0 deploy_s=0 t1
   mkdir -p "$RUN_DIR/run"; : > "$parts"; t0=$(date +%s)
+  agent_phase provision_request
   if [ ! -e "$RUN_DIR/agent-provision-request.json" ]; then
     request_id=req_$(python3 -c 'import uuid; print(uuid.uuid4())')
     if [ "${AGENT_HARNESS:-openclaw}" = openclaw ]; then
@@ -1241,16 +1252,19 @@ JQ
   work=$(jq -er '.data.provisioning.workId' "$RUN_DIR/agent-provision.json")
   printf 'provision request\t%s\n' "$(( $(date +%s) - t0 ))" >> "$parts"; t0=$(date +%s)
   local attempt
+  agent_phase provision_status
   for attempt in $(seq 1 120); do
     request GET "$base/agents/provision/$work" > "$RUN_DIR/agent-provision-status.json"
     status=$(jq -er '.data.status' "$RUN_DIR/agent-provision-status.json")
-    [ "$status" != failed ] || { jq -c '.data' "$RUN_DIR/agent-provision-status.json" | cut -c1-900 >&2; die "provisioning failed"; }
+    [ "$status" != failed ] || die "provisioning failed; see structured agent diagnostics"
     agent=$(jq -r '.data.agentId // empty' "$RUN_DIR/agent-provision-status.json")
     revision=$(jq -r '.data.revisionId // empty' "$RUN_DIR/agent-provision-status.json")
     if [ -n "$agent" ] && [ -n "$revision" ] && [ "$network_revision" != "$revision" ]; then
       export agent
       t1=$(date +%s)
+      agent_phase deployment
       wait_deployment "$revision"
+      agent_phase provision_status
       deploy_s=$(( deploy_s + $(date +%s) - t1 ))
       network_revision=$revision
     fi
@@ -1264,10 +1278,13 @@ JQ
   printf '%s\n' 'Reply with OCE_READY.' > "$RUN_DIR/agent-prompt"
   export OCC_TEST=1
   t0=$(date +%s)
+  agent_phase turn
   turn "$RUN_DIR/agent-prompt" > "$RUN_DIR/agent-result.json"
+  agent_phase verify_reply
   printf 'first answer (EnMaaS)\t%s\n' "$(( $(date +%s) - t0 ))" >> "$parts"
   jq -e '.outcome.status=="ok" and (.outcome.terminalReply.text|contains("OCE_READY"))' "$RUN_DIR/agent-result.json" >/dev/null &&
-    say "agent answered OCE_READY" || { jq -c . "$RUN_DIR/agent-result.json" | cut -c1-600; die "agent did not answer OCE_READY"; }
+    say "agent answered OCE_READY" || die "agent did not answer OCE_READY; see structured agent diagnostics"
+  rm -f "$RUN_DIR/agent-diagnostic-phase" "$RUN_DIR/agent-helper-failure.json"
 }
 
 # ---- post-sandbox: the runner's state after a sandbox install ---------------------------------
