@@ -116,6 +116,8 @@ check "cleanup: deletes the ServiceAccount first" [ "$(sed -n 1,3p "$STUB_LOG" |
 check "cleanup: deletes by this prefix's label only" sh -c "grep -q 'delete clusterrolebinding,clusterrole -l oce-test-install=fs7' '$STUB_LOG' && ! grep -E -- '--all|-A( |\$)' '$STUB_LOG'"
 check "cleanup: removes the bindings it made in shared namespaces" sh -c "[ \$(grep -c 'delete rolebinding,role -l oce-test-install=fs7' '$STUB_LOG') = 4 ]"
 
+check "verify: names subresources with --subresource (pods/exec as one word matches the pods rule)" grep -q -- '--subresource=' "$ID"
+
 # ---------------------------------------------------------------- Secret reads in install-oce.sh
 # Every `get secret` must be in a reviewed place. A new one in sandbox code fails this test.
 allowed='non-sandbox callback copy|runner post-sandbox state|stage_route|uninstall_oce'

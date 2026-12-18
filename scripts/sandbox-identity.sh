@@ -210,9 +210,12 @@ cmd_verify() {
     for verb in get list watch; do
       if "${ik[@]}" auth can-i "$verb" secrets -n "$n" 2>/dev/null | grep -qx yes; then die "installer can $verb secrets in $n"; fi
     done
+    # "pods/exec" as one word is read as a resource named pods/exec and matches the rule for pods,
+    # so a subresource must be named with --subresource.
     for res in pods/exec pods/attach pods/portforward services/proxy pods/proxy; do
-      if "${ik[@]}" auth can-i create "$res" -n "$n" 2>/dev/null | grep -qx yes; then die "installer can use $res in $n"; fi
-      if "${ik[@]}" auth can-i get "$res" -n "$n" 2>/dev/null | grep -qx yes; then die "installer can get $res in $n"; fi
+      for verb in create get; do
+        if "${ik[@]}" auth can-i "$verb" "${res%%/*}" --subresource="${res#*/}" -n "$n" 2>/dev/null | grep -qx yes; then die "installer can $verb $res in $n"; fi
+      done
     done
   done
   if "${ik[@]}" auth can-i get secrets --all-namespaces 2>/dev/null | grep -qx yes; then die "installer can read Secrets cluster-wide"; fi
