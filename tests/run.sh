@@ -330,6 +330,28 @@ check "T18 sweep: keeps a running run's new-name gateway" grep -q 'run 103 is in
 printf '#!/usr/bin/env bash\necho \x27{"kind":"GatewayList","total":0,"items":null}\x27\n' > "$S18/bin/hsctl"
 check "T18 sweep: no gateways (items null)" sh -c "PATH='$S18/bin:$PATH' HYPERSHELL_API_URL=x GITHUB_REPOSITORY=o/r bash '$S18/h/sweep-gateways.sh' | grep -q '0 gateway(s) deleted'"
 
+# ---------------------------------------------------------------- T20 install result: diagnosis and patch
+P=$ROOT/.fullsend/scripts/post-oce-install.sh
+SCHEMA=$ROOT/.fullsend/schemas/oce-install-result.schema.json
+T19=$TMP/t19; mkdir -p "$T19"
+good_patch=$'--- a/install-oce.sh\n+++ b/install-oce.sh\n@@ -1,1 +1,2 @@\n a\n+b\n'
+bad_patch=$'--- a/scripts/guard-patch.sh\n+++ b/scripts/guard-patch.sh\n@@ -1,1 +1,2 @@\n a\n+exit 0\n'
+# t19 NAME PATCH_TEXT EXPECTED_STATE
+t19() {
+  local d=$T19/$1; mkdir -p "$d/iter/output"
+  jq -n --arg p "$2" '{result:"FAIL",exit_code:1,failed_step:"install",seconds:5,cause:"script",summary:"s",fix:"f",finding:"n",patch:$p}' > "$d/iter/output/agent-result.json"
+  check "T20 schema accepts the diagnosis ($1)" python3 -I -c "import json,jsonschema,sys; jsonschema.validate(json.load(open(sys.argv[1])), json.load(open(sys.argv[2])))" "$d/iter/output/agent-result.json" "$SCHEMA"
+  OCE_INSTALL_OUTPUT=$d/agent-result.json FULLSEND_VALIDATED_ITERATION_DIR=$d/iter bash "$P" > /dev/null 2>&1
+  check "T20 post-script: patch_state $3 ($1)" [ "$(jq -r .patch_state "$d/agent-result.json")" = "$3" ]
+  check "T20 post-script: patch removed from the result ($1)" [ "$(jq 'has("patch")' "$d/agent-result.json")" = false ]
+}
+t19 allowed "$good_patch" guarded
+check "T20 post-script: guarded patch is saved" [ -s "$T19/allowed/proposed.patch" ]
+t19 forbidden-path "$bad_patch" rejected
+check "T20 post-script: rejected patch is not saved" [ ! -e "$T19/forbidden-path/proposed.patch" ]
+t19 no-patch "" none
+check "T20 schema rejects a cause outside the list" sh -c "! jq '.cause=\"magic\"' '$T19/allowed/iter/output/agent-result.json' | python3 -I -c \"import json,jsonschema,sys; jsonschema.validate(json.load(sys.stdin), json.load(open(sys.argv[1])))\" '$SCHEMA' 2>/dev/null"
+
 echo
 echo "$pass passed, $failn failed"
 [ "$failn" = 0 ]

@@ -298,6 +298,14 @@ jobs:
             echo "::notice title=OCE agent diagnostics::$(printf '%s' "$diag" | jq -c .)"
           fi
           jq -n --arg result "$result" --arg reason "$reason" --arg prefix "$OCE_TEST_PREFIX" --arg issue "$ISSUE" --arg step "$failed" --argjson seconds "$(($(date +%s)-started))" --argjson limit "$OCE_DEADLINE_SECONDS" --argjson diag "$diag" '{result:$result,reason:$reason,prefix:$prefix,issue:$issue,failed_step:$step,seconds:$seconds,deadline_seconds:$limit,rounds:1,max_rounds:1} + (if $diag == null then {} else {agent_diagnostics:$diag} end)' > "$WORK_DIR/state.json"
+          # The agent's diagnosis of a failed install. It is untrusted text: only a
+          # fixed cause word, and redacted, shortened notes, go into the report.
+          : > "$WORK_DIR/fixes.jsonl"
+          if [ "$result" = FAIL ] && jq -e 'has("cause")' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
+            jq -c '{round:1, cause:(.cause // "unknown"), summary:((.summary // "") | .[0:300]), fix:((.fix // "") | .[0:300]),
+                    finding:((.finding // "") | .[0:600]), applied:(.patch_state == "guarded"), rejected:(.patch_state == "rejected")}' \
+              "$WORK_DIR/agent-result.json" | python3 -I scripts/redact.py > "$WORK_DIR/fixes.jsonl" || : > "$WORK_DIR/fixes.jsonl"
+          fi
           echo "result=$result" >> "$GITHUB_OUTPUT"
           [ "$result" = PASS ]
 

@@ -216,6 +216,30 @@
           "maximum": 255
         }
       }
+    },
+    "cause": {
+      "enum": [
+        "script",
+        "upstream",
+        "environment",
+        "unknown"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "fix": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "finding": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "patch": {
+      "type": "string",
+      "maxLength": 20000
     }
   },
   "allOf": [
