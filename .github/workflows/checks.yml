@@ -23,6 +23,7 @@ jobs:
           bash tests/test-sandbox-install.sh
           bash tests/test-oce-helper-job.sh
           python3 -I tests/test-sandbox-policy.py
+          python3 -I tests/test-agent-diagnostics.py
       - name: shellcheck
         run: shellcheck -S error scripts/*.sh scripts/hosted/*.sh .fullsend/scripts/*.sh install-oce.sh keycloak.sh tests/*.sh
       - name: ASCII hyphens only (no em dash)
