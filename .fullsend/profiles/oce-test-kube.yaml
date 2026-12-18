@@ -1,0 +1,17 @@
+id: oce-test-kube
+display_name: OCE test Kubernetes API
+description: Kubernetes bearer credential held by the OpenShell gateway
+category: data
+credentials:
+  - name: kube_token
+    env_vars: [KUBE_TOKEN]
+    auth_style: bearer
+    header_name: authorization
+endpoints:
+  - host: c111-e.us-east.containers.cloud.ibm.com
+    port: 31195
+    protocol: rest
+    access: full
+    enforcement: enforce
+binaries: ["**/kubectl", "**/helm", "**/curl"]
+inference_capable: false

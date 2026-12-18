@@ -208,6 +208,20 @@ cmd_cleanup() {
     return 0
   fi
   say "deleting install $PREFIX"
+  if [ "${OCE_SANDBOX_MODE:-}" = yes ]; then
+    if [ ! -e "$WORK_DIR/owned-install" ]; then
+      jq -n --arg prefix "$PREFIX" '{prefix:$prefix, gone:false, reason:"install ownership was not established"}' > "$WORK_DIR/cleanup.json"
+      return 1
+    fi
+    CONFIRM=yes with_timeout "$CLEANUP_TIMEOUT" "$INSTALL" uninstall all > "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
+    if [ "$rc" = 0 ]; then
+      local remaining
+      if remaining=$(kubectl --kubeconfig "$KUBECONFIG" get ns "$PREFIX-system" "$PREFIX-db" "$PREFIX-bridge" --ignore-not-found -o name) && [ -z "$remaining" ]; then gone=yes; fi
+    fi
+    jq -n --arg prefix "$PREFIX" --argjson rc "$rc" --arg gone "$gone" '{prefix:$prefix, delete_exit:$rc, gone:($gone=="yes")}' > "$WORK_DIR/cleanup.json"
+    [ "$gone" = yes ] && [ "$rc" = 0 ]
+    return
+  fi
   CONFIRM=yes with_timeout "$CLEANUP_TIMEOUT" "$INSTALL" delete "$PREFIX" > "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
   if "$INSTALL" list 2>/dev/null | awk '{print $1}' | grep -qx "$PREFIX"; then gone=no; else gone=yes; fi
   jq -n --arg prefix "$PREFIX" --argjson rc "$rc" --arg gone "$gone" \

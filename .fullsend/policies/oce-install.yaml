@@ -1,0 +1,30 @@
+version: 1
+filesystem_policy:
+  include_workdir: true
+  read_only: [/bin, /usr, /lib, /proc, /dev/urandom, /etc, /var/log]
+  read_write: [/sandbox, /tmp, /dev/null]
+landlock:
+  compatibility: best_effort
+network_policies:
+  public_install:
+    endpoints:
+      - host: github.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: {method: GET, path: "/openclaw/openclaw-enterprise.git/**"}
+          - allow: {method: HEAD, path: "/openclaw/openclaw-enterprise.git/**"}
+          - allow: {method: POST, path: "/openclaw/openclaw-enterprise.git/git-upload-pack"}
+      - {host: ghcr.io, port: 443, protocol: rest, enforcement: enforce, access: read-only}
+      - {host: pkg-containers.githubusercontent.com, port: 443, protocol: rest, enforcement: enforce, access: read-only}
+      - {host: proxy.golang.org, port: 443, protocol: rest, enforcement: enforce, access: read-only}
+      - {host: sum.golang.org, port: 443, protocol: rest, enforcement: enforce, access: read-only}
+      - {host: storage.googleapis.com, port: 443, protocol: rest, enforcement: enforce, access: read-only}
+      - {host: "*.us-east.containers.appdomain.cloud", port: 443, protocol: rest, enforcement: enforce, access: full}
+    binaries:
+      - {path: "**/git"}
+      - {path: "**/git-remote-https"}
+      - {path: "**/go"}
+      - {path: "**/skopeo"}
+      - {path: "**/curl"}

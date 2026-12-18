@@ -1,8 +1,7 @@
 # OCE install test, started by an issue (docs/plan-fullsend-agent.md).
 #
 #   gate   who may start it: a human with write access adds agent/oce-test
-#   run    install with up to 3 rounds / 30 minutes; the fixer runs between rounds;
-#          always delete the install; post the report; open the learning PR
+#   run    install in a Fullsend sandbox; always delete the install and post the report
 #   sweep  nightly: delete fs* installs older than 3 hours (lost runs), except
 #          those whose issue has the label agent/keep-install; then hyp0
 #          gateways left by finished runs (same exception)
@@ -81,7 +80,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.authorized == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     environment: oce-test
     permissions:
       contents: read
@@ -96,12 +95,13 @@ jobs:
       REPOSITORY: ${{ github.repository }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       OCE_MAX_ROUNDS: "3"
-      OCE_DEADLINE_SECONDS: ${{ vars.OCE_DEADLINE_SECONDS || '1800' }}
+      OCE_DEADLINE_SECONDS: "2700"
       KEYCLOAK_URL: ${{ vars.KEYCLOAK_URL }}
       KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
       OCE_SOURCE_REPO: ${{ vars.OCE_SOURCE_REPO }}
       # Fixer through hosted fullsend on a throwaway hyp0 gateway (scripts/hosted/).
-      OCE_FIXER_ON: ${{ vars.OCE_FIXER_ENABLED == 'true' && 'true' || 'false' }}
+      OCE_FIXER_ON: "true"
+      OCE_SANDBOX_MODE: "yes"
       FULLSEND_VERSION: v0.55.0
       OPENSHELL_VERSION: ${{ vars.OCE_OPENSHELL_VERSION || 'v0.1.11-rhaiv.1' }}
       # CI token broker on hyp0: the run acts as the imported PlatformServiceAccount oce-fixer.
@@ -173,27 +173,17 @@ jobs:
           python3 -I scripts/parse-issue.py "$RUNNER_TEMP/body.md" > "$RUNNER_TEMP/inputs.env"
           cat "$RUNNER_TEMP/inputs.env" >> "$GITHUB_ENV"
 
-      - name: Check OCE source and tools
-        env:
-          OCE_SOURCE_TOKEN: ${{ secrets.OCE_SOURCE_TOKEN }}
+      - name: Check runner tools
         run: |
           set -euo pipefail
-          [ -n "$OCE_SOURCE_REPO" ] || { echo "::error::set the variable OCE_SOURCE_REPO (owner/name of the OCE source)"; exit 1; }
-          url="https://github.com/$OCE_SOURCE_REPO.git"
-          if [ -n "$OCE_SOURCE_TOKEN" ]; then
-            git -c "http.extraHeader=Authorization: Basic $(printf 'x-access-token:%s' "$OCE_SOURCE_TOKEN" | base64 -w0)" clone -q "$url" "$RUNNER_TEMP/oce-src"
-          else
-            git clone -q "$url" "$RUNNER_TEMP/oce-src"
-          fi
-          echo "OCE_REPO=$RUNNER_TEMP/oce-src" >> "$GITHUB_ENV"
           for t in kubectl helm jq yq skopeo git go node python3 openssl perl; do command -v "$t" >/dev/null || { echo "::error::missing tool $t"; exit 1; }; done
 
       - name: Plant the test bug (fixer test only)
         if: env.OCE_PLANT_BUG == 'yes'
         run: |
           set -euo pipefail
-          git apply tests/fixtures/planted-bug.patch
-          echo "::notice::planted test bug applied (tests/fixtures/planted-bug.patch); no learning PR will be opened"
+          echo "::error::planted fixer tests are not supported by the sandbox installer yet"
+          exit 1
 
       - name: Install cosign (verifies the fullsend release signature)
         if: env.OCE_FIXER_ON == 'true'
@@ -214,7 +204,8 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           python3 -I -c 'import jsonschema' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq python3-jsonschema; }
           mkdir -p "$OCE_GW_DIR"
-          nohup bash scripts/hosted/gateway-up.sh > "$OCE_GW_DIR/up.log" 2>&1 &
+          GATEWAY_PLACEMENT=network/public,provider/ibm,runtime/kata GATEWAY_EXCLUDED_PLACEMENT=none \
+            nohup bash scripts/hosted/gateway-up.sh > "$OCE_GW_DIR/up.log" 2>&1 &
           echo $! > "$OCE_GW_DIR/pid"
           echo "gateway-up started (pid $!)"
 
@@ -263,25 +254,41 @@ jobs:
           mkdir -p "$WORK_DIR"
           bash scripts/openshell-version.sh "$WORK_DIR/openshell.json" 2>&1 | python3 -I scripts/redact.py
 
-      - name: Install with retries (controller)
+      - name: Install in Fullsend sandbox
         id: install
         continue-on-error: true
         env:
+          OCE_TEST_API_URL: ${{ secrets.OCE_TEST_API_URL }}
+          OCE_TEST_CA: ${{ secrets.OCE_TEST_CA }}
           KEYCLOAK_ADMIN_CLIENT_ID: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_ID }}
           KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
-          # Fixer through fullsend. OCE_FIXER_ENABLED != true disables it (install only, one round).
-          OCE_FIXER_CMD: ${{ vars.OCE_FIXER_ENABLED == 'true' && 'bash scripts/fixer-fullsend.sh' || '' }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
           printf '%s' "${KEYCLOAK_ADMIN_CLIENT_SECRET:-}" > "$SECRETS_DIR/kc-secret"
           export OCE_REDACT_VARS="KEYCLOAK_ADMIN_CLIENT_SECRET"
-          # The fixer gets no install secrets; its sandbox gets only a Vertex placeholder.
-          bash scripts/run-oce-test.sh run 2>&1 | python3 -I scripts/redact.py
+          started=$(date +%s)
+          rc=0
+          bash scripts/install-fullsend.sh 2>&1 | python3 -I scripts/redact.py || rc=$?
+          result=FAIL; reason="Fullsend installation did not complete"; failed=""
+          if [ "$rc" = 0 ] && jq -e '.result == "PASS" and .exit_code == 0' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
+            result=PASS; reason="Fullsend sandbox install passed"
+          elif [ -s "$WORK_DIR/agent-result.json" ]; then
+            failed=$(jq -r '.failed_step // ""' "$WORK_DIR/agent-result.json")
+          fi
+          jq -n --arg result "$result" --arg reason "$reason" --arg prefix "fs$ISSUE" --arg issue "$ISSUE" --arg step "$failed" --argjson seconds "$(($(date +%s)-started))" --argjson limit "$OCE_DEADLINE_SECONDS" '{result:$result,reason:$reason,prefix:$prefix,issue:$issue,failed_step:$step,seconds:$seconds,deadline_seconds:$limit,rounds:1,max_rounds:1}' > "$WORK_DIR/state.json"
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          [ "$result" = PASS ]
 
       - name: Delete the install
         if: always()
         timeout-minutes: 15
-        run: bash scripts/run-oce-test.sh cleanup 2>&1 | python3 -I scripts/redact.py
+        env:
+          KEYCLOAK_ADMIN_CLIENT_ID: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_ID }}
+          KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
+        run: |
+          set -o pipefail
+          bash scripts/run-oce-test.sh cleanup 2>&1 | python3 -I scripts/redact.py
 
       - name: Delete the test gateway
         # After the install is gone. A kept install keeps its gateway; the
@@ -364,6 +371,10 @@ jobs:
       - name: Remove secret files
         if: always()
         run: rm -rf "$SECRETS_DIR" "$WORK_DIR" "$OCE_GW_DIR" "$OCE_TEST_GW_DIR" "$HOME/.config/openshell" "$HOME/.config/hypershell"
+
+      - name: Fail an unsuccessful install
+        if: always() && steps.install.outputs.result != 'PASS'
+        run: exit 1
 
   sweep:
     if: github.event_name == 'schedule' && vars.OCE_TEST_ENABLED != 'false'
