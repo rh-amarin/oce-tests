@@ -19,22 +19,32 @@ clusters:
   cluster:
     server: $OCE_TEST_API_URL
 users:
-- name: fs-agent
+- name: fs-installer
   user:
     token: $KUBE_TOKEN
 contexts:
 - name: oce-test
   context:
     cluster: oce-test
-    user: fs-agent
+    user: fs-installer
 current-context: oce-test
 YAML
 started=$(date +%s)
 rc=0
 bash ./install-oce.sh run > "$RUN_DIR/install.log" 2>&1 || rc=$?
 step=$(awk -F '\t' '$2=="FAIL" {s=$1} END {print s}' "$RUN_DIR/run/steps.tsv" 2>/dev/null || true)
+case "$step" in
+  ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;;
+  *) step=unknown ;;
+esac
 result=FAIL
 [ "$rc" -ne 0 ] || result=PASS
-jq -n --arg result "$result" --argjson rc "$rc" --arg step "$step" --argjson sec "$(($(date +%s)-started))" '{result:$result,exit_code:$rc,failed_step:$step,seconds:$sec}' > "$FULLSEND_OUTPUT_DIR/agent-result.json"
+diag=null
+if [ "$result" = FAIL ] && [ "$step" = agent ]; then
+  # Only allowlisted fields leave the sandbox; raw provider output stays private.
+  diag=$(python3 -I scripts/agent-diagnostics.py from-run "$RUN_DIR" 2>/dev/null) || diag=null
+fi
+jq -n --arg result "$result" --argjson rc "$rc" --arg step "$step" --argjson sec "$(($(date +%s)-started))" --argjson diag "$diag" \
+  '{result:$result,exit_code:$rc,failed_step:$step,seconds:$sec} + (if $diag == null then {} else {agent_diagnostics:$diag} end)' > "$FULLSEND_OUTPUT_DIR/agent-result.json"
 printf 'OCE installation: %s%s\n' "$result" "${step:+ (failed step: $step)}"
 [ "$rc" -eq 0 ]

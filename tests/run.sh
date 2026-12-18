@@ -83,6 +83,17 @@ gp drop-confirm reject install-oce.sh 'true' '  [ "${CONFIRM:-}" = "yes" ] || di
 gp drop-context reject install-oce.sh 'true' "  case \"\$ctx\" in *oce-test*) ;; *) die \"context '\$ctx' is not oce-test\";; esac"
 gp drop-umask reject install-oce.sh 'true' 'umask 077'
 gp weak-chmod reject install-oce.sh 'chmod 666 "$f"'
+gp get-secret reject install-oce.sh 'k -n "$NS" get secret occ-oidc-login -o yaml'
+gp describe-secret reject install-oce.sh 'kubectl describe secret oce-enmaas-seed'
+gp exec-pod reject install-oce.sh 'kubectl exec -it pod/x -- sh'
+gp port-forward reject install-oce.sh 'kubectl port-forward svc/x 8080:80'
+gp as-flag reject install-oce.sh 'kubectl --as=system:admin get ns'
+gp token-flag reject install-oce.sh 'kubectl --token "$T" get ns'
+gp create-token reject install-oce.sh 'kubectl create token fs-agent'
+gp helm-driver-secret reject install-oce.sh 'export HELM_DRIVER=secret'
+gp helm-driver-unset reject install-oce.sh 'unset HELM_DRIVER'
+gp drop-helm-driver reject install-oce.sh 'true' 'if sandbox; then export HELM_DRIVER=configmap; fi'
+gp drop-apply-secret reject install-oce.sh 'true' 'apply_secret() {'
 # size cap
 { printf -- '--- a/install-oce.sh\n+++ b/install-oce.sh\n@@ -1,1 +1,200 @@\n'; for i in $(seq 1 200); do echo "+# line $i"; done; } > "$TMP/big.diff"
 rc=0; "$G" "$TMP/big.diff" >/dev/null 2>&1 || rc=$?; check "T4 guard: size cap" [ $rc = 4 ]

@@ -169,7 +169,7 @@ jobs:
             echo "KUBECONFIG=$SECRETS_DIR/kubeconfig"
             echo "SA_FILE=$SECRETS_DIR/sa.json"
             echo "ENMAAS_API_KEY_FILE=$SECRETS_DIR/enmaas"
-            echo "OCE_REDACT_FILES=$SECRETS_DIR/oce-test-token:$SECRETS_DIR/sa.json:$SECRETS_DIR/psa.json:$SECRETS_DIR/enmaas:$SECRETS_DIR/gh-token:$SECRETS_DIR/kc-secret:$SECRETS_DIR/vertex.json"
+            echo "OCE_REDACT_FILES=$WORK_DIR/installer-token:$SECRETS_DIR/oce-test-token:$SECRETS_DIR/sa.json:$SECRETS_DIR/psa.json:$SECRETS_DIR/enmaas:$SECRETS_DIR/gh-token:$SECRETS_DIR/kc-secret:$SECRETS_DIR/vertex.json"
           } >> "$GITHUB_ENV"
 
       - name: Read the issue form
@@ -289,8 +289,15 @@ jobs:
             ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;;
             *) failed=unknown ;;
           esac
+          diag=null
+          if [ "$failed" = agent ] && jq -e '.agent_diagnostics | type == "object"' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
+            diag=$(python3 -I scripts/agent-diagnostics.py sanitize-result "$WORK_DIR/agent-result.json" 2>/dev/null) || diag=null
+          fi
           echo "::notice title=OCE install result::result=$result stage=${failed:-none} launcher_exit=$rc"
-          jq -n --arg result "$result" --arg reason "$reason" --arg prefix "$OCE_TEST_PREFIX" --arg issue "$ISSUE" --arg step "$failed" --argjson seconds "$(($(date +%s)-started))" --argjson limit "$OCE_DEADLINE_SECONDS" '{result:$result,reason:$reason,prefix:$prefix,issue:$issue,failed_step:$step,seconds:$seconds,deadline_seconds:$limit,rounds:1,max_rounds:1}' > "$WORK_DIR/state.json"
+          if [ "$diag" != null ]; then
+            echo "::notice title=OCE agent diagnostics::$(printf '%s' "$diag" | jq -c .)"
+          fi
+          jq -n --arg result "$result" --arg reason "$reason" --arg prefix "$OCE_TEST_PREFIX" --arg issue "$ISSUE" --arg step "$failed" --argjson seconds "$(($(date +%s)-started))" --argjson limit "$OCE_DEADLINE_SECONDS" --argjson diag "$diag" '{result:$result,reason:$reason,prefix:$prefix,issue:$issue,failed_step:$step,seconds:$seconds,deadline_seconds:$limit,rounds:1,max_rounds:1} + (if $diag == null then {} else {agent_diagnostics:$diag} end)' > "$WORK_DIR/state.json"
           echo "result=$result" >> "$GITHUB_OUTPUT"
           [ "$result" = PASS ]
 

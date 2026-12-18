@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Trusted runner: seed secrets and launch the installer agent. Cleanup runs separately.
+# The agent never gets the admin token. It gets a short-lived token of the narrow
+# ServiceAccount "<prefix>-installer" (scripts/sandbox-identity.sh), which cannot
+# read Secrets, exec into pods or mount the seeded Secrets in a workload.
+# Cluster-wide work and everything that needs the EnMaaS key stay on the runner.
 set -euo pipefail
 set +x
 umask 077
@@ -23,7 +27,18 @@ for ns in "$OCE_PREFIX-system" "$OCE_PREFIX-db" "$OCE_PREFIX-bridge"; do
 done
 : > "$WORK_DIR/owned-install"
 export SA_DESCRIPTOR="$WORK_DIR/input/gateway.json"
+# Runner-only copies: the agent's environment must not hold these.
+RUNNER_ENMAAS_KEY_FILE=$ENMAAS_API_KEY_FILE
+RUNNER_SA_FILE=$SA_FILE
 bash "$ROOT/scripts/seed-sandbox-secrets.sh"
+# Resolve the OCE source on the runner (the cluster-wide objects of the chart come from it).
+OCE_SANDBOX_MODE=no OCE_SOURCE_FROM_GITHUB=yes OCE_SKIP_OCC_BUILD=yes bash "$ROOT/install-oce.sh" images
+# Narrow identity: namespaces, node labels, SCC access, the admission guard, the chart's
+# cluster-scoped objects, then a 2 hour token for the installer ServiceAccount only.
+INSTALLER_TOKEN_FILE="$WORK_DIR/installer-token"
+TOKEN_FILE="$INSTALLER_TOKEN_FILE" bash "$ROOT/scripts/sandbox-identity.sh" prepare
+bash "$ROOT/scripts/sandbox-identity.sh" chart-scope
+bash "$ROOT/scripts/sandbox-identity.sh" verify "$INSTALLER_TOKEN_FILE"
 # Keycloak credentials stay on the runner; only public OIDC settings cross over.
 OCE_SANDBOX_MODE=no OCE_NEW_KEYCLOAK_ONLY=yes bash "$ROOT/install-oce.sh" keycloak
 install -m 600 "$RUN_DIR/keycloak/oidc.json" "$WORK_DIR/input/oidc.json"
@@ -39,9 +54,9 @@ gw=$(cat "$OCE_GW_DIR/name")
 python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_GW_DIR/gateway.json" >/dev/null
 python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_GW_DIR/gateway.json" --loop 120 >/dev/null &
 renew=$!
-trap 'kill "$renew" 2>/dev/null || true' EXIT
+trap 'kill "$renew" 2>/dev/null || true; rm -f "$INSTALLER_TOKEN_FILE"' EXIT
 openshell -g "$gw" provider profile import --file "$ROOT/.fullsend/profiles/oce-test-kube.yaml"
-KUBE_TOKEN=$(cat "$(dirname "$KUBECONFIG")/oce-test-token")
+KUBE_TOKEN=$(cat "$INSTALLER_TOKEN_FILE")
 export KUBE_TOKEN
 openshell -g "$gw" provider create --name oce-test-kube --type oce-test-kube --credential KUBE_TOKEN
 unset KUBE_TOKEN
@@ -55,6 +70,13 @@ rc=0
 fullsend run oce-install --fullsend-dir "$ROOT/.fullsend" --target-repo "$ROOT" || rc=$?
 rm -f "$WORK_DIR/vertex-placeholder.json"
 [ "$rc" -eq 0 ] && [ -s "$OCE_INSTALL_OUTPUT" ] && jq -e '.result == "PASS" and .exit_code == 0' "$OCE_INSTALL_OUTPUT" >/dev/null || exit 1
+# Runner phase after the sandbox: the credential source with the EnMaaS key and the Agent,
+# made with the runner's own token. The sandbox never sees the key or the seeded Secrets.
+rm -f "$INSTALLER_TOKEN_FILE"
+export ENMAAS_API_KEY_FILE=$RUNNER_ENMAAS_KEY_FILE SA_FILE=$RUNNER_SA_FILE OCE_SANDBOX_MODE=no
+bash "$ROOT/install-oce.sh" post-sandbox
+bash "$ROOT/install-oce.sh" model-source
+bash "$ROOT/install-oce.sh" agent
 # The agent result is not sufficient by itself: check the real deployment state.
 kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" rollout status deploy/openclaw-enterprise-api --timeout=60s >/dev/null
 kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" rollout status deploy/openclaw-enterprise-worker --timeout=60s >/dev/null
