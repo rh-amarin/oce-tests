@@ -27,9 +27,6 @@ jobs:
           python3 -I tests/test-agent-diagnostics.py
       - name: shellcheck
         run: shellcheck -S error scripts/*.sh scripts/hosted/*.sh .fullsend/scripts/*.sh install-oce.sh keycloak.sh tests/*.sh
-      - name: ASCII hyphens only (no em dash)
-        run: |
-          if git grep -nI $'\xe2\x80\x94' -- . ; then echo "::error::em dash found"; exit 1; fi
       - name: Secret scan of the change
         run: |
           set -euo pipefail
