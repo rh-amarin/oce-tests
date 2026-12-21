@@ -63,15 +63,22 @@ An issue can start a full test run:
 
 1. Open an issue with the "OCE install test" form.
 2. The repository owner adds the label `agent/oce-test`.
-3. The run installs OCE with the prefix `fs<issue>`, posts the report on the
-   issue, and always deletes the install. A status comment on the issue shows
-   progress while it runs.
+3. The run makes two new gateways on hyp0, installs OCE with the prefix
+   `fs<issue>` from a fullsend sandbox on one of them, posts the report on the issue, and deletes the install and the
+   gateway (unless the form asks to keep them). A status comment on the issue
+   shows progress while it runs.
 4. When the install and its tests pass and the install is deleted, the issue
    is closed as completed ("Done"). A failed run stays open. To run a closed
    issue again, reopen it and add the label again.
 
-The controller (`scripts/run-oce-test.sh`) allows 3 rounds and 30 minutes.
-A fixer can repair the scripts between rounds; its changes always come as a
-pull request. Setup: `docs/setup-credentials.md`. Design:
+### How a run works
+
+![How a run works: start, gateways on hyp0, install from a fullsend sandbox, finish, and where things live](docs/pipeline.svg)
+
+A run makes one install attempt. The sandbox gets a narrow, 2-hour token
+that cannot read the seeded Secrets. When the install fails, the agent names a
+cause and can propose a patch. The runner checks the patch with
+`scripts/guard-patch.sh` and, after the install is deleted, opens it as a draft
+pull request. The patch never runs on the runner. Setup: `docs/setup-credentials.md`. Design:
 `docs/plan-fullsend-agent.md`. Tests without a cluster: `bash tests/run.sh`.
 The run logs of this public repository are public; secrets are masked.

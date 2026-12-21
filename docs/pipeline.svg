@@ -1,0 +1,213 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 1286" width="980" height="1286" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker>
+<marker id="arrowAccent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#bf3989"/></marker>
+<style>
+.band{fill:#f6f8fa;stroke:#d0d7de;stroke-width:1}
+.num{fill:#24292f;font-size:13px;font-weight:700}
+.bandt{fill:#24292f;font-size:15px;font-weight:700}
+.bands{fill:#57606a;font-size:12px}
+.t{fill:#24292f;font-size:13px;font-weight:600}
+.s{fill:#57606a;font-size:11.5px}
+.tag{font-size:10.5px;font-weight:700}
+.lbl{fill:#57606a;font-size:11px;font-style:italic}
+.line{stroke:#57606a;stroke-width:1.4;fill:none}
+.loop{stroke:#bf3989;stroke-width:1.4;fill:none}
+.dash{stroke:#8c959f;stroke-width:1.2;fill:none;stroke-dasharray:5 4}
+</style></defs>
+<rect x="0" y="0" width="980" height="1286" fill="#ffffff"/>
+<text x="24" y="34" fill="#24292f" font-size="20" font-weight="700">OCE install test: how a run works</text>
+<text x="24" y="54" class="bands">A GitHub Actions workflow drives everything. The tag on each box says where that part runs.</text>
+<rect class="band" x="16" y="72" width="948" height="140" rx="10"/>
+<text x="32" y="96" class="num">1</text><text x="48" y="96" class="bandt">Start</text>
+<text x="107" y="96" class="bands">who may start a run</text>
+<rect x="40" y="116" width="220" height="76" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.3"/>
+<rect x="50" y="107" width="89" height="18" rx="9" fill="#ffffff" stroke="#8c959f" stroke-width="1.1"/>
+<text x="94.5" y="120" class="tag" text-anchor="middle" fill="#57606a">GitHub issue</text>
+<text x="150.0" y="146" class="t" text-anchor="middle">Issue from the form</text>
+<text x="150.0" y="164" class="s" text-anchor="middle">channel, commit, keep install?</text>
+<text x="150.0" y="180" class="s" text-anchor="middle">owner adds label agent/oce-test</text>
+<rect x="290" y="116" width="220" height="76" rx="8" fill="#fff1e5" stroke="#fb8f44" stroke-width="1.3"/>
+<rect x="300" y="107" width="101" height="18" rx="9" fill="#ffffff" stroke="#fb8f44" stroke-width="1.1"/>
+<text x="350.5" y="120" class="tag" text-anchor="middle" fill="#9a4a0b">GitHub Actions</text>
+<text x="400.0" y="146" class="t" text-anchor="middle">Gate job</text>
+<text x="400.0" y="164" class="s" text-anchor="middle">labelled by a human with</text>
+<text x="400.0" y="180" class="s" text-anchor="middle">write access? else stop</text>
+<rect x="540" y="116" width="390" height="76" rx="8" fill="#fff1e5" stroke="#fb8f44" stroke-width="1.3"/>
+<rect x="550" y="107" width="144" height="18" rx="9" fill="#ffffff" stroke="#fb8f44" stroke-width="1.1"/>
+<text x="622.0" y="120" class="tag" text-anchor="middle" fill="#9a4a0b">GitHub Actions runner</text>
+<text x="735.0" y="146" class="t" text-anchor="middle">Load credentials</text>
+<text x="735.0" y="164" class="s" text-anchor="middle">GitHub secrets written to files only this run can read:</text>
+<text x="735.0" y="180" class="s" text-anchor="middle">oce-test token, hyp0 account, Keycloak, EnMaaS, Vertex, GitHub App</text>
+<path class="line" d="M260,154 H286" marker-end="url(#arrow)"/>
+<path class="line" d="M510,154 H536" marker-end="url(#arrow)"/>
+<text x="525.0" y="146" class="lbl" text-anchor="middle">yes</text>
+<rect class="band" x="16" y="230" width="948" height="196" rx="10"/>
+<text x="32" y="254" class="num">2</text><text x="48" y="254" class="bandt">Gateways on hyp0</text>
+<rect x="40" y="274" width="220" height="92" rx="8" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.3"/>
+<rect x="50" y="265" width="107" height="18" rx="9" fill="#ffffff" stroke="#54aeff" stroke-width="1.1"/>
+<text x="103.5" y="278" class="tag" text-anchor="middle" fill="#0550ae">HyperShell hyp0</text>
+<text x="150.0" y="304" class="t" text-anchor="middle">fullsend gateway</text>
+<text x="150.0" y="322" class="s" text-anchor="middle">oce-test-&lt;issue&gt;-&lt;run&gt;-fullsend</text>
+<text x="150.0" y="338" class="s" text-anchor="middle">Kata nodes; runs the install</text>
+<text x="150.0" y="354" class="s" text-anchor="middle">sandbox; Vertex key stays here</text>
+<rect x="290" y="274" width="220" height="92" rx="8" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.3"/>
+<rect x="300" y="265" width="107" height="18" rx="9" fill="#ffffff" stroke="#54aeff" stroke-width="1.1"/>
+<text x="353.5" y="278" class="tag" text-anchor="middle" fill="#0550ae">HyperShell hyp0</text>
+<text x="400.0" y="304" class="t" text-anchor="middle">external gateway</text>
+<text x="400.0" y="322" class="s" text-anchor="middle">oce-test-&lt;issue&gt;-&lt;run&gt;-external</text>
+<text x="400.0" y="338" class="s" text-anchor="middle">OpenShell gateway that</text>
+<text x="400.0" y="354" class="s" text-anchor="middle">runs OCE's agent sandboxes</text>
+<rect x="540" y="274" width="390" height="92" rx="8" fill="#fff1e5" stroke="#fb8f44" stroke-width="1.3"/>
+<rect x="550" y="265" width="186" height="18" rx="9" fill="#ffffff" stroke="#fb8f44" stroke-width="1.1"/>
+<text x="643.0" y="278" class="tag" text-anchor="middle" fill="#9a4a0b">GitHub Actions runner → hyp0</text>
+<text x="735.0" y="304" class="t" text-anchor="middle">Give OCE access to the external gateway</text>
+<text x="735.0" y="322" class="s" text-anchor="middle">account oce-test-runner gets admin on it; the runner</text>
+<text x="735.0" y="338" class="s" text-anchor="middle">writes SA_FILE: account secret, scope hs-gw-*, endpoint</text>
+<text x="290" y="390" class="bands" text-anchor="start">The runner signs in as PlatformServiceAccount oce-fixer through the</text>
+<text x="290" y="407" class="bands" text-anchor="start">HyperShell CI token broker (GitHub OIDC). Both gateways start in the background.</text>
+<path class="line" d="M660,192 V222 H230 V262" marker-end="url(#arrow)"/>
+<path class="line" d="M400,222 V262" marker-end="url(#arrow)"/>
+<path class="line" d="M510,320 H536" marker-end="url(#arrow)"/>
+<rect class="band" x="16" y="444" width="948" height="356" rx="10"/>
+<text x="32" y="468" class="num">3</text><text x="48" y="468" class="bandt">Install</text>
+<rect x="40" y="488" width="220" height="92" rx="8" fill="#fff1e5" stroke="#fb8f44" stroke-width="1.3"/>
+<rect x="50" y="479" width="211" height="18" rx="9" fill="#ffffff" stroke="#fb8f44" stroke-width="1.1"/>
+<text x="155.5" y="492" class="tag" text-anchor="middle" fill="#9a4a0b">GitHub Actions runner → oce-test</text>
+<text x="150.0" y="518" class="t" text-anchor="middle">Prepare oce-test</text>
+<text x="150.0" y="536" class="s" text-anchor="middle">Keycloak client, seeded Secrets,</text>
+<text x="150.0" y="552" class="s" text-anchor="middle">namespaces, admission guard,</text>
+<text x="150.0" y="568" class="s" text-anchor="middle">chart's cluster-wide objects</text>
+<rect x="290" y="488" width="220" height="92" rx="8" fill="#fff1e5" stroke="#fb8f44" stroke-width="1.3"/>
+<rect x="300" y="479" width="186" height="18" rx="9" fill="#ffffff" stroke="#fb8f44" stroke-width="1.1"/>
+<text x="393.0" y="492" class="tag" text-anchor="middle" fill="#9a4a0b">GitHub Actions runner → hyp0</text>
+<text x="400.0" y="518" class="t" text-anchor="middle">Hand over a narrow token</text>
+<text x="400.0" y="536" class="s" text-anchor="middle">2 h token of fs&lt;issue&gt;-installer</text>
+<text x="400.0" y="552" class="s" text-anchor="middle">becomes provider oce-test-kube</text>
+<text x="400.0" y="568" class="s" text-anchor="middle">on the fullsend gateway</text>
+<rect x="540" y="488" width="220" height="92" rx="8" fill="#fff1e5" stroke="#fb8f44" stroke-width="1.3"/>
+<rect x="550" y="479" width="205" height="18" rx="9" fill="#ffffff" stroke="#fb8f44" stroke-width="1.1"/>
+<text x="652.5" y="492" class="tag" text-anchor="middle" fill="#9a4a0b">GitHub Actions runner: fullsend</text>
+<text x="650.0" y="518" class="t" text-anchor="middle">fullsend run oce-install</text>
+<text x="650.0" y="536" class="s" text-anchor="middle">fullsend CLI takes over:</text>
+<text x="650.0" y="552" class="s" text-anchor="middle">creates the sandbox, starts</text>
+<text x="650.0" y="568" class="s" text-anchor="middle">Claude, checks the result</text>
+<rect x="800" y="488" width="160" height="92" rx="8" fill="#fff1e5" stroke="#fb8f44" stroke-width="1.3"/>
+<rect x="810" y="479" width="119" height="18" rx="9" fill="#ffffff" stroke="#fb8f44" stroke-width="1.1"/>
+<text x="869.5" y="492" class="tag" text-anchor="middle" fill="#9a4a0b">runner → oce-test</text>
+<text x="880.0" y="518" class="t" text-anchor="middle">Finish + check</text>
+<text x="880.0" y="536" class="s" text-anchor="middle">model + Agent with the</text>
+<text x="880.0" y="552" class="s" text-anchor="middle">EnMaaS key; API and</text>
+<text x="880.0" y="568" class="s" text-anchor="middle">worker ready? = PASS</text>
+<path class="line" d="M260,534 H286" marker-end="url(#arrow)"/>
+<path class="line" d="M510,534 H536" marker-end="url(#arrow)"/>
+<path class="line" d="M760,534 H796" marker-end="url(#arrow)"/>
+<text x="780.0" y="526" class="lbl" text-anchor="middle">exits</text>
+<path class="line" d="M880,366 V436 H240 V476" marker-end="url(#arrow)"/>
+<rect x="520" y="620" width="260" height="170" rx="10" fill="#ddf4ff" fill-opacity="0.45" stroke="#54aeff" stroke-width="1.2" stroke-dasharray="6 4"/>
+<text x="650.0" y="780" class="tag" text-anchor="middle" fill="#0550ae">fullsend gateway on hyp0</text>
+<rect x="540" y="650" width="220" height="96" rx="8" fill="#fbefff" stroke="#c297ff" stroke-width="1.3"/>
+<rect x="550" y="641" width="180" height="18" rx="9" fill="#ffffff" stroke="#c297ff" stroke-width="1.1"/>
+<text x="640.0" y="654" class="tag" text-anchor="middle" fill="#6e40c9">fullsend sandbox → oce-test</text>
+<text x="650.0" y="680" class="t" text-anchor="middle">Claude + install-oce.sh</text>
+<text x="650.0" y="698" class="s" text-anchor="middle">install-oce.sh with a placeholder;</text>
+<text x="650.0" y="714" class="s" text-anchor="middle">the proxy adds the narrow token.</text>
+<text x="650.0" y="730" class="s" text-anchor="middle">On failure: cause + patch idea</text>
+<path class="line" d="M610,580 V636" marker-end="url(#arrow)"/>
+<text x="604" y="604" class="lbl" text-anchor="end">creates sandbox, starts agent</text>
+<path class="line" d="M690,638 V584" marker-end="url(#arrow)"/>
+<text x="696" y="604" class="lbl" text-anchor="start">result file</text>
+<text x="40" y="640" class="bands" text-anchor="start">fullsend is a CLI on the runner, not a service on hyp0.</text>
+<text x="40" y="656" class="bands" text-anchor="start">It owns only the sandbox: create, run the agent,</text>
+<text x="40" y="672" class="bands" text-anchor="start">check the result, delete. The runner does the rest.</text>
+<text x="40" y="704" class="bands" text-anchor="start">The sandbox gets no secret values: only the placeholder,</text>
+<text x="40" y="720" class="bands" text-anchor="start">a gateway description and public OIDC settings.</text>
+<text x="40" y="736" class="bands" text-anchor="start">The narrow token cannot read Secrets, exec into pods</text>
+<text x="40" y="752" class="bands" text-anchor="start">or mount the seeded Secrets (RBAC + admission policy).</text>
+<text x="40" y="768" class="bands" text-anchor="start">One attempt per run. A proposed patch is checked by</text>
+<text x="40" y="784" class="bands" text-anchor="start">guard-patch.sh; it never runs on the runner.</text>
+<rect class="band" x="16" y="818" width="948" height="244" rx="10"/>
+<text x="32" y="842" class="num">4</text><text x="48" y="842" class="bandt">Finish</text>
+<text x="116" y="842" class="bands">always runs, pass or fail</text>
+<rect x="800" y="862" width="160" height="70" rx="8" fill="#fff1e5" stroke="#fb8f44" stroke-width="1.3"/>
+<rect x="810" y="853" width="144" height="18" rx="9" fill="#ffffff" stroke="#fb8f44" stroke-width="1.1"/>
+<text x="882.0" y="866" class="tag" text-anchor="middle" fill="#9a4a0b">GitHub Actions runner</text>
+<text x="880.0" y="892" class="t" text-anchor="middle">Keep the install?</text>
+<text x="880.0" y="910" class="s" text-anchor="middle">from the issue form</text>
+<rect x="540" y="862" width="220" height="70" rx="8" fill="#fff1e5" stroke="#fb8f44" stroke-width="1.3"/>
+<rect x="550" y="853" width="211" height="18" rx="9" fill="#ffffff" stroke="#fb8f44" stroke-width="1.1"/>
+<text x="655.5" y="866" class="tag" text-anchor="middle" fill="#9a4a0b">GitHub Actions runner → oce-test</text>
+<text x="650.0" y="892" class="t" text-anchor="middle">Delete the install</text>
+<text x="650.0" y="910" class="s" text-anchor="middle">namespaces, database, Keycloak</text>
+<text x="650.0" y="926" class="s" text-anchor="middle">client, installer identity</text>
+<rect x="290" y="862" width="220" height="70" rx="8" fill="#fff1e5" stroke="#fb8f44" stroke-width="1.3"/>
+<rect x="300" y="853" width="186" height="18" rx="9" fill="#ffffff" stroke="#fb8f44" stroke-width="1.1"/>
+<text x="393.0" y="866" class="tag" text-anchor="middle" fill="#9a4a0b">GitHub Actions runner → hyp0</text>
+<text x="400.0" y="892" class="t" text-anchor="middle">Delete both gateways</text>
+<text x="400.0" y="910" class="s" text-anchor="middle">external, then fullsend</text>
+<rect x="40" y="862" width="220" height="70" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.3"/>
+<rect x="50" y="853" width="89" height="18" rx="9" fill="#ffffff" stroke="#8c959f" stroke-width="1.1"/>
+<text x="94.5" y="866" class="tag" text-anchor="middle" fill="#57606a">GitHub issue</text>
+<text x="150.0" y="892" class="t" text-anchor="middle">Report on the issue</text>
+<text x="150.0" y="910" class="s" text-anchor="middle">result, steps, versions;</text>
+<text x="150.0" y="926" class="s" text-anchor="middle">close when passed + deleted</text>
+<rect x="800" y="962" width="160" height="70" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.3"/>
+<rect x="810" y="953" width="89" height="18" rx="9" fill="#ffffff" stroke="#8c959f" stroke-width="1.1"/>
+<text x="854.5" y="966" class="tag" text-anchor="middle" fill="#57606a">GitHub label</text>
+<text x="880.0" y="992" class="t" text-anchor="middle">Keep both</text>
+<text x="880.0" y="1010" class="s" text-anchor="middle">label agent/keep-install;</text>
+<text x="880.0" y="1026" class="s" text-anchor="middle">install + external gw stay</text>
+<rect x="290" y="962" width="220" height="70" rx="8" fill="#fff1e5" stroke="#fb8f44" stroke-width="1.3"/>
+<rect x="300" y="953" width="199" height="18" rx="9" fill="#ffffff" stroke="#fb8f44" stroke-width="1.1"/>
+<text x="399.5" y="966" class="tag" text-anchor="middle" fill="#9a4a0b">GitHub Actions runner → GitHub</text>
+<text x="400.0" y="992" class="t" text-anchor="middle">Draft fix PR</text>
+<text x="400.0" y="1010" class="s" text-anchor="middle">only if the agent's patch</text>
+<text x="400.0" y="1026" class="s" text-anchor="middle">passed the guard</text>
+<rect x="540" y="962" width="220" height="70" rx="8" fill="#fff1e5" stroke="#fb8f44" stroke-width="1.3" stroke-dasharray="5 4"/>
+<rect x="550" y="953" width="156" height="18" rx="9" fill="#ffffff" stroke="#fb8f44" stroke-width="1.1"/>
+<text x="628.0" y="966" class="tag" text-anchor="middle" fill="#9a4a0b">GitHub Actions schedule</text>
+<text x="650.0" y="992" class="t" text-anchor="middle">Nightly sweep</text>
+<text x="650.0" y="1010" class="s" text-anchor="middle">old fs* installs + gateways,</text>
+<text x="650.0" y="1026" class="s" text-anchor="middle">unless agent/keep-install</text>
+<path class="line" d="M400,932 V958" marker-end="url(#arrow)"/>
+<path class="line" d="M290,997 H150 V936" marker-end="url(#arrow)"/>
+<path class="line" d="M800,897 H764" marker-end="url(#arrow)"/>
+<text x="780.0" y="889" class="lbl" text-anchor="middle">no</text>
+<path class="line" d="M540,897 H514" marker-end="url(#arrow)"/>
+<path class="line" d="M290,897 H264" marker-end="url(#arrow)"/>
+<path class="line" d="M880,932 V958" marker-end="url(#arrow)"/>
+<text x="892" y="950" class="lbl" text-anchor="start">yes</text>
+<path class="line" d="M880,1032 V1052 H28 V897 H36" marker-end="url(#arrow)"/>
+<text x="790" y="1046" class="lbl" text-anchor="end">kept: only the fullsend gateway is deleted</text>
+<path class="line" d="M960,534 H958 V810 H880 V850" marker-end="url(#arrow)"/>
+<text x="954" y="804" class="lbl" text-anchor="end">pass or fail</text>
+<rect class="band" x="16" y="1080" width="948" height="150" rx="10"/>
+<text x="32" y="1104" class="num">5</text><text x="48" y="1104" class="bandt">Where things live</text>
+<text x="215" y="1104" class="bands">what stays running while a run is in progress</text>
+<rect x="40" y="1124" width="440" height="86" rx="8" fill="#dafbe1" stroke="#4ac26b" stroke-width="1.3"/>
+<rect x="50" y="1115" width="138" height="18" rx="9" fill="#ffffff" stroke="#4ac26b" stroke-width="1.1"/>
+<text x="119.0" y="1128" class="tag" text-anchor="middle" fill="#116329">IBM cluster oce-test</text>
+<text x="260.0" y="1154" class="t" text-anchor="middle">IBM cluster oce-test</text>
+<text x="260.0" y="1172" class="s" text-anchor="middle">OCE API and worker, PostgreSQL, the bridge, seeded Secrets,</text>
+<text x="260.0" y="1188" class="s" text-anchor="middle">helper Jobs, and each Agent's local gateway pod</text>
+<text x="260.0" y="1204" class="s" text-anchor="middle">(namespaces fs&lt;issue&gt;-system, -db, -bridge)</text>
+<rect x="500" y="1124" width="420" height="86" rx="8" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.3"/>
+<rect x="510" y="1115" width="107" height="18" rx="9" fill="#ffffff" stroke="#54aeff" stroke-width="1.1"/>
+<text x="563.5" y="1128" class="tag" text-anchor="middle" fill="#0550ae">HyperShell hyp0</text>
+<text x="710.0" y="1154" class="t" text-anchor="middle">HyperShell hyp0</text>
+<text x="710.0" y="1172" class="s" text-anchor="middle">fullsend gateway: the sandbox running install-oce.sh</text>
+<text x="710.0" y="1188" class="s" text-anchor="middle">external gateway: the sandboxes of the Agents OCE creates</text>
+<text x="710.0" y="1204" class="s" text-anchor="middle">(both are deleted at the end unless kept)</text>
+<text x="24" y="1263" class="bands" font-weight="700">Where it runs:</text>
+<rect x="120" y="1252" width="14" height="14" rx="3" fill="#ffffff" stroke="#8c959f"/>
+<text x="140" y="1263" class="s" text-anchor="start">GitHub</text>
+<rect x="200" y="1252" width="14" height="14" rx="3" fill="#fff1e5" stroke="#fb8f44"/>
+<text x="220" y="1263" class="s" text-anchor="start">GitHub Actions runner</text>
+<rect x="376" y="1252" width="14" height="14" rx="3" fill="#ddf4ff" stroke="#54aeff"/>
+<text x="396" y="1263" class="s" text-anchor="start">HyperShell hyp0</text>
+<rect x="514" y="1252" width="14" height="14" rx="3" fill="#fbefff" stroke="#c297ff"/>
+<text x="534" y="1263" class="s" text-anchor="start">fullsend sandbox</text>
+<rect x="658" y="1252" width="14" height="14" rx="3" fill="#dafbe1" stroke="#4ac26b"/>
+<text x="678" y="1263" class="s" text-anchor="start">IBM cluster oce-test</text>
+<text x="828" y="1263" class="s" text-anchor="start">A → B: runs on A, acts on B</text>
+</svg>
