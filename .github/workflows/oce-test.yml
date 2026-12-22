@@ -17,6 +17,10 @@ on:
       issue_number:
         description: "Issue number (the gate still applies)"
         required: true
+      create_probe_issue:
+        description: "Create a manual-only test issue without launching installation"
+        type: boolean
+        default: false
       intake_probe:
         description: "Read-only intake probe; do not run the installation"
         type: boolean
@@ -34,7 +38,7 @@ permissions:
 
 jobs:
   intake_probe:
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.intake_probe == 'true' && github.repository == 'rh-amarin/oce-tests'
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.intake_probe == 'true' && github.event.inputs.create_probe_issue != 'true' && github.repository == 'rh-amarin/oce-tests'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -53,10 +57,31 @@ jobs:
           python3 -I scripts/oce_intake_probe.py > /dev/null
           echo 'Read-only synthetic intake probe passed; no test was launched and no webhook was replayed.' >> "$GITHUB_STEP_SUMMARY"
 
+  create_probe_issue:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.intake_probe == 'true' && github.event.inputs.create_probe_issue == 'true' && github.repository == 'rh-amarin/oce-tests'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Create a manual-only issue without triggering other workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # GitHub suppresses issue-triggered workflows for GITHUB_TOKEN writes.
+          # A human can later grant the label; manual-only blocks legacy install.
+          jq -n --arg title "OCE intake probe (Actions run $GITHUB_RUN_ID)" \
+            --arg body $'### OCE image channel\n\nlatest\n' \
+            '{title:$title,body:$body,labels:["agent/oce-test-manual-only"]}' > "$RUNNER_TEMP/issue.json"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues" --input "$RUNNER_TEMP/issue.json" > "$RUNNER_TEMP/result.json"
+          issue=$(jq -er '.number | select(type == "number" and . > 0)' "$RUNNER_TEMP/result.json")
+          echo "Created manual-only intake issue #$issue. No installation was launched." >> "$GITHUB_STEP_SUMMARY"
+
   gate:
     if: >-
       vars.OCE_TEST_ENABLED != 'false' && github.event_name != 'schedule' &&
-      github.event.inputs.intake_probe != 'true' &&
+      github.event.inputs.intake_probe != 'true' && github.event.inputs.create_probe_issue != 'true' &&
       (github.event_name != 'issues' || (github.event.label.name == 'agent/oce-test' &&
        !contains(github.event.issue.labels.*.name, 'agent/oce-test-manual-only')))
     runs-on: ubuntu-latest
