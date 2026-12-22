@@ -33,6 +33,9 @@ class RepairTests(unittest.TestCase):
         (self.repo / 'keycloak.sh').write_text('protected\n')
         (self.repo / 'knowledge').mkdir()
         (self.repo / 'knowledge/gotchas.md').write_text('known details\n')
+        (self.repo / 'scripts').mkdir()
+        (self.repo / 'scripts/guard-patch.sh').write_bytes(
+            (Path(__file__).resolve().parents[1] / 'scripts/guard-patch.sh').read_bytes())
         self.git('add', '.')
         self.git('commit', '-qm', 'base')
         self.base = self.git('rev-parse', 'HEAD')
@@ -96,6 +99,21 @@ class RepairTests(unittest.TestCase):
         self.runner.run.return_value = {'cause': 'script', 'patch': self.patch.replace('install-oce.sh', 'keycloak.sh')}
         with self.assertRaises(repair.RepairError):
             self.worker.repair(str(self.repo), self.base, self.manifest)
+
+    def test_real_patch_guard_rejects_tracing_and_accepts_small_fix(self):
+        gateway = self.root / 'gateway-real'
+        gateway.mkdir(mode=0o700)
+        (gateway / 'name').write_text('oce-tests\n')
+        (gateway / 'ready').write_text('')
+        (gateway / 'gateway.json').write_text(json.dumps({'name': 'oce-tests', 'id': 'SharedGateway123',
+                                                        'phase': 'Running', 'status': 'Healthy'}))
+        runner = repair.FullsendRunner(str(self.repo), self.base, str(gateway), 'SharedGateway123', 'example-project')
+        job = self.root / 'guard-job'
+        job.mkdir(mode=0o700)
+        self.assertTrue(runner.guard_patch(str(job), self.patch))
+        bad = self.patch.replace('+fixed', '+set -x')
+        self.assertFalse(runner.guard_patch(str(job), bad))
+        self.assertFalse((job / 'candidate.patch').exists())
 
     def test_fullsend_runner_limits_inherited_environment(self):
         gateway = self.root / 'gateway'
