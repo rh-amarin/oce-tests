@@ -48,6 +48,7 @@ jobs:
           python3 -I tests/test_oce_publish.py
           python3 -I tests/test_oce_report.py
           python3 -I tests/test_oce_issue_reporter.py
+          python3 -I tests/test_oce_report_action.py
           python3 -I tests/test_oce_proposal.py
           python3 -I tests/test_oce_github_pr.py
           python3 -I tests/test_oce_github_gate.py

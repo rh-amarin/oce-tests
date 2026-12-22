@@ -228,4 +228,6 @@ The protected issue reporter verifies the App-authored merged PR, exact merge
 parents, result tree and journal-derived index before rendering a report. It
 reserves one comment intent and reconciles an uncertain write by reading the
 issue, without retrying a create. This adapter is tested locally but is not yet
-deployed or tested against a live issue.
+enabled or tested against a live issue. A GitHub Actions entry point and
+merged-PR/manual workflow are present but require an explicit repository flag,
+the legacy workflow to be disabled, and the protected journal and App setup.
