@@ -11,6 +11,7 @@ import re
 
 import oce_manifest
 import oce_grpc_exec
+import oce_agent_runtime
 
 MAX_ATTEMPTS = 3
 
@@ -468,7 +469,8 @@ def finish_attempt(state, run_id, worker_id, generation, execution_id, outcome, 
         expected = run['manifest']
         inputs = expected['inputs']
         keys = {'candidate_sha', 'manifest_sha256', 'agent_run_id', 'challenge_sha256',
-                'controller_image', 'runtime_image', 'openshell_version', 'openshell_build'}
+                'agent_id', 'namespace_id', 'runtime_image_id', 'runtime_pod_uid', 'runtime_sandbox_id',
+                'runtime_namespace', 'controller_image', 'runtime_image', 'openshell_version', 'openshell_build'}
         if not isinstance(evidence, dict) or set(evidence) != keys:
             raise CoordinationError('pass requires complete protected evidence')
         if (evidence['candidate_sha'] != run['attempts'][-1]['candidate_sha'] or
@@ -477,9 +479,11 @@ def finish_attempt(state, run_id, worker_id, generation, execution_id, outcome, 
                 evidence['runtime_image'] != inputs['runtime_image'] or
                 evidence['openshell_version'] != inputs['openshell_version'] or
                 evidence['openshell_build'] != inputs['openshell_build'] or
-                not isinstance(evidence['agent_run_id'], str) or not evidence['agent_run_id'] or
-                not isinstance(evidence['challenge_sha256'], str) or
-                not oce_manifest.HEX256.fullmatch(evidence['challenge_sha256'])):
+                not oce_agent_runtime.valid_proof(evidence) or
+                (run.get('test_gateway') is not None and
+                 (not isinstance(run['test_gateway'], dict) or
+                  not isinstance(run['test_gateway'].get('namespace'), str) or
+                  not evidence['runtime_namespace'].startswith(run['test_gateway']['namespace'] + '-')))):
             raise CoordinationError('pass evidence does not match the reserved attempt')
         run['attempts'][-1]['evidence'] = copy.deepcopy(evidence)
     elif outcome == 'fail' and evidence is not None:

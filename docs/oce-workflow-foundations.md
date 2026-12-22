@@ -149,9 +149,11 @@ It is not a deployed GitHub App and cannot prevent a base, head, authorization
 or check change after assessment: enforced branch protection and a protected
 merge controller remain necessary. The controller verifier checks the actual
 Kubernetes controller container image ID in addition to the deployment pin;
-the external OpenShell agent runtime image remains unverified. For a
-multi-platform image, the verifier accepts only a platform digest bound to the
-pinned OCI index by a verified registry response.
+an independent runtime adapter now checks the OpenShell Sandbox, its spoke
+Sandbox resource and running pod image against the same OCE agent challenge.
+For a multi-platform image it accepts only a platform digest bound to the
+pinned OCI index by a verified registry response. This adapter has local tests
+but is not yet wired or exercised against a live agent.
 
 The sandbox secret-staging path no longer seeds the unused long-lived EnMaaS
 key or copies the cluster ingress wildcard private key. It creates a per-run

@@ -10,6 +10,7 @@ import json
 import re
 
 import oce_manifest
+import oce_agent_runtime
 
 RUN = re.compile(r'^[A-Za-z0-9._-]{1,120}$')
 REPO = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
@@ -141,10 +142,14 @@ def update_from_journal(index, journal, run_id, *, repository, action_run):
                     evidence.get('runtime_image') != manifest['runtime_image'] or
                     evidence.get('openshell_version') != manifest['openshell_version'] or
                     evidence.get('openshell_build') != manifest['openshell_build'] or
-                    not isinstance(evidence.get('agent_run_id'), str) or not evidence['agent_run_id'] or
-                    not isinstance(evidence.get('challenge_sha256'), str) or
-                    not oce_manifest.HEX256.fullmatch(evidence['challenge_sha256'])):
+                    not oce_agent_runtime.valid_proof(evidence)):
                 raise IndexError('passing evidence does not match the manifest')
+            gateway = run.get('test_gateway')
+            if gateway is not None and (not isinstance(gateway, dict) or
+                    gateway.get('id') != manifest['openshell_gateway_id'] or
+                    not isinstance(gateway.get('namespace'), str) or
+                    not evidence['runtime_namespace'].startswith(gateway['namespace'] + '-')):
+                raise IndexError('runtime evidence does not match the test gateway')
             outcome = 'pass'
         else:
             # Experimental candidate failures cannot replace the baseline result.

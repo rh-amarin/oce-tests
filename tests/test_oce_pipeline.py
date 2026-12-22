@@ -116,6 +116,9 @@ class PipelineComponentsTest(unittest.TestCase):
             self.assertEqual(evidence['result'], 'pass')
             proof = {'candidate_sha': tested, 'manifest_sha256': execution['manifest_sha256'],
                      'agent_run_id': evidence['run_id'], 'challenge_sha256': evidence['challenge_sha256'],
+                     'agent_id': 'agent', 'namespace_id': 'namespace',
+                     'runtime_image_id': 'sha256:' + 'a' * 64, 'runtime_pod_uid': 'PodUID123',
+                     'runtime_sandbox_id': 'Sandbox123', 'runtime_namespace': 'openshell-0123456789abcdef-oce-tenant',
                      'controller_image': manifest['controller_image'], 'runtime_image': manifest['runtime_image'],
                      'openshell_version': manifest['openshell_version'], 'openshell_build': manifest['openshell_build']}
             tx(coordinator.finish_attempt, 'run', 'worker', 1, 'attempt-2', 'pass', proof)

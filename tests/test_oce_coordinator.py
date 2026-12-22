@@ -261,11 +261,18 @@ class CoordinationTests(unittest.TestCase):
             c.finish_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'pass')
         proof = {'candidate_sha': 'wrong', 'manifest_sha256': self.s['runs']['one']['manifest']['sha256'],
                  'agent_run_id': 'turn', 'challenge_sha256': 'e' * 64,
+                'agent_id': 'agent-123', 'namespace_id': 'namespace-123',
+                'runtime_image_id': 'sha256:' + 'a' * 64, 'runtime_pod_uid': 'PodUID123',
+                'runtime_sandbox_id': 'Sandbox123', 'runtime_namespace': 'openshell-0123456789abcdef-oce-tenant',
                  'controller_image': manifest['controller_image'], 'runtime_image': manifest['runtime_image'],
                  'openshell_version': manifest['openshell_version'], 'openshell_build': manifest['openshell_build']}
         with self.assertRaises(c.CoordinationError):
             c.finish_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'pass', proof)
         proof['candidate_sha'] = 'sha'
+        incomplete = dict(proof)
+        del incomplete['runtime_image_id']
+        with self.assertRaises(c.CoordinationError):
+            c.finish_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'pass', incomplete)
         result = c.finish_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'pass', proof)
         self.assertEqual(result['runs']['one']['attempts'][0]['evidence'], proof)
 

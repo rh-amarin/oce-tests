@@ -71,7 +71,10 @@ class RunningPodTests(unittest.TestCase):
                     'imageID': 'docker-pullable://' + IMAGE}]}})
 
     def test_running_pinned_images_pass(self):
-        self.assertEqual(v.verify_running_pods(self.deployments, self.replica_sets, self.pods, IMAGE)['result'], 'pass')
+        verified = v.verify_running_pods(self.deployments, self.replica_sets, self.pods, IMAGE)
+        self.assertEqual(verified['result'], 'pass')
+        self.assertIs(verified['running_pods_verified'], True)
+        self.assertNotIn('running_pods_verified', v.verify(self.deployments, IMAGE))
 
     def test_wrong_actual_image_fails_even_when_deployment_spec_matches(self):
         self.pods[0]['status']['containerStatuses'][0]['imageID'] = 'sha256:' + 'b' * 64

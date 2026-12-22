@@ -46,6 +46,9 @@ class PublicationTests(unittest.TestCase):
         if passed:
             attempts[-1]['evidence'] = {'candidate_sha': self.candidate, 'manifest_sha256': self.manifest_sha,
                 'agent_run_id': 'turn', 'challenge_sha256': 'e' * 64,
+                'agent_id': 'agent-123', 'namespace_id': 'namespace-123',
+                'runtime_image_id': 'sha256:' + 'a' * 64, 'runtime_pod_uid': 'PodUID123',
+                'runtime_sandbox_id': 'Sandbox123', 'runtime_namespace': 'openshell-0123456789abcdef-oce-tenant',
                 'controller_image': self.manifest['controller_image'], 'runtime_image': self.manifest['runtime_image'],
                 'openshell_version': self.manifest['openshell_version'], 'openshell_build': self.manifest['openshell_build']}
         return {'version': 1, 'owner': None, 'runs': {'run': {'state': 'publishing', 'sequence': 1,

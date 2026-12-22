@@ -58,6 +58,7 @@ jobs:
           python3 -I tests/test_oce_intake_probe.py
           python3 -I tests/test_oce_admit.py
           python3 -I tests/test_oce_verifier.py
+          python3 -I tests/test_oce_agent_runtime.py
           python3 -I tests/test_oce_verify_runner.py
           python3 -I tests/test_oce_verify_deployments.py
           python3 -I tests/test_oce_ref_store.py

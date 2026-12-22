@@ -156,7 +156,7 @@ def verify_running_pods(deployments, replica_sets, pods, expected_image, allowed
                 raise VerificationError('running pod count does not match deployment')
     except (KeyError, TypeError, AttributeError):
         raise VerificationError('workload response is invalid') from None
-    return {'result': 'pass', 'controller_image': expected_image}
+    return {'result': 'pass', 'controller_image': expected_image, 'running_pods_verified': True}
 
 
 def read_workloads(prefix, kubeconfig, resource, run=subprocess.run):

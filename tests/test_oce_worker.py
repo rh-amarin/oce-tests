@@ -122,6 +122,9 @@ class WorkerTests(unittest.TestCase):
     def proof(self, _repo, sha, manifest):
         return {'candidate_sha': sha, 'manifest_sha256': oce_manifest.identity(manifest),
                 'agent_run_id': 'turn', 'challenge_sha256': 'e' * 64,
+                'agent_id': 'agent-123', 'namespace_id': 'namespace-123',
+                'runtime_image_id': manifest['runtime_image'].rsplit('@', 1)[1], 'runtime_pod_uid': 'PodUID123',
+                'runtime_sandbox_id': 'Sandbox123', 'runtime_namespace': 'openshell-0123456789abcdef-oce-tenant',
                 'controller_image': manifest['controller_image'], 'runtime_image': manifest['runtime_image'],
                 'openshell_version': manifest['openshell_version'], 'openshell_build': manifest['openshell_build']}
 
