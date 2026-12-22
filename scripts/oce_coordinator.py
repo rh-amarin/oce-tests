@@ -128,6 +128,12 @@ def pin_manifest(state, run_id, worker_id, generation, manifest):
         identity = oce_manifest.identity(manifest)
     except oce_manifest.ManifestError as exc:
         raise CoordinationError('invalid immutable input manifest') from exc
+    gateway = run.get('test_gateway')
+    if gateway is not None and (gateway.get('state') != 'ready' or
+            gateway.get('id') != manifest['openshell_gateway_id'] or
+            gateway.get('version') != manifest['openshell_version'] or
+            gateway.get('build') != manifest['openshell_build']):
+        raise CoordinationError('manifest does not match the recorded test gateway')
     record = {'sha256': identity, 'inputs': copy.deepcopy(manifest)}
     if run.get('manifest') not in (None, record):
         raise CoordinationError('run inputs are already pinned')
@@ -162,6 +168,84 @@ def record_gateway(state, run_id, worker_id, generation, gateway_id):
     ):
         raise CoordinationError('gateway identity changed or needs reconciliation')
     value['gateway'] = {'state': 'ready', 'id': gateway_id}
+    return value
+
+
+def reserve_test_gateway(state, run_id, worker_id, generation, name):
+    """Reserve one disposable OCE runtime gateway before its creation."""
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    expected = 'oce-runtime-' + hashlib.sha256(run_id.encode()).hexdigest()[:16]
+    if (run['state'] != 'preparing' or run.get('interrupt') is not None or
+            name != expected or run.get('test_gateway') is not None):
+        raise CoordinationError('invalid test gateway reservation')
+    run['test_gateway'] = {'state': 'creating', 'name': name}
+    return value
+
+
+def record_test_gateway(state, run_id, worker_id, generation, gateway_id):
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    record = run.get('test_gateway') or {}
+    if (run['state'] != 'preparing' or record.get('state') != 'creating' or
+            not isinstance(gateway_id, str) or not re.fullmatch(r'[A-Za-z0-9]{10,64}', gateway_id) or
+            (value.get('gateway') or {}).get('id') == gateway_id):
+        raise CoordinationError('invalid test gateway identity')
+    record['id'] = gateway_id
+    record['state'] = 'provisioning'
+    return value
+
+
+def ready_test_gateway(state, run_id, worker_id, generation, gateway_id, version, build, namespace, cluster_id):
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    record = run.get('test_gateway') or {}
+    if (run['state'] != 'preparing' or record.get('state') != 'provisioning' or
+            record.get('id') != gateway_id or not isinstance(version, str) or not oce_manifest.SAFE_ID.fullmatch(version) or
+            not isinstance(build, str) or not oce_manifest.SAFE_ID.fullmatch(build) or
+            not isinstance(namespace, str) or not re.fullmatch(r'openshell-[0-9a-f]{16}', namespace) or
+            not isinstance(cluster_id, str) or not re.fullmatch(r'[A-Za-z0-9]{10,64}', cluster_id)):
+        raise CoordinationError('test gateway readiness is invalid')
+    record.update({'state': 'ready', 'version': version, 'build': build,
+                   'namespace': namespace, 'cluster_id': cluster_id})
+    return value
+
+
+def mark_test_gateway_deleting(state, run_id, worker_id, generation, gateway_id, namespace, cluster_id):
+    """Record deletion intent and immutable infrastructure identity first."""
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    record = run.get('test_gateway') or {}
+    if (run['state'] not in ('preparing', 'cleaning', 'cleanup_blocked') or
+            record.get('state') not in ('provisioning', 'ready') or record.get('id') != gateway_id or
+            not isinstance(namespace, str) or not re.fullmatch(r'openshell-[0-9a-f]{16}', namespace) or
+            not isinstance(cluster_id, str) or not re.fullmatch(r'[A-Za-z0-9]{10,64}', cluster_id) or
+            record.get('namespace', namespace) != namespace or record.get('cluster_id', cluster_id) != cluster_id):
+        raise CoordinationError('invalid test gateway deletion intent')
+    record.update({'state': 'deleting', 'namespace': namespace, 'cluster_id': cluster_id})
+    return value
+
+
+def record_test_gateway_delete_accepted(state, run_id, worker_id, generation, gateway_id):
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    record = run.get('test_gateway') or {}
+    if (run['state'] not in ('preparing', 'cleaning', 'cleanup_blocked') or
+            record.get('state') != 'deleting' or record.get('id') != gateway_id):
+        raise CoordinationError('gateway deletion was not reserved')
+    record['delete_accepted'] = True
+    return value
+
+
+def clear_test_gateway(state, run_id, worker_id, generation, gateway_id, confirmed_absent):
+    """Record independently verified gateway cleanup, never a delete request."""
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    record = run.get('test_gateway') or {}
+    if (confirmed_absent is not True or run['state'] not in ('preparing', 'cleaning', 'cleanup_blocked') or
+            record.get('state') not in ('provisioning', 'ready', 'deleting', 'removed') or record.get('id') != gateway_id):
+        raise CoordinationError('test gateway absence is not confirmed')
+    record['state'] = 'removed'
     return value
 
 
@@ -352,6 +436,10 @@ def cleanup(state, run_id, worker_id, generation, cleaned, retry=False):
         relay = run['attempts'][-1].get('relay')
         if relay is not None and relay.get('state') != 'removed':
             raise CoordinationError('inference relay needs reconciliation')
+    if cleaned and run.get('test_gateway') is not None:
+        expected = 'ready' if retry else 'removed'
+        if run['test_gateway'].get('state') != expected:
+            raise CoordinationError('test gateway needs reconciliation')
     if cleaned and isinstance(value.get('gateway'), dict) and value['gateway'].get('state') == 'creating':
         raise CoordinationError('uncertain gateway creation requires reconciliation')
     if not cleaned:

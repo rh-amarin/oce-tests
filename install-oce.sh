@@ -441,6 +441,11 @@ stage_render() {
   jq -n --arg cluster "$CLUSTER_NAME" --arg controller "$controller" --arg email "$ADMIN_EMAIL" \
     --arg hostname "$route_host" --argjson databaseCidrs "$database_cidrs" \
     --argjson apiCidrs "$api_cidrs" -f "$assets/values.jq" > "$RUN_DIR/values.base.json"
+  if sandbox; then
+    # Use Kubernetes' standard node label instead of mutating shared nodes.
+    jq '.controlPlane.nodeSelector = {"kubernetes.io/os":"linux"}' "$RUN_DIR/values.base.json" > "$RUN_DIR/values.nodes.json"
+    mv "$RUN_DIR/values.nodes.json" "$RUN_DIR/values.base.json"
+  fi
 
   # Patch for an EXTERNAL gateway reached over OIDC (see external-openshell-gateway.md).
   # Every patched field below is UNVERIFIED against a live run.
@@ -455,7 +460,9 @@ stage_render() {
     gw_ip="$(dig +short "x--y.$gw_host" | grep -E '^[0-9.]+$' | head -1)"
   fi
   [ -n "$gw_ip" ] || die "cannot resolve x--y.$gw_host"
-  jq --arg gwip "$gw_ip" --arg ep "$endpoint" --arg tok "$token_url" --arg cid "$client_id" --arg aud "$audience" --arg scope "$scope" '
+  local node_key=oce-role node_value=control
+  if sandbox; then node_key=kubernetes.io/os; node_value=linux; fi
+  jq --arg gwip "$gw_ip" --arg ep "$endpoint" --arg tok "$token_url" --arg cid "$client_id" --arg aud "$audience" --arg scope "$scope" --arg node_key "$node_key" --arg node_value "$node_value" '
       .backend[0].configuration |= (
         .endpoint = $ep
         | del(.rootCertificatePath)
@@ -465,8 +472,8 @@ stage_render() {
       | .drivers.compute.configuration.network.providerHarness =
           {namespace:"oce-system", podLabels:{"app.kubernetes.io/name":"openshell"},
            address:$gwip, port:443}
-      | .drivers.compute.configuration.runtime.nodeSelector = {"oce-role":"control"}
-      | .drivers.compute.configuration.runtime.gatewayNodeSelector = {"oce-role":"control"}
+      | .drivers.compute.configuration.runtime.nodeSelector = {($node_key):$node_value}
+      | .drivers.compute.configuration.runtime.gatewayNodeSelector = {($node_key):$node_value}
     ' "$RUN_DIR/installation.base.json" > "$RUN_DIR/installation.json"
   # Older OCE charts do not accept gatewayRouting.envoyImage: say so instead of failing the install.
   local envoy_value; envoy_value=$(jq -r '.envoy // ""' "$RUN_DIR/versions.json")
@@ -1406,7 +1413,7 @@ stage_uninstall() {
         k delete namespace "$t" --ignore-not-found --wait=false >/dev/null
       done
       # Shared pieces go only with the last install.
-      if [ "$(helm --kubeconfig "$KUBECONFIG" list -A -q 2>/dev/null | wc -l | tr -d ' ')" = 0 ]; then
+      if [ "${OCE_SAFE_CLEANUP:-}" != yes ] && [ "$(helm --kubeconfig "$KUBECONFIG" list -A -q 2>/dev/null | wc -l | tr -d ' ')" = 0 ]; then
         k -n envoy-gateway-system delete networkpolicy oce-dns-openshift --ignore-not-found >/dev/null 2>&1 || true
         for rb in $(k -n envoy-gateway-system get rolebinding -o name 2>/dev/null | grep 'nonroot-v2-' || true); do
           k -n envoy-gateway-system delete "$rb" --ignore-not-found >/dev/null

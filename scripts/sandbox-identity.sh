@@ -134,12 +134,11 @@ cmd_prepare() {
   say "admission guard (cluster-wide, idempotent)"
   apply < "$POLICY_DIR/oce-installer-guard.yaml"
   cmd_guard_ready
-  say "namespaces and node labels"
+  say "namespaces"
   local n
   for n in "$NS" "$DB_NS" "$BRIDGE_NS"; do
     k create namespace "$n" --dry-run=client -o yaml | k label --local -f - "oce-test-install=$P" -o yaml | apply
   done
-  for n in $(k get nodes -o name); do k label "$n" oce-role=control --overwrite >/dev/null; done
   say "SCC access (nonroot-v2) for the OCE, database, bridge and Envoy pods"
   k -n "$NS" create rolebinding oce-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
     --group="system:serviceaccounts:$NS" --dry-run=client -o yaml | apply

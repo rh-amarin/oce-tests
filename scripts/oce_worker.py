@@ -16,19 +16,34 @@ class WorkerError(RuntimeError):
 def run(store, run_id, worker_id, adapters):
     """Claim and process a queued run; uncertain cleanup retains ownership.
 
-    Adapters: authorized(grant), ensure_pr(grant), resolve(grant) ->
+    Adapters: authorized(grant), ensure_pr(grant),
+    resolve(grant, store, run_id, worker_id, generation) ->
     (manifest, trusted_repo), execute(repo, sha, manifest, execution_id) ->
     completed|failed|inconclusive, verify(repo, sha, manifest) -> pass proof,
     credential_begin(store, run_id, worker_id, generation, execution_id, manifest),
     credential_end(store, run_id, worker_id, generation, execution_id),
     relay_begin(store, run_id, worker_id, generation, execution_id),
     relay_end(store, run_id, worker_id, generation, execution_id),
-    cleanup(), repair(repo, sha, manifest) -> (repo, sha) or None, and
+    cleanup(), gateway_end(store, run_id, worker_id, generation),
+    repair(repo, sha, manifest) -> (repo, sha) or None, and
     publish(journal_state, run_id). Credential adapters must reserve and
     reconcile through the journal. All adapters must be protected runner code.
     """
     def tx(operation, *args):
         return journal.transact(store, operation, *args)[1]
+
+    def finalize_gateway(generation):
+        try:
+            _, current = store.read()
+            gateway = current['runs'][run_id].get('test_gateway')
+            if gateway is None or gateway.get('state') == 'removed':
+                return True
+            if adapters.gateway_end(store, run_id, worker_id, generation) is not True:
+                return False
+            _, confirmed = store.read()
+            return confirmed['runs'][run_id]['test_gateway']['state'] == 'removed'
+        except Exception:
+            return False
 
     def finish_or_cleanup(generation, execution_id, outcome, proof=None):
         try:
@@ -48,6 +63,7 @@ def run(store, run_id, worker_id, adapters):
                 adapters.relay_end(store, run_id, worker_id, generation, execution_id)
             except Exception:
                 pass
+            finalize_gateway(generation)
             raise
 
     def stop_after_cleanup(generation):
@@ -65,6 +81,7 @@ def run(store, run_id, worker_id, adapters):
             cleaned = adapters.cleanup() is True
         except Exception:
             cleaned = False
+        cleaned = finalize_gateway(generation) and cleaned
         state = tx(journal.cleanup, run_id, worker_id, generation, cleaned)
         return {'state': state['runs'][run_id]['state']}
 
@@ -80,10 +97,15 @@ def run(store, run_id, worker_id, adapters):
     if adapters.authorized(grant) is not True:
         return stop_after_cleanup(generation)
     try:
-        manifest, repo = adapters.resolve(grant)
+        manifest, repo = adapters.resolve(grant, store, run_id, worker_id, generation)
         oce_candidate._commit(repo, manifest['source_commit'])
+        _, current = store.read()
+        gateway = current['runs'][run_id].get('test_gateway') or {}
+        if (gateway.get('state') != 'ready' or gateway.get('id') != manifest['openshell_gateway_id'] or
+                gateway.get('version') != manifest['openshell_version'] or gateway.get('build') != manifest['openshell_build']):
+            raise WorkerError('test gateway is not durably recorded')
         state = tx(journal.pin_manifest, run_id, worker_id, generation, manifest)
-    except (ValueError, KeyError, TypeError, OSError):
+    except Exception:
         # A failed resolver cannot supply a compatible pair. Cleanup and publish
         # an inconclusive request-level result if that cleanup is confirmed.
         try:
@@ -98,6 +120,7 @@ def run(store, run_id, worker_id, adapters):
             cleaned = adapters.cleanup() is True
         except Exception:
             cleaned = False
+        cleaned = finalize_gateway(generation) and cleaned
         state = tx(journal.cleanup, run_id, worker_id, generation, cleaned)
         if not cleaned:
             return {'state': 'cleanup_blocked'}
@@ -177,6 +200,9 @@ def run(store, run_id, worker_id, adapters):
             tx(journal.cleanup, run_id, worker_id, generation, False)
             return {'state': 'cleanup_blocked'}
         if observation != 'fail' or ordinal == journal.MAX_ATTEMPTS:
+            if not finalize_gateway(generation):
+                tx(journal.cleanup, run_id, worker_id, generation, False)
+                return {'state': 'cleanup_blocked'}
             state = tx(journal.cleanup, run_id, worker_id, generation, True)
             if adapters.authorized(grant) is not True:
                 tx(journal.interrupt, run_id, 'revoked')
@@ -195,6 +221,9 @@ def run(store, run_id, worker_id, adapters):
             oce_candidate.validate_candidate(next_repo, manifest['source_commit'], next_sha)
         except Exception:
             state = tx(journal.abort_preparation, run_id, worker_id, generation)
+            if not finalize_gateway(generation):
+                tx(journal.cleanup, run_id, worker_id, generation, False)
+                return {'state': 'cleanup_blocked'}
             state = tx(journal.cleanup, run_id, worker_id, generation, True)
             if adapters.authorized(grant) is not True:
                 tx(journal.interrupt, run_id, 'revoked')

@@ -179,3 +179,14 @@ credential and relay journal records before executing and retains its lock on
 uncertain cleanup. OCE model configuration can target the validated relay host.
 The real upstream key, model turn, complete worker adapters and automatic merge
 have not yet been exercised end to end.
+
+The immutable resolver was exercised against the public latest OCE release and
+the observed version of the existing Fullsend gateway. It resolved matching
+controller/runtime source revisions and digest-pinned Envoy and PostgreSQL
+images. This was read-only and did not verify an OCE install. The worker now
+requires a separately recorded runtime gateway matching its manifest. Its
+cleanup adapter requires an accepted gateway deletion and a read-only,
+TLS-verified kubeconfig for the selected HyperShell spoke to confirm that the
+gateway and workspace namespaces are gone; that mapping has not been configured
+in GitHub Actions. Sandbox preparation no longer changes cluster node labels,
+and safe cleanup avoids removing shared Envoy resources or node labels.

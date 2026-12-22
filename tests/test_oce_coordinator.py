@@ -193,6 +193,27 @@ class CoordinationTests(unittest.TestCase):
         state = c.cleanup(state, 'one', 'worker-a', 1, True)
         self.assertIsNone(state['owner'])
 
+    def test_runtime_gateway_is_reserved_and_removed_before_publication(self):
+        state = c.claim(self.s, 'one', 'worker-a')
+        name = 'oce-runtime-' + hashlib.sha256(b'one').hexdigest()[:16]
+        state = c.reserve_test_gateway(state, 'one', 'worker-a', 1, name)
+        state = c.record_test_gateway(state, 'one', 'worker-a', 1, 'TestGateway12345')
+        state = c.ready_test_gateway(state, 'one', 'worker-a', 1, 'TestGateway12345', 'v1.2.3', 'build-1', 'openshell-0123456789abcdef', 'Cluster12345678')
+        state = c.abort_preparation(state, 'one', 'worker-a', 1)
+        with self.assertRaises(c.CoordinationError):
+            c.cleanup(state, 'one', 'worker-a', 1, True)
+        state = c.clear_test_gateway(state, 'one', 'worker-a', 1, 'TestGateway12345', True)
+        state = c.cleanup(state, 'one', 'worker-a', 1, True)
+        self.assertIsNone(state['owner'])
+
+    def test_unknown_runtime_gateway_creation_blocks_cleanup(self):
+        state = c.claim(self.s, 'one', 'worker-a')
+        name = 'oce-runtime-' + hashlib.sha256(b'one').hexdigest()[:16]
+        state = c.reserve_test_gateway(state, 'one', 'worker-a', 1, name)
+        state = c.abort_preparation(state, 'one', 'worker-a', 1)
+        with self.assertRaises(c.CoordinationError):
+            c.cleanup(state, 'one', 'worker-a', 1, True)
+
     def test_gateway_creation_is_reserved_once_and_uncertainty_blocks_release(self):
         self.s = c.claim(self.s, 'one', 'worker-a')
         self.s = c.pin_manifest(self.s, 'one', 'worker-a', 1, sample_manifest())

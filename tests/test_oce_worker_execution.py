@@ -39,6 +39,8 @@ class ExecutionAdapterTests(unittest.TestCase):
 
     git = WorkerTests.git
     proof = WorkerTests.proof
+    resolve_manifest = WorkerTests.resolve_manifest
+    end_gateway = WorkerTests.end_gateway
     begin_credential = WorkerTests.begin_credential
     end_credential = WorkerTests.end_credential
     begin_relay = WorkerTests.begin_relay

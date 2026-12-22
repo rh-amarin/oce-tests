@@ -57,7 +57,8 @@ class WorkerTests(unittest.TestCase):
         self.adapters = mock.Mock()
         self.adapters.authorized.return_value = True
         self.adapters.ensure_pr.return_value = {'number': 11, 'branch': 'oce-agent/issue-7'}
-        self.adapters.resolve.return_value = (self.manifest, str(self.repo))
+        self.adapters.resolve.side_effect = self.resolve_manifest
+        self.adapters.gateway_end.side_effect = self.end_gateway
         self.adapters.cleanup.return_value = True
         self.adapters.execute.return_value = 'completed'
         self.adapters.verify.side_effect = self.proof
@@ -65,6 +66,19 @@ class WorkerTests(unittest.TestCase):
         self.adapters.credential_end.side_effect = self.end_credential
         self.adapters.relay_begin.side_effect = self.begin_relay
         self.adapters.relay_end.side_effect = self.end_relay
+
+    def resolve_manifest(self, grant, store, run_id, worker_id, generation):
+        name = 'oce-runtime-' + hashlib.sha256(run_id.encode()).hexdigest()[:16]
+        c.transact(store, c.reserve_test_gateway, run_id, worker_id, generation, name)
+        c.transact(store, c.record_test_gateway, run_id, worker_id, generation, 'TestGateway12345')
+        c.transact(store, c.ready_test_gateway, run_id, worker_id, generation, 'TestGateway12345',
+                   self.manifest['openshell_version'], self.manifest['openshell_build'],
+                   'openshell-0123456789abcdef', 'Cluster12345678')
+        return self.manifest, str(self.repo)
+
+    def end_gateway(self, store, run_id, worker_id, generation):
+        c.transact(store, c.clear_test_gateway, run_id, worker_id, generation, 'TestGateway12345', True)
+        return True
 
     def begin_relay(self, store, run_id, worker_id, generation, execution_id):
         namespace = 'oce-relay-' + hashlib.sha256(execution_id.encode()).hexdigest()[:16]
@@ -198,6 +212,33 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual([x.name for x in directory.iterdir()], ['upstream'])
         self.assertNotIn('private-upstream-key', json.dumps(self.store.state))
         client.delete_namespace.assert_called_once()
+
+    def test_uncertain_runtime_gateway_cleanup_keeps_lock(self):
+        self.adapters.gateway_end.side_effect = RuntimeError('uncertain gateway deletion')
+        self.assertEqual(oce_worker.run(self.store, 'run', 'worker', self.adapters)['state'], 'cleanup_blocked')
+        self.assertIsNotNone(self.store.state['owner'])
+        self.adapters.publish.assert_not_called()
+
+    def test_resolution_failure_removes_recorded_gateway_before_publication(self):
+        def fail(grant, store, run_id, worker_id, generation):
+            name = 'oce-runtime-' + hashlib.sha256(run_id.encode()).hexdigest()[:16]
+            c.transact(store, c.reserve_test_gateway, run_id, worker_id, generation, name)
+            c.transact(store, c.record_test_gateway, run_id, worker_id, generation, 'TestGateway12345')
+            raise ValueError('resolution failed')
+        self.adapters.resolve.side_effect = fail
+        self.assertEqual(oce_worker.run(self.store, 'run', 'worker', self.adapters)['state'], 'publishing')
+        self.assertEqual(self.store.state['runs']['run']['test_gateway']['state'], 'removed')
+        self.adapters.publish.assert_called_once()
+
+    def test_unknown_gateway_creation_blocks_publication(self):
+        def fail(grant, store, run_id, worker_id, generation):
+            name = 'oce-runtime-' + hashlib.sha256(run_id.encode()).hexdigest()[:16]
+            c.transact(store, c.reserve_test_gateway, run_id, worker_id, generation, name)
+            raise ValueError('creation outcome unknown')
+        self.adapters.resolve.side_effect = fail
+        self.assertEqual(oce_worker.run(self.store, 'run', 'worker', self.adapters)['state'], 'cleanup_blocked')
+        self.assertIsNotNone(self.store.state['owner'])
+        self.adapters.publish.assert_not_called()
 
     def test_baseline_pass_publishes_only_after_cleanup(self):
         result = oce_worker.run(self.store, 'run', 'worker', self.adapters)

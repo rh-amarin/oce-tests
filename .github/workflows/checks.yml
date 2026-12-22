@@ -37,6 +37,7 @@ jobs:
           python3 -I tests/test_oce_ephemeral_identity.py
           python3 -I tests/test_oce_fixer_schema.py
           python3 -I tests/test_oce_manifest.py
+          python3 -I tests/test_oce_resolver.py
           python3 -I tests/test_oce_model_config.py
           python3 -I tests/test_oce_index.py
           python3 -I tests/test_oce_inference_proxy.py
@@ -61,6 +62,8 @@ jobs:
           python3 -I tests/test_oce_merge_gate.py
           python3 -I tests/test_oce_gate_controller.py
           python3 -I tests/test_oce_gateway.py
+          python3 -I tests/test_oce_test_gateway.py
+          python3 -I tests/test_oce_spoke_absence.py
           python3 -I tests/test_oce_pipeline.py
       - name: shellcheck
         run: shellcheck -S error scripts/*.sh scripts/hosted/*.sh .fullsend/scripts/*.sh install-oce.sh keycloak.sh tests/*.sh

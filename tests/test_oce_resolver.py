@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import oce_resolver as resolver
+
+
+class ResolverTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name).resolve()
+        env = os.environ.copy()
+        env.update({'GIT_AUTHOR_NAME': 'test', 'GIT_AUTHOR_EMAIL': 'test@invalid',
+                    'GIT_COMMITTER_NAME': 'test', 'GIT_COMMITTER_EMAIL': 'test@invalid'})
+        self.env = env
+        self.git('init', '-q')
+        (self.repo / '.fullsend/policies').mkdir(parents=True)
+        (self.repo / 'scripts').mkdir()
+        (self.repo / '.fullsend/policies/oce-install.yaml').write_text('protected policy\n')
+        (self.repo / 'scripts/sandbox-install.sh').write_text('protected scenario\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'base')
+        self.base = self.git('rev-parse', 'HEAD')
+        self.revision = 'a' * 40
+        self.registry = mock.Mock()
+        self.registry.chart_envoy.return_value = 'envoyproxy/envoy@sha256:' + 'b' * 64
+        def inspect(ref):
+            if ref.startswith('ghcr.io/openclaw/'):
+                return {'Digest': 'sha256:' + ('c' if 'controller' in ref else 'd') * 64,
+                        'Labels': {'org.opencontainers.image.revision': self.revision}}
+            if ref.startswith('docker.io/envoyproxy/'):
+                return {'Digest': 'sha256:' + 'b' * 64}
+            if ref == 'docker.io/library/postgres:18':
+                return {'Digest': 'sha256:' + 'e' * 64}
+            raise AssertionError('unexpected image reference')
+        self.registry.inspect.side_effect = inspect
+        self.gateway = {'id': 'gateway-1', 'version': 'v1.2.3', 'build': 'build-1', 'ready': True}
+
+    def git(self, *args):
+        return subprocess.check_output(['git', *args], cwd=self.repo, env=self.env).decode().strip()
+
+    def test_pins_matching_images_and_protected_git_inputs(self):
+        (self.repo / '.fullsend/policies/oce-install.yaml').write_text('untrusted working tree')
+        result = resolver.resolve(str(self.repo), self.base, 'latest', self.gateway, self.registry)
+        self.assertEqual(result['oce_revision'], self.revision)
+        self.assertEqual(result['policy_sha256'], hashlib.sha256(b'protected policy\n').hexdigest())
+        self.assertEqual(result['envoy_image'], 'docker.io/envoyproxy/envoy@sha256:' + 'b' * 64)
+        self.assertIn('@sha256:', result['postgres_image'])
+
+    def test_mismatched_image_revisions_and_unpinned_envoy_fail_closed(self):
+        original = self.registry.inspect.side_effect
+        def mismatch(ref):
+            value = original(ref)
+            if 'enterprise-runtime' in ref:
+                value['Labels']['org.opencontainers.image.revision'] = 'f' * 40
+            return value
+        self.registry.inspect.side_effect = mismatch
+        with self.assertRaises(resolver.ResolverError):
+            resolver.resolve(str(self.repo), self.base, 'latest', self.gateway, self.registry)
+        self.registry.inspect.side_effect = original
+        self.registry.chart_envoy.return_value = 'envoyproxy/envoy:latest'
+        with self.assertRaises(resolver.ResolverError):
+            resolver.resolve(str(self.repo), self.base, 'latest', self.gateway, self.registry)
+
+    def test_unready_gateway_and_invalid_channel_are_rejected(self):
+        with self.assertRaises(resolver.ResolverError):
+            resolver.resolve(str(self.repo), self.base, 'latest;command', self.gateway, self.registry)
+        with self.assertRaises(resolver.ResolverError):
+            resolver.resolve(str(self.repo), self.base, 'latest', {**self.gateway, 'ready': False}, self.registry)
+
+
+if __name__ == '__main__':
+    unittest.main()
