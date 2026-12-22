@@ -103,6 +103,13 @@ class ResolverTests(unittest.TestCase):
             bridge.resolve(grant, store, 'run', 'stale-worker', 1)
         with self.assertRaises(resolver.ResolverError):
             bridge.resolve({**grant, 'request': {'oce_channel': 'other'}}, store, 'run', 'worker', 1)
+        oce_coordinator.transact(store, oce_coordinator.reserve_test_gateway, 'run', 'worker', 1,
+                                 'oce-runtime-' + hashlib.sha256(b'run').hexdigest()[:16])
+        with self.assertRaises(resolver.ResolverError):
+            bridge.resolve(grant, store, 'run', 'worker', 1)
+        oce_coordinator.transact(store, oce_coordinator.interrupt, 'run', 'cancelled')
+        with self.assertRaises(resolver.ResolverError):
+            bridge.resolve(grant, store, 'run', 'worker', 1)
         gateway.begin.assert_not_called()
 
     def test_mismatched_image_revisions_and_unpinned_envoy_fail_closed(self):

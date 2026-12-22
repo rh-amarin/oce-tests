@@ -102,6 +102,7 @@ class WorkerResolution:
             request = grant['request']
             if (state.get('owner') != {'run_id': run_id, 'worker_id': worker_id, 'generation': generation} or
                     run.get('grant') != grant or run.get('state') != 'preparing' or
+                    run.get('interrupt') is not None or run.get('test_gateway') is not None or
                     not isinstance(request, dict) or set(request) != {'oce_channel'} or
                     not isinstance(request['oce_channel'], str) or not CHANNEL.fullmatch(request['oce_channel'])):
                 raise ValueError
