@@ -6,6 +6,7 @@ perform GitHub authorization, dispatch tests, provide a credential broker, or
 fence an external worker; the caller must enforce those separately.
 """
 import copy
+import re
 
 import oce_manifest
 
@@ -186,6 +187,54 @@ def reserve_attempt(state, run_id, worker_id, generation, execution_id, candidat
     return value
 
 
+def reserve_credential(state, run_id, worker_id, generation, execution_id, gateway_id, name):
+    """Record one ephemeral gateway credential intent before creation."""
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if (run['state'] != 'testing' or run.get('interrupt') is not None or not run['attempts'] or
+            run['attempts'][-1]['execution_id'] != execution_id or
+            not isinstance(gateway_id, str) or not re.fullmatch(r'[A-Za-z0-9]{10,64}', gateway_id) or
+            not isinstance(name, str) or not re.fullmatch(r'oce-attempt-[a-z0-9-]{1,60}', name)):
+        raise CoordinationError('invalid credential reservation')
+    if (run['manifest']['inputs']['openshell_gateway_id'] != gateway_id or
+            (value.get('gateway') or {}).get('id') == gateway_id):
+        raise CoordinationError('credential is not scoped to the test gateway')
+    attempt = run['attempts'][-1]
+    if attempt.get('credential') is not None:
+        raise CoordinationError('credential intent already exists')
+    attempt['credential'] = {'state': 'creating', 'gateway_id': gateway_id, 'name': name}
+    return value
+
+
+def record_credential(state, run_id, worker_id, generation, execution_id, account_id):
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if (run['state'] != 'testing' or not run['attempts'] or
+            run['attempts'][-1]['execution_id'] != execution_id or
+            not isinstance(account_id, str) or not re.fullmatch(r'[A-Za-z0-9]{10,64}', account_id)):
+        raise CoordinationError('invalid credential identity')
+    credential = run['attempts'][-1].get('credential') or {}
+    if credential.get('state') != 'creating':
+        raise CoordinationError('credential creation was not reserved')
+    credential['state'] = 'active'
+    credential['account_id'] = account_id
+    return value
+
+
+def clear_credential(state, run_id, worker_id, generation, execution_id, confirmed_absent):
+    """Record trusted confirmation that a revoked/uncertain credential is absent."""
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if (confirmed_absent is not True or run['state'] not in ('testing', 'cleaning', 'cleanup_blocked') or
+            not run['attempts'] or run['attempts'][-1]['execution_id'] != execution_id):
+        raise CoordinationError('credential absence is not confirmed')
+    credential = run['attempts'][-1].get('credential') or {}
+    if credential.get('state') not in ('creating', 'active', 'revoked'):
+        raise CoordinationError('credential was not reserved')
+    credential['state'] = 'revoked'
+    return value
+
+
 def abort_preparation(state, run_id, worker_id, generation):
     value = _state(state)
     run = _owned(value, run_id, worker_id, generation)
@@ -236,6 +285,10 @@ def cleanup(state, run_id, worker_id, generation, cleaned, retry=False):
     run = _owned(value, run_id, worker_id, generation)
     if run['state'] not in ('cleaning', 'cleanup_blocked') or not isinstance(cleaned, bool):
         raise CoordinationError('cleanup cannot be recorded')
+    if cleaned and run['attempts']:
+        credential = run['attempts'][-1].get('credential')
+        if credential is not None and credential.get('state') != 'revoked':
+            raise CoordinationError('ephemeral credential needs reconciliation')
     if cleaned and isinstance(value.get('gateway'), dict) and value['gateway'].get('state') == 'creating':
         raise CoordinationError('uncertain gateway creation requires reconciliation')
     if not cleaned:

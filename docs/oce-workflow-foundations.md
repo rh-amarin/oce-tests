@@ -155,3 +155,12 @@ backend certificate and uses an OpenShift re-encrypt Route. An isolated live
 cluster probe verified the router-to-backend TLS path and its temporary
 namespace was deleted. This does not resolve the remaining risk from the
 long-lived gateway credential or prove the complete OCE installation.
+
+`oce_ephemeral_identity.py` reserves a credential intent in the journal before
+creating a two-hour `openshell-user` account on the separately pinned test
+gateway. Cleanup cannot release the owner until revocation is confirmed; an
+unknown result requires reconciliation. A live probe created, validated,
+revoked and confirmed absence of such an account on a disposable gateway,
+then deleted that gateway. The helper is not yet wired into the production
+worker or its GitHub Actions credential setup. Other long-lived credentials
+must still be isolated from candidate-influenced cluster configuration.

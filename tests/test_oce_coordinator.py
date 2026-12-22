@@ -140,6 +140,38 @@ class CoordinationTests(unittest.TestCase):
         with self.assertRaises(c.CoordinationError):
             c.cleanup(self.s, 'one', 'worker-a', 1, True)
 
+    def test_ephemeral_credential_must_be_revoked_before_releasing_lock(self):
+        state = c.claim(self.s, 'one', 'worker-a')
+        manifest = sample_manifest()
+        manifest['openshell_gateway_id'] = 'TestGateway12345'
+        state = c.pin_manifest(state, 'one', 'worker-a', 1, manifest)
+        state = c.record_gateway(state, 'one', 'worker-a', 1, 'SharedGateway123')
+        state = c.reserve_attempt(state, 'one', 'worker-a', 1, 'exec', 'sha')
+        with self.assertRaises(c.CoordinationError):
+            c.reserve_credential(state, 'one', 'worker-a', 1, 'exec', 'SharedGateway123', 'oce-attempt-one')
+        state = c.reserve_credential(state, 'one', 'worker-a', 1, 'exec', 'TestGateway12345', 'oce-attempt-one')
+        state = c.record_credential(state, 'one', 'worker-a', 1, 'exec', 'Account12345678')
+        state = c.finish_attempt(state, 'one', 'worker-a', 1, 'exec', 'inconclusive')
+        with self.assertRaises(c.CoordinationError):
+            c.cleanup(state, 'one', 'worker-a', 1, True)
+        state = c.clear_credential(state, 'one', 'worker-a', 1, 'exec', True)
+        state = c.cleanup(state, 'one', 'worker-a', 1, True)
+        self.assertIsNone(state['owner'])
+        self.assertEqual(state['runs']['one']['attempts'][0]['credential']['state'], 'revoked')
+
+    def test_unknown_credential_creation_keeps_lock_until_reconciled(self):
+        state = c.claim(self.s, 'one', 'worker-a')
+        manifest = sample_manifest()
+        manifest['openshell_gateway_id'] = 'TestGateway12345'
+        state = c.pin_manifest(state, 'one', 'worker-a', 1, manifest)
+        state = c.reserve_attempt(state, 'one', 'worker-a', 1, 'exec', 'sha')
+        state = c.reserve_credential(state, 'one', 'worker-a', 1, 'exec', 'TestGateway12345', 'oce-attempt-one')
+        state = c.finish_attempt(state, 'one', 'worker-a', 1, 'exec', 'inconclusive')
+        with self.assertRaises(c.CoordinationError):
+            c.cleanup(state, 'one', 'worker-a', 1, True)
+        with self.assertRaises(c.CoordinationError):
+            c.clear_credential(state, 'one', 'worker-a', 1, 'exec', False)
+
     def test_gateway_creation_is_reserved_once_and_uncertainty_blocks_release(self):
         self.s = c.claim(self.s, 'one', 'worker-a')
         self.s = c.pin_manifest(self.s, 'one', 'worker-a', 1, sample_manifest())
