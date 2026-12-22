@@ -63,7 +63,9 @@ def render(record, *, issue, authenticated, proposal=None, proposal_authenticate
                 proposal.get('base_sha') != record.get('base_commit') or
                 not isinstance(proposal.get('candidate_sha'), str) or not SHA.fullmatch(proposal['candidate_sha']) or
                 proposal.get('candidate_sha') == proposal.get('base_sha') or
-                proposal.get('branch') != 'oce-proposal/issue-' + str(issue) + '-grant-' + grant):
+                type(record.get('attempts')) is not int or not 2 <= record['attempts'] <= 3 or
+                proposal.get('branch') != ('oce-candidate/issue-' + str(issue) + '-grant-' + grant +
+                                           '-attempt-' + str(record['attempts']))):
             raise ReportError('proposed fix is not authenticated')
         lines += [f'- [Proposed installer fix](https://github.com/{REPOSITORY}/commit/{proposal["candidate_sha"]}) '
                   f'(last attempt: {proposal["status"]}; not verified)']

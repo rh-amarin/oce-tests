@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 """Select an unsuccessful installer proposal for an issue report.
 
-The caller authenticates the journal and grant, records publication intent,
-and protects the proposal ref. This module never posts an issue or merges a PR.
+The caller authenticates the journal and grant, protects candidate refs, and
+reads the selected ref from GitHub. This module does not push, post or merge.
 """
 import os
 import re
-import subprocess
 
 import oce_candidate
 import oce_manifest
-import redact
 
 RUN = re.compile(r'^issue-([1-9][0-9]*)-grant-([1-9][0-9]*)$')
 
@@ -55,9 +53,13 @@ def select(repo, journal, run_id):
         if candidate == base:
             return None
         oce_candidate.validate_candidate(repo, base, candidate)
+        ordinal = len(attempts)
+        branch = 'oce-candidate/issue-' + str(issue) + '-grant-' + match.group(2) + '-attempt-' + str(ordinal)
+        recorded = (run.get('candidates') or {}).get(str(ordinal))
+        if recorded != {'state': 'ready', 'ordinal': ordinal, 'branch': branch, 'candidate_sha': candidate}:
+            raise ValueError
         return {'run_id': run_id, 'issue': issue, 'base_sha': base, 'candidate_sha': candidate,
-                'status': attempts[-1]['status'],
-                'branch': 'oce-proposal/issue-' + str(issue) + '-grant-' + match.group(2)}
+                'status': attempts[-1]['status'], 'branch': branch}
     except (KeyError, TypeError, ValueError, oce_candidate.CandidateError, oce_manifest.ManifestError):
         raise ProposalError('proposal could not be authenticated') from None
 
@@ -66,7 +68,8 @@ def confirm(proposal, branch_head, *, journal):
     """Bind a validated proposal to the journal and a fresh GitHub ref read."""
     try:
         run = journal['runs'][proposal['run_id']]
-        record = run['proposal']
+        ordinal = len(run['attempts'])
+        record = run['candidates'][str(ordinal)]
         match = RUN.fullmatch(proposal['run_id'])
         if (not match or journal.get('version') != 1 or
                 run.get('state') not in ('publishing', 'awaiting_merge', 'finalizing', 'complete') or
@@ -78,63 +81,9 @@ def confirm(proposal, branch_head, *, journal):
                 run['attempts'][-1]['status'] != proposal['status'] or
                 set(proposal) != {'run_id', 'issue', 'base_sha', 'candidate_sha', 'status', 'branch'} or
                 not isinstance(branch_head, str) or branch_head != proposal['candidate_sha'] or
-                record != {'state': 'published', 'branch': proposal['branch'],
-                           'candidate_sha': proposal['candidate_sha'], 'base_sha': proposal['base_sha'],
-                           'status': proposal['status']}):
+                record != {'state': 'ready', 'ordinal': ordinal, 'branch': proposal['branch'],
+                           'candidate_sha': proposal['candidate_sha']}):
             raise ValueError
         return dict(proposal)
     except (KeyError, IndexError, AttributeError, TypeError, ValueError):
         raise ProposalError('proposal branch is not confirmed') from None
-
-
-def _remote(repo, env, args, *, collect, timeout):
-    return subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', '-C', repo, *args], env=env,
-                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if collect else subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL, timeout=timeout, check=False)
-
-
-def push(repo, journal, run_id, *, askpass, authenticated, authorized):
-    """Create the reserved same-repository ref and confirm its exact remote head.
-
-    Push rejection or timeout is reconciled by reading the ref. A different or
-    unreadable head is never overwritten and requires later reconciliation.
-    """
-    if authenticated is not True or authorized is not True or not isinstance(askpass, str) or not os.path.isabs(askpass):
-        raise ProposalError('protected publication authority is required')
-    proposal = select(repo, journal, run_id)
-    try:
-        record = journal['runs'][run_id]['proposal']
-        if proposal is None or record != {'state': 'creating', 'branch': proposal['branch'],
-                                          'candidate_sha': proposal['candidate_sha'], 'base_sha': proposal['base_sha'],
-                                          'status': proposal['status']}:
-            raise ValueError
-        raw = oce_candidate._git(repo, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
-                                 '--unified=0', proposal['base_sha'], proposal['candidate_sha'], '--', 'install-oce.sh').stdout
-        if len(raw) > 120_000:
-            raise ValueError
-        added = '\n'.join(line[1:] for line in raw.decode('utf-8').splitlines()
-                          if line.startswith('+') and not line.startswith('+++'))
-        if any(regex.sub(replacement, added) != added for regex, replacement in redact.PATTERNS + redact.WEAK):
-            raise ValueError
-    except (KeyError, TypeError, UnicodeError, ValueError, oce_candidate.CandidateError):
-        raise ProposalError('proposal is not safe to publish') from None
-    remote = 'https://github.com/rh-amarin/oce-tests.git'
-    ref = 'refs/heads/' + proposal['branch']
-    env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
-    env.update({'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_NO_REPLACE_OBJECTS': '1',
-                'GIT_TERMINAL_PROMPT': '0', 'GIT_ASKPASS': askpass})
-    try:
-        try:
-            _remote(repo, env, ['push', '--quiet', '--force-with-lease=' + ref + ':',
-                                remote, proposal['candidate_sha'] + ':' + ref], collect=False, timeout=120)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        result = _remote(repo, env, ['ls-remote', '--refs', remote, ref], collect=True, timeout=60)
-        if result.returncode or len(result.stdout) > 1000:
-            raise ValueError
-        rows = result.stdout.decode('ascii').splitlines()
-        if rows != [proposal['candidate_sha'] + '\t' + ref]:
-            raise ValueError
-        return proposal
-    except (OSError, UnicodeError, ValueError, subprocess.TimeoutExpired):
-        raise ProposalError('proposal push requires reconciliation') from None

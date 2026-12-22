@@ -33,7 +33,7 @@ class ReportTests(unittest.TestCase):
     def test_failed_proposal_requires_confirmed_same_issue_and_base(self):
         record = {**self.record, 'outcome': 'fail', 'base_commit': 'b' * 40}
         proposal = {'run_id': record['run_id'], 'issue': 7, 'base_sha': 'b' * 40,
-                    'candidate_sha': 'd' * 40, 'status': 'fail', 'branch': 'oce-proposal/issue-7-grant-20'}
+                    'candidate_sha': 'd' * 40, 'status': 'fail', 'branch': 'oce-candidate/issue-7-grant-20-attempt-2'}
         result = oce_report.render(record, issue=7, authenticated=True, proposal=proposal, proposal_authenticated=True)
         self.assertIn('Proposed installer fix', result)
         self.assertIn('https://github.com/rh-amarin/oce-tests/commit/' + 'd' * 40, result)

@@ -12,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import oce_candidate_refs as refs
 import oce_coordinator as c
-import oce_proposal
 from test_oce_manifest import sample
 from test_oce_worker import Store
 
@@ -53,14 +52,14 @@ class CandidateRefTests(unittest.TestCase):
         return subprocess.check_output(['git', *args], cwd=self.repo, env=self.env).decode().strip()
 
     def local_remote(self):
-        original = oce_proposal._remote
+        original = refs._remote
         def local(repo, env, args, *, collect, timeout):
             args = [str(self.remote) if value == refs.REMOTE else value for value in args]
             return original(repo, env, args, collect=collect, timeout=timeout)
         return local
 
     def test_candidate_is_durable_before_the_next_attempt(self):
-        with mock.patch('oce_proposal._remote', side_effect=self.local_remote()):
+        with mock.patch('oce_candidate_refs._remote', side_effect=self.local_remote()):
             self.assertTrue(self.adapter.persist(self.store, 'run', 'worker', 1, str(self.repo), self.sha, self.manifest))
         record = self.store.state['runs']['run']['candidates']['2']
         self.assertEqual(record['state'], 'ready')
@@ -69,30 +68,40 @@ class CandidateRefTests(unittest.TestCase):
         c.transact(self.store, c.reserve_attempt, 'run', 'worker', 1, 'exec-2', self.sha)
         self.assertEqual(self.store.state['runs']['run']['attempts'][-1]['candidate_sha'], self.sha)
 
+    def test_existing_candidate_ref_is_never_overwritten(self):
+        ref = 'refs/heads/oce-candidate/issue-7-grant-8-attempt-2'
+        self.git('push', '-q', str(self.remote), self.base + ':' + ref)
+        with mock.patch('oce_candidate_refs._remote', side_effect=self.local_remote()):
+            with self.assertRaises(refs.CandidateRefError):
+                self.adapter.persist(self.store, 'run', 'worker', 1, str(self.repo), self.sha, self.manifest)
+        head = subprocess.check_output(['git', '--git-dir', str(self.remote), 'rev-parse', ref]).decode().strip()
+        self.assertEqual(head, self.base)
+        self.assertEqual(self.store.state['runs']['run']['candidates']['2']['state'], 'creating')
+
     def test_unknown_push_retains_lock_and_is_not_blindly_retried(self):
-        with mock.patch('oce_proposal._remote', side_effect=[subprocess.TimeoutExpired('git', 1),
+        with mock.patch('oce_candidate_refs._remote', side_effect=[subprocess.TimeoutExpired('git', 1),
                         SimpleNamespace(returncode=0, stdout=b'')]):
             with self.assertRaises(refs.CandidateRefError):
                 self.adapter.persist(self.store, 'run', 'worker', 1, str(self.repo), self.sha, self.manifest)
         record = self.store.state['runs']['run']['candidates']['2']
         self.assertEqual(record['state'], 'creating')
-        with mock.patch('oce_proposal._remote') as remote:
+        with mock.patch('oce_candidate_refs._remote') as remote:
             with self.assertRaises(refs.CandidateRefError):
                 self.adapter.persist(self.store, 'run', 'worker', 1, str(self.repo), self.sha, self.manifest)
             remote.assert_not_called()
         c.transact(self.store, c.interrupt, 'run', 'revoked')
-        with mock.patch('oce_proposal._remote', return_value=SimpleNamespace(returncode=0, stdout=b'')):
+        with mock.patch('oce_candidate_refs._remote', return_value=SimpleNamespace(returncode=0, stdout=b'')):
             with self.assertRaises(refs.CandidateRefError):
                 self.adapter.reconcile(self.store, 'run', 'worker', 1, str(self.repo), 2)
         self.assertEqual(self.store.state['runs']['run']['candidates']['2']['state'], 'creating')
         self.assertIsNotNone(self.store.state['owner'])
         head = (self.sha + '\trefs/heads/' + record['branch'] + '\n').encode()
-        with mock.patch('oce_proposal._remote', return_value=SimpleNamespace(returncode=0, stdout=head)):
+        with mock.patch('oce_candidate_refs._remote', return_value=SimpleNamespace(returncode=0, stdout=head)):
             self.assertFalse(self.adapter.reconcile(self.store, 'run', 'worker', 1, str(self.repo), 2))
         self.assertEqual(self.store.state['runs']['run']['candidates']['2']['state'], 'abandoned')
 
     def test_wrong_owner_or_secret_shaped_patch_never_pushes(self):
-        with mock.patch('oce_proposal._remote') as remote:
+        with mock.patch('oce_candidate_refs._remote') as remote:
             with self.assertRaises(refs.CandidateRefError):
                 self.adapter.persist(self.store, 'run', 'stale', 1, str(self.repo), self.sha, self.manifest)
             remote.assert_not_called()
@@ -100,7 +109,7 @@ class CandidateRefTests(unittest.TestCase):
         self.git('add', '.')
         self.git('commit', '-qm', 'unsafe')
         unsafe = self.git('rev-parse', 'HEAD')
-        with mock.patch('oce_proposal._remote') as remote:
+        with mock.patch('oce_candidate_refs._remote') as remote:
             with self.assertRaises(refs.CandidateRefError):
                 self.adapter.persist(self.store, 'run', 'worker', 1, str(self.repo), unsafe, self.manifest)
             remote.assert_not_called()

@@ -11,7 +11,6 @@ import subprocess
 import oce_candidate
 import oce_coordinator as journal
 import oce_manifest
-import oce_proposal
 import redact
 
 REMOTE = 'https://github.com/rh-amarin/oce-tests.git'
@@ -19,6 +18,12 @@ REMOTE = 'https://github.com/rh-amarin/oce-tests.git'
 
 class CandidateRefError(ValueError):
     pass
+
+
+def _remote(repo, env, args, *, collect, timeout):
+    return subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', '-C', repo, *args], env=env,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if collect else subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, timeout=timeout, check=False)
 
 
 class CandidateRefs:
@@ -36,7 +41,7 @@ class CandidateRefs:
     @staticmethod
     def _read_ref(repo, env, ref):
         try:
-            result = oce_proposal._remote(repo, env, ['ls-remote', '--refs', REMOTE, ref], collect=True, timeout=60)
+            result = _remote(repo, env, ['ls-remote', '--refs', REMOTE, ref], collect=True, timeout=60)
             if result.returncode or len(result.stdout) > 1000:
                 raise ValueError
             rows = result.stdout.decode('ascii').splitlines()
@@ -77,7 +82,7 @@ class CandidateRefs:
             record = state['runs'][run_id]['candidates'][str(ordinal)]
             ref, env = 'refs/heads/' + record['branch'], self._environment()
             try:
-                oce_proposal._remote(repo, env, ['push', '--quiet', '--force-with-lease=' + ref + ':',
+                _remote(repo, env, ['push', '--quiet', '--force-with-lease=' + ref + ':',
                                                 REMOTE, sha + ':' + ref], collect=False, timeout=120)
             except (OSError, subprocess.TimeoutExpired):
                 pass
