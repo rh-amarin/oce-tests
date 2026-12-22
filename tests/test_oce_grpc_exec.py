@@ -47,6 +47,16 @@ print(json.dumps({"exit": {"exitCode": 3}}))
             with self.assertRaises(stream.ExecStreamError):
                 client.exec('oce-tests', 'oce-attempt-123', '/sandbox/oce-workspace', {}, ['/bin/true'])
 
+    def test_oversized_stream_is_aborted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / 'grpcurl'
+            binary.write_text('#!/usr/bin/env python3\nimport sys\nsys.stdin.read()\nsys.stdout.write("x" * 2100000)\n')
+            binary.chmod(0o700)
+            client = stream.GrpcExec('test-gateway', 'https://gateway.example.test',
+                                     lambda: 'temporary-token', binary=str(binary), timeout=5)
+            with self.assertRaises(stream.ExecStreamError):
+                client.exec('test-gateway', 'oce-attempt-123', '/sandbox/oce-workspace', {}, ['/bin/true'])
+
     def test_invalid_or_untrusted_endpoints_are_rejected(self):
         for endpoint in ('http://gateway.example.test', 'https://user:pass@gateway.example.test',
                          'https://gateway.example.test/path'):
