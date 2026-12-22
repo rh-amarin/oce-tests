@@ -253,6 +253,61 @@ def cleanup(state, run_id, worker_id, generation, cleaned, retry=False):
     return value
 
 
+def record_publication(state, run_id, pr_number, result_sha):
+    """Record an authenticated PR head after its conditional branch update.
+
+    Callers must reconcile an uncertain push before this transition. The
+    journal alone does not authenticate the branch or grant merge authority.
+    """
+    value = _state(state)
+    run = value['runs'].get(run_id)
+    if not isinstance(run, dict) or type(pr_number) is not int or pr_number < 1:
+        raise CoordinationError('invalid publication identity')
+    if not isinstance(result_sha, str) or not oce_manifest.SHA.fullmatch(result_sha):
+        raise CoordinationError('invalid publication commit')
+    record = {'pr_number': pr_number, 'result_sha': result_sha}
+    if run.get('state') == 'awaiting_merge' and run.get('publication') == record and run.get('interrupt') is None:
+        return value
+    if (run.get('state') != 'publishing' or run.get('interrupt') is not None or
+        (run.get('pr') or {}).get('number') != pr_number or
+        (value.get('owner') or {}).get('run_id') == run_id):
+        raise CoordinationError('run is not ready for publication')
+    run['publication'] = record
+    run['state'] = 'awaiting_merge'
+    return value
+
+
+def record_merge(state, run_id, pr_number, result_sha, merge_sha):
+    """Record a merge observed from the trusted GitHub API, not an intent."""
+    value = _state(state)
+    run = value['runs'].get(run_id)
+    if not isinstance(run, dict) or not isinstance(merge_sha, str) or not oce_manifest.SHA.fullmatch(merge_sha):
+        raise CoordinationError('invalid merge observation')
+    record = {'pr_number': pr_number, 'result_sha': result_sha}
+    if run.get('state') == 'finalizing' and run.get('publication') == record and run.get('merge_sha') == merge_sha:
+        return value
+    if run.get('state') != 'awaiting_merge' or run.get('interrupt') is not None or run.get('publication') != record:
+        raise CoordinationError('merge observation does not match the publication')
+    run['merge_sha'] = merge_sha
+    run['state'] = 'finalizing'
+    return value
+
+
+def complete(state, run_id, report_id):
+    """Record a reconciled issue report created by the trusted reporter."""
+    value = _state(state)
+    run = value['runs'].get(run_id)
+    if not isinstance(run, dict) or type(report_id) is not int or report_id < 1:
+        raise CoordinationError('invalid report identity')
+    if run.get('state') == 'complete' and run.get('report_id') == report_id:
+        return value
+    if run.get('state') != 'finalizing':
+        raise CoordinationError('run is not finalizing')
+    run['report_id'] = report_id
+    run['state'] = 'complete'
+    return value
+
+
 def transact(store, operation, *args, **kwargs):
     """Apply one pure transition using the store's compare-and-swap.
 

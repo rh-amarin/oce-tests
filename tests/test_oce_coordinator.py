@@ -79,6 +79,33 @@ class CoordinationTests(unittest.TestCase):
         with self.assertRaises(c.CoordinationError):
             c.record_pr(state, 'one', 'worker-a', 1, 21, 'other')
 
+    def test_publication_merge_and_report_are_ordered_and_idempotent(self):
+        state = c.claim(self.s, 'one', 'worker-a')
+        state = c.record_pr(state, 'one', 'worker-a', 1, 21, 'oce-agent/issue-1')
+        with self.assertRaises(c.CoordinationError):
+            c.record_publication(state, 'one', 21, 'a' * 40)
+        state = c.abort_preparation(state, 'one', 'worker-a', 1)
+        state = c.cleanup(state, 'one', 'worker-a', 1, True)
+        state = c.record_publication(state, 'one', 21, 'a' * 40)
+        self.assertEqual(c.record_publication(state, 'one', 21, 'a' * 40), state)
+        with self.assertRaises(c.CoordinationError):
+            c.record_merge(state, 'one', 21, 'b' * 40, 'c' * 40)
+        state = c.record_merge(state, 'one', 21, 'a' * 40, 'c' * 40)
+        self.assertEqual(c.record_merge(state, 'one', 21, 'a' * 40, 'c' * 40), state)
+        state = c.complete(state, 'one', 123)
+        self.assertEqual(c.complete(state, 'one', 123), state)
+        self.assertEqual(state['runs']['one']['state'], 'complete')
+
+    def test_revocation_blocks_publication_and_merge_observation(self):
+        state = c.claim(self.s, 'one', 'worker-a')
+        state = c.record_pr(state, 'one', 'worker-a', 1, 21, 'oce-agent/issue-1')
+        state = c.abort_preparation(state, 'one', 'worker-a', 1)
+        state = c.cleanup(state, 'one', 'worker-a', 1, True)
+        state = c.record_publication(state, 'one', 21, 'a' * 40)
+        state = c.interrupt(state, 'one', 'revoked')
+        with self.assertRaises(c.CoordinationError):
+            c.record_merge(state, 'one', 21, 'a' * 40, 'c' * 40)
+
     def test_manifest_is_required_and_cannot_change(self):
         state = c.claim(self.s, 'one', 'worker-a')
         with self.assertRaises(c.CoordinationError):
