@@ -9,6 +9,7 @@ import json
 import re
 
 import oce_manifest
+import oce_grpc_exec
 
 IDENTITY = re.compile(r'^[A-Za-z0-9._:-]{1,256}$')
 WORKSPACE = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,17}[a-z0-9])?$')
@@ -125,10 +126,44 @@ def verify(manifest, gateway, tenant, agent_id, namespace_id, sandbox, sandbox_r
         raise RuntimeError('running agent image could not be verified') from None
 
 
+class GrpcSandboxRead:
+    """Read an agent Sandbox from the authenticated disposable gateway."""
+    def __init__(self, gateway_name, gateway_info, token_supplier, binary='grpcurl'):
+        if (not isinstance(gateway_info, dict) or gateway_info.get('ready') is not True or
+                not isinstance(gateway_info.get('id'), str) or not IDENTITY.fullmatch(gateway_info['id'])):
+            raise RuntimeError('trusted runtime gateway is required')
+        self.gateway_id, self.gateway_name = gateway_info['id'], gateway_name
+        try:
+            self.client = oce_grpc_exec.GrpcExec(gateway_name, gateway_info['gateway_endpoint'], token_supplier,
+                                                  binary=binary, timeout=30)
+        except (KeyError, oce_grpc_exec.ExecStreamError):
+            raise RuntimeError('trusted runtime gateway is required') from None
+
+    def get(self, workspace, agent_id):
+        if not isinstance(agent_id, str) or not IDENTITY.fullmatch(agent_id):
+            raise RuntimeError('invalid agent identity')
+        name = 'oc-' + hashlib.sha256(agent_id.encode('utf-8')).hexdigest()[:16]
+        try:
+            return self.client.get_sandbox(self.gateway_name, workspace, name)
+        except oce_grpc_exec.ExecStreamError:
+            raise RuntimeError('gateway sandbox evidence is unavailable') from None
+
+
 class SpokeRuntime:
     """Read the exact Sandbox CR and Pod through an endpoint-bound spoke client."""
     def __init__(self, spoke):
         self.spoke = spoke
+
+    def observe(self, manifest, gateway, tenant, agent_id, namespace_id, reader, allowed_digests):
+        try:
+            workspace = tenant['metadata']['name']
+            if (not isinstance(workspace, str) or not WORKSPACE.fullmatch(workspace) or
+                    reader.gateway_id != gateway.get('id')):
+                raise ValueError
+            sandbox = reader.get(workspace, agent_id)
+        except (KeyError, AttributeError, TypeError, ValueError):
+            raise RuntimeError('gateway sandbox evidence is unavailable') from None
+        return self.verify(manifest, gateway, tenant, agent_id, namespace_id, sandbox, allowed_digests)
 
     def verify(self, manifest, gateway, tenant, agent_id, namespace_id, sandbox, allowed_digests):
         _, _, namespace, name, _, pod_name = _identity(manifest, gateway, tenant, agent_id, namespace_id, sandbox)

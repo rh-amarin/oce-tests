@@ -87,6 +87,29 @@ class AgentRuntimeTests(unittest.TestCase):
             runtime.SpokeRuntime(spoke).verify(self.manifest, self.gateway, self.tenant,
                      self.agent, self.namespace, self.sandbox, {self.digest})
 
+    def test_observe_fetches_sandbox_only_from_the_bound_gateway(self):
+        spoke = mock.Mock()
+        spoke.cluster_id = 'Cluster12345678'
+        spoke._run.side_effect = [json.dumps(self.resource).encode(), json.dumps(self.pod).encode()]
+        reader = mock.Mock()
+        reader.gateway_id = 'TestGateway12345'
+        reader.get.return_value = self.sandbox
+        result = runtime.SpokeRuntime(spoke).observe(self.manifest, self.gateway, self.tenant,
+                    self.agent, self.namespace, reader, {self.digest})
+        self.assertEqual(result['result'], 'pass')
+        reader.get.assert_called_once_with('oce-tenant', self.agent)
+        reader.gateway_id = 'OtherGateway123'
+        with self.assertRaises(runtime.RuntimeError):
+            runtime.SpokeRuntime(spoke).observe(self.manifest, self.gateway, self.tenant,
+                    self.agent, self.namespace, reader, {self.digest})
+
+    def test_grpc_reader_derives_the_agent_sandbox_name(self):
+        info = {'id': 'TestGateway12345', 'ready': True, 'gateway_endpoint': 'https://gateway.example.test'}
+        reader = runtime.GrpcSandboxRead('disposable-gateway', info, lambda: 'token')
+        with mock.patch.object(reader.client, 'get_sandbox', return_value=self.sandbox) as get:
+            self.assertEqual(reader.get('oce-tenant', self.agent), self.sandbox)
+            get.assert_called_once_with('disposable-gateway', 'oce-tenant', self.name)
+
     def test_combines_only_the_same_agent_and_pinned_images(self):
         observation = self.verify()
         challenge = {'result': 'pass', 'agent_id': self.agent, 'namespace_id': self.namespace,

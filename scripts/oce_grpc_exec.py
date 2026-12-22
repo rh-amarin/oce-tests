@@ -93,66 +93,56 @@ class GrpcExec:
             port = parsed.port or 443
         except (ValueError, TypeError):
             raise ExecStreamError('invalid test gateway endpoint') from None
-        if not isinstance(timeout, int) or not 1 <= timeout <= 3600:
+        if type(timeout) is not int or not 1 <= timeout <= 3600:
             raise ExecStreamError('invalid execution timeout')
         self.gateway_name, self.address = gateway_name, parsed.hostname + ':' + str(port)
         self.token_supplier, self.binary, self.timeout = token_supplier, binary, timeout
 
-    def exec(self, gateway, name, workdir, environment, command):
-        if (gateway != self.gateway_name or not isinstance(name, str) or
-                not re.fullmatch(r'oce-attempt-[a-z0-9-]{1,48}', name) or workdir != '/sandbox/oce-workspace' or
-                not isinstance(environment, dict) or not isinstance(command, list) or
-                not command or any(not isinstance(item, str) for item in command)):
-            raise ExecStreamError('invalid execution request')
+    def _invoke(self, method, request, timeout):
+        if method not in ('ExecSandbox', 'GetSandbox') or type(timeout) is not int or not 1 <= timeout <= self.timeout:
+            raise ExecStreamError('invalid gateway request')
         try:
             token = self.token_supplier()
             if not isinstance(token, str) or not token or len(token) > 16000 or any(c in token for c in '\r\n\x00'):
                 raise ValueError
-            request = json.dumps({'workspace_scope': {'workspace': 'default'}, 'sandbox': name,
-                                  'command': command, 'workdir': workdir, 'environment': environment,
-                                  'execution_timeout': str(self.timeout - 30 if self.timeout > 30 else self.timeout) + 's',
-                                  'no_login_shell': True}, separators=(',', ':')).encode()
-            if len(request) > 30000:
+            data = json.dumps(request, separators=(',', ':')).encode()
+            if len(data) > 30000:
                 raise ValueError
-        except (ValueError, TypeError):
-            raise ExecStreamError('invalid execution request') from None
-        # grpcurl needs network and trust configuration, not the runner's
-        # GitHub, cloud or cluster credentials.
+        except Exception:
+            raise ExecStreamError('invalid gateway request') from None
         allowed = ('PATH', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'GRPC_DEFAULT_SSL_ROOTS_FILE_PATH',
                    'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy')
         env = {key: os.environ[key] for key in allowed if key in os.environ}
         env['OCE_EXEC_TOKEN'] = token
         args = [self.binary, '-expand-headers', '-H', 'authorization: Bearer ${OCE_EXEC_TOKEN}',
-                '-max-time', str(self.timeout), '-d', '@', self.address, 'openshell.v1.OpenShell/ExecSandbox']
+                '-max-time', str(timeout), '-d', '@', self.address, 'openshell.v1.OpenShell/' + method]
         proc, selector = None, None
         try:
             proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
-            proc.stdin.write(request)
+            proc.stdin.write(data)
             proc.stdin.close()
             selector = selectors.DefaultSelector()
             selector.register(proc.stdout, selectors.EVENT_READ)
-            deadline = time.monotonic() + self.timeout
+            deadline = time.monotonic() + timeout
             output = bytearray()
             while selector.get_map():
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise ExecStreamError('execution stream timed out')
-                events = selector.select(min(remaining, 1))
-                for key, _ in events:
-                    data = os.read(key.fd, 65536)
-                    if not data:
+                    raise ExecStreamError('gateway request timed out')
+                for key, _ in selector.select(min(remaining, 1)):
+                    chunk = os.read(key.fd, 65536)
+                    if not chunk:
                         selector.unregister(key.fileobj)
                         continue
-                    output.extend(data)
+                    output.extend(chunk)
                     if len(output) > MAX_STREAM:
-                        raise ExecStreamError('execution stream exceeds limit')
+                        raise ExecStreamError('gateway response exceeds limit')
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise ExecStreamError('execution stream timed out')
-            status = proc.wait(timeout=remaining)
-            return terminal_event(bytes(output), status)
+                raise ExecStreamError('gateway request timed out')
+            return bytes(output), proc.wait(timeout=remaining)
         except (OSError, ValueError, subprocess.TimeoutExpired):
-            raise ExecStreamError('execution stream failed') from None
+            raise ExecStreamError('gateway request failed') from None
         finally:
             if selector is not None:
                 selector.close()
@@ -167,3 +157,40 @@ class GrpcExec:
                         pass
                 if proc.stdout is not None:
                     proc.stdout.close()
+
+    def exec(self, gateway, name, workdir, environment, command):
+        if (gateway != self.gateway_name or not isinstance(name, str) or
+                not re.fullmatch(r'oce-attempt-[a-z0-9-]{1,48}', name) or workdir != '/sandbox/oce-workspace' or
+                not isinstance(environment, dict) or not isinstance(command, list) or
+                not command or any(not isinstance(item, str) for item in command)):
+            raise ExecStreamError('invalid execution request')
+        request = {'workspace_scope': {'workspace': 'default'}, 'sandbox': name,
+                   'command': command, 'workdir': workdir, 'environment': environment,
+                   'execution_timeout': str(self.timeout - 30 if self.timeout > 30 else self.timeout) + 's',
+                   'no_login_shell': True}
+        output, status = self._invoke('ExecSandbox', request, self.timeout)
+        return terminal_event(output, status)
+
+    def get_sandbox(self, gateway, workspace, name):
+        if (gateway != self.gateway_name or not isinstance(workspace, str) or
+                not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,17}[a-z0-9])?', workspace) or
+                not isinstance(name, str) or not re.fullmatch(r'oc-[0-9a-f]{16}', name)):
+            raise ExecStreamError('invalid sandbox identity')
+        output, status = self._invoke('GetSandbox', {'workspace_scope': {'workspace': workspace}, 'name': name},
+                                      min(self.timeout, 30))
+        try:
+            if status != 0:
+                raise ValueError
+            def unique(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError
+                    result[key] = value
+                return result
+            response = json.loads(output, object_pairs_hook=unique)
+            if not isinstance(response, dict) or set(response) - {'sandbox', 'serviceUrls', 'service_urls'} or not isinstance(response.get('sandbox'), dict):
+                raise ValueError
+            return response['sandbox']
+        except (UnicodeError, ValueError, TypeError):
+            raise ExecStreamError('sandbox response is invalid') from None

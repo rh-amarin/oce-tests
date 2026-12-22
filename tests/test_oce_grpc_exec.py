@@ -62,6 +62,20 @@ print(json.dumps({"exit": {"exitCode": 3}}))
             with self.assertRaises(stream.ExecStreamError):
                 client.exec('oce-tests', 'oce-attempt-123', '/sandbox/oce-workspace', {}, ['/bin/true'])
 
+    def test_get_sandbox_uses_only_the_named_workspace_and_fixed_method(self):
+        client = stream.GrpcExec('test-gateway', 'https://gateway.example.test', lambda: 'token', timeout=30)
+        response = b'{"sandbox":{"metadata":{"name":"oc-0123456789abcdef"}}}'
+        with mock.patch.object(client, '_invoke', return_value=(response, 0)) as invoke:
+            result = client.get_sandbox('test-gateway', 'oce-tenant', 'oc-0123456789abcdef')
+            self.assertEqual(result['metadata']['name'], 'oc-0123456789abcdef')
+            self.assertEqual(invoke.call_args.args[0], 'GetSandbox')
+            self.assertEqual(invoke.call_args.args[1]['workspace_scope'], {'workspace': 'oce-tenant'})
+        with mock.patch.object(client, '_invoke', return_value=(b'{"sandbox":{},"sandbox":{}}', 0)):
+            with self.assertRaises(stream.ExecStreamError):
+                client.get_sandbox('test-gateway', 'oce-tenant', 'oc-0123456789abcdef')
+        with self.assertRaises(stream.ExecStreamError):
+            client.get_sandbox('oce-tests', 'oce-tenant', 'oc-0123456789abcdef')
+
     def test_oversized_stream_is_aborted(self):
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / 'grpcurl'
