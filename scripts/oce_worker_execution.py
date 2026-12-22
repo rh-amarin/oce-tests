@@ -53,9 +53,21 @@ def _check_inputs(directory, gateway_id):
 
 
 class WorkerExecution:
-    def __init__(self, directory, gateway, policy, credentials, relay, setup, client):
+    def __init__(self, directory, gateway, policy, credentials, relay, setup, client, *, grant):
         if not isinstance(directory, str) or not os.path.isabs(directory) or not isinstance(policy, str) or not os.path.isabs(policy):
             raise ExecutionAdapterError('protected runner paths are required')
+        try:
+            issue, request = grant['issue_number'], grant['request']
+            if (type(issue) is not int or issue < 1 or not isinstance(request, dict) or
+                    set(request) != {'oce_channel'} or not isinstance(request['oce_channel'], str) or
+                    not oce_executor.CHANNEL.fullmatch(request['oce_channel'])):
+                raise ValueError
+            prefix = 'fs' + str(issue)
+            if not oce_executor.PREFIX.fullmatch(prefix):
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise ExecutionAdapterError('invalid authorized execution request') from None
+        self.prefix, self.channel = prefix, request['oce_channel']
         self.directory, self.gateway, self.policy = directory, gateway, policy
         self.credentials, self.relay, self.setup, self.client = credentials, relay, setup, client
         self.prepared = {}
@@ -66,13 +78,15 @@ class WorkerExecution:
         credential_path = self.credentials.path_for(execution_id)
         relay = self.relay.connection(execution_id)
         identity = oce_candidate.source_identity(repo, manifest['source_commit'], sha)
-        prepared = self.setup.prepare(execution_id, manifest, credential_path, relay)
+        prepared = self.setup.prepare(execution_id, manifest, credential_path, relay,
+                                      prefix=self.prefix, channel=self.channel)
         if not isinstance(prepared, dict) or set(prepared) != {'inputs', 'environment'}:
             raise ExecutionAdapterError('protected attempt preparation failed')
         inputs = _check_inputs(prepared['inputs'], manifest['openshell_gateway_id'])
         environment = prepared['environment']
-        if not isinstance(environment, dict) or environment.get('OCE_INFERENCE_PROXY_HOST') != relay['host']:
-            raise ExecutionAdapterError('attempt is not bound to its relay')
+        if (not isinstance(environment, dict) or environment.get('OCE_INFERENCE_PROXY_HOST') != relay['host'] or
+                environment.get('OCE_PREFIX') != self.prefix or environment.get('OCE_CHANNEL') != self.channel):
+            raise ExecutionAdapterError('attempt is not bound to its authorized request and relay')
         self.prepared[execution_id] = prepared
         with tempfile.TemporaryDirectory(prefix='oce-source-', dir=self.directory) as tmp:
             destination = str(Path(tmp) / 'source')

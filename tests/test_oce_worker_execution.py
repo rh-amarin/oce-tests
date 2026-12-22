@@ -32,10 +32,12 @@ class ExecutionAdapterTests(unittest.TestCase):
                                                'token_file': str(self.root / 'token')}
         self.setup = mock.Mock()
         self.setup.prepare.return_value = {'inputs': str(self.inputs), 'environment': {
-            'OCE_INFERENCE_PROXY_HOST': self.relay.connection.return_value['host']}}
+            'OCE_INFERENCE_PROXY_HOST': self.relay.connection.return_value['host'],
+            'OCE_PREFIX': 'fs7', 'OCE_CHANNEL': 'latest'}}
         self.client = mock.Mock()
         self.adapter = execution.WorkerExecution(str(self.root), 'disposable-gateway', str(self.root / 'policy'),
-                                                self.credentials, self.relay, self.setup, self.client)
+                                                self.credentials, self.relay, self.setup, self.client,
+                                                grant=self.store.state['runs']['run']['grant'])
 
     git = WorkerTests.git
     proof = WorkerTests.proof
@@ -55,6 +57,17 @@ class ExecutionAdapterTests(unittest.TestCase):
                          self.relay.connection.return_value['host'])
         with self.assertRaises(execution.ExecutionAdapterError):
             self.adapter.execute(str(self.repo), self.base, self.manifest, 'exec')
+
+    @mock.patch('oce_worker_execution.oce_executor.run_attempt')
+    def test_different_issue_prefix_or_channel_cannot_launch(self, run):
+        env = self.setup.prepare.return_value['environment']
+        for field, invalid in [('OCE_PREFIX', 'fs8'), ('OCE_CHANNEL', 'older')]:
+            old = env[field]
+            env[field] = invalid
+            with self.assertRaises(execution.ExecutionAdapterError):
+                self.adapter.execute(str(self.repo), self.base, self.manifest, 'exec')
+            env[field] = old
+        run.assert_not_called()
 
     @mock.patch('oce_worker_execution.oce_executor.run_attempt')
     def test_untrusted_relay_or_secret_fields_do_not_launch(self, run):
