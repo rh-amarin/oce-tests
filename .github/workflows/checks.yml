@@ -65,6 +65,7 @@ jobs:
           python3 -I tests/test_oce_coordinator.py
           python3 -I tests/test_oce_worker.py
           python3 -I tests/test_oce_worker_execution.py
+          python3 -I tests/test_oce_worker_verification.py
           python3 -I tests/test_oce_worker_repair.py
           python3 -I tests/test_oce_merge_gate.py
           python3 -I tests/test_oce_gate_controller.py

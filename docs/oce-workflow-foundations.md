@@ -233,3 +233,10 @@ issue, without retrying a create. This adapter is tested locally but is not yet
 enabled or tested against a live issue. A GitHub Actions entry point and
 merged-PR/manual workflow are present but require an explicit repository flag,
 the legacy workflow to be disabled, and the protected journal and App setup.
+
+The protected worker verification bridge binds the current journal ownership,
+candidate and active attempt to separately authenticated installation-cluster
+and gateway-spoke observations. It combines deployment image checks, a fresh
+OCE agent turn and runtime pod evidence. Its post-install and OCE transport
+callbacks, cluster credentials and production worker wiring are not yet
+configured or tested end to end.
