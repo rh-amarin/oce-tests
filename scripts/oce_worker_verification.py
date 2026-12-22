@@ -65,8 +65,12 @@ class WorkerVerification:
             controller_digests = self.resolve_digests(manifest['controller_image'])
             deployment = oce_verify_deployments.verify_running_pods(deployments, replicas, pods,
                                                                      manifest['controller_image'], controller_digests)
+            if self._active(sha, manifest) != (execution_id, gateway):
+                raise ValueError
             challenge = oce_verifier.verify_agent_turn(namespace, agent,
                 lambda namespace_id, agent_id, prompt: self.submit_turn(execution_id, namespace_id, agent_id, prompt))
+            if self._active(sha, manifest) != (execution_id, gateway):
+                raise ValueError
             runtime_digests = self.resolve_digests(manifest['runtime_image'])
             runtime = oce_agent_runtime.SpokeRuntime(self.spoke).observe(manifest, gateway, tenant, agent, namespace,
                                                                         self.reader, runtime_digests)

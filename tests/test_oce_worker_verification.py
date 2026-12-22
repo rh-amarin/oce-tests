@@ -67,6 +67,15 @@ class VerificationTests(unittest.TestCase):
                 self.reader.gateway_id = self.gateway['id']
         self.post.assert_not_called()
 
+    def test_interruption_during_post_install_prevents_a_new_turn(self):
+        def interrupt(*args):
+            self.state['runs']['run']['interrupt'] = 'revoked'
+            return {'agent_id': self.agent, 'namespace_id': self.namespace, 'tenant': self.tenant}
+        self.post.side_effect = interrupt
+        with self.assertRaises(worker.VerificationAdapterError):
+            self.adapter.verify('/repo', self.sha, self.manifest)
+        self.submit.assert_not_called()
+
     def test_interruption_during_challenge_rejects_proof(self):
         def interrupt(*args):
             self.state['runs']['run']['interrupt'] = 'revoked'
