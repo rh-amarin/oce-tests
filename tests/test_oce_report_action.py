@@ -8,6 +8,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import oce_report_action as action
+from test_oce_gate_controller import GateControllerTests
+from test_oce_issue_reporter import Store
 from test_oce_manifest import sample
 
 
@@ -47,6 +49,37 @@ class ReportActionTests(unittest.TestCase):
         with mock.patch('oce_report_action.subprocess.run') as run_git:
             action.fetch_candidate('/tmp/protected-repo', state, 'issue-7-grant-8', api, '/tmp/askpass')
             run_git.assert_not_called()
+
+
+class MergeObservationTests(unittest.TestCase):
+    git = GateControllerTests.git
+    journal = GateControllerTests.journal
+
+    def setUp(self):
+        GateControllerTests.setUp(self)
+        self.j['runs'][self.run_id]['grant'].update({'issue_id': 7, 'grant_id': 8})
+        self.pr['state'], self.pr['merged'] = 'closed', True
+        self.store = Store(self.j)
+
+    def test_merge_observation_wins_race_and_is_idempotent(self):
+        state = action.observe_merge(str(self.repo.resolve()), self.store, self.run_id, self.pr,
+                                     app_author_id=42, authorize=lambda _grant: True)
+        self.assertEqual(state['runs'][self.run_id]['state'], 'finalizing')
+        self.assertEqual(state['runs'][self.run_id]['merge_sha'], self.merge)
+        again = action.observe_merge(str(self.repo.resolve()), self.store, self.run_id, self.pr,
+                                     app_author_id=42, authorize=lambda _grant: True)
+        self.assertEqual(again, state)
+
+    def test_changed_merge_or_revoked_grant_is_not_recorded(self):
+        self.pr['merge_commit_sha'] = self.head
+        with self.assertRaises(action.ActionError):
+            action.observe_merge(str(self.repo.resolve()), self.store, self.run_id, self.pr,
+                                 app_author_id=42, authorize=lambda _grant: True)
+        self.pr['merge_commit_sha'] = self.merge
+        with self.assertRaises(action.ActionError):
+            action.observe_merge(str(self.repo.resolve()), self.store, self.run_id, self.pr,
+                                 app_author_id=42, authorize=lambda _grant: False)
+        self.assertEqual(self.store.state['runs'][self.run_id]['state'], 'awaiting_merge')
 
 
 if __name__ == '__main__':

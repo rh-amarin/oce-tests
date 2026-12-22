@@ -4,6 +4,7 @@
 The caller must protect the main-branch workflow, journal ref and App secrets.
 This command checks exact PR, journal and Git identities before commenting.
 """
+import copy
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import oce_coordinator as journal
 import oce_intake
 import oce_issue_reporter
 import oce_manifest
@@ -40,6 +42,28 @@ def run_id_for(pr, number):
     if len(matches) != 1:
         raise ActionError('pull request marker is missing or ambiguous')
     return matches[0]
+
+
+def observe_merge(repo, store, run_id, pr, *, app_author_id, authorize):
+    """Record an authenticated merged PR even if the close event wins the race."""
+    try:
+        _, state = store.read()
+        run = state['runs'][run_id]
+        if run.get('state') in ('finalizing', 'complete'):
+            return state
+        if run.get('state') != 'awaiting_merge' or authorize(run['grant']) is not True:
+            raise ValueError
+        merge = pr['merge_commit_sha']
+        trial = copy.deepcopy(state)
+        trial['runs'][run_id]['state'] = 'finalizing'
+        trial['runs'][run_id]['merge_sha'] = merge
+        oce_issue_reporter.verify_merge(repo, trial, run_id, pr, app_author_id)
+        _, state = journal.transact(store, journal.record_merge, run_id, run['pr']['number'],
+                                    run['publication']['result_sha'], merge)
+        return state
+    except (KeyError, AttributeError, TypeError, ValueError, journal.CoordinationError,
+            oce_issue_reporter.ReporterError):
+        raise ActionError('merged result could not be observed safely') from None
 
 
 def fetch_candidate(repo, state, run_id, api, askpass):
@@ -96,16 +120,19 @@ def main():
         os.environ['GH_TOKEN'] = token
         api = oce_issue_reporter.GhClient()
         number = int(number_text)
-        run_id = run_id_for(api.pull(number), number)
+        pr = api.pull(number)
+        run_id = run_id_for(pr, number)
         with tempfile.TemporaryDirectory(prefix='oce-report-auth-') as tmp:
             askpass = Path(tmp) / 'askpass'
             askpass.write_text('#!/bin/sh\ncase "$1" in\n*Username*) printf x-access-token;;\n*Password*) cat "$OCE_JOURNAL_TOKEN_FILE";;\n*) exit 1;;\nesac\n', encoding='utf-8')
             askpass.chmod(0o700)
             store = oce_ref_store.RefStore(REMOTE, askpass=str(askpass))
-            _, state = store.read()
-            fetch_candidate(repo, state, run_id, api, str(askpass))
-            oce_issue_reporter.publish(repo, store, run_id, api, app_author_id=BOT_ID, authenticated=True,
-                                       authorize=lambda grant: oce_intake.revalidate(grant, REPOSITORY))
+            authorize = lambda grant: oce_intake.revalidate(grant, REPOSITORY)
+            state = observe_merge(repo, store, run_id, pr, app_author_id=BOT_ID, authorize=authorize)
+            if state['runs'][run_id].get('state') != 'complete':
+                fetch_candidate(repo, state, run_id, api, str(askpass))
+                oce_issue_reporter.publish(repo, store, run_id, api, app_author_id=BOT_ID, authenticated=True,
+                                           authorize=authorize)
     except (KeyError, OSError, UnicodeError, ValueError, oce_ref_store.StoreError, oce_issue_reporter.ReporterError):
         print('Issue report could not be safely reconciled.', file=sys.stderr)
         return 1
