@@ -9,6 +9,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -83,7 +84,11 @@ def create(store, run_id, worker_id, generation, execution_id, gateway_id, outpu
         if expiry.tzinfo is None or not datetime.timedelta(minutes=55) <= expiry - current <= datetime.timedelta(hours=2, minutes=5):
             raise ValueError
         account_id = data['id']
-        journal.transact(store, journal.record_credential, run_id, worker_id, generation, execution_id, account_id)
+        subject = data['subject']
+        if not isinstance(subject, str) or not re.fullmatch(
+                r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', subject):
+            raise ValueError
+        journal.transact(store, journal.record_credential, run_id, worker_id, generation, execution_id, account_id, subject)
         return {'account_id': account_id, 'gateway_id': gateway_id, 'expires_at': data['expires_at'], 'path': output_path}
     except Exception:
         try:

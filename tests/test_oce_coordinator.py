@@ -151,7 +151,7 @@ class CoordinationTests(unittest.TestCase):
         with self.assertRaises(c.CoordinationError):
             c.reserve_credential(state, 'one', 'worker-a', 1, 'exec', 'SharedGateway123', 'oce-attempt-one')
         state = c.reserve_credential(state, 'one', 'worker-a', 1, 'exec', 'TestGateway12345', 'oce-attempt-one')
-        state = c.record_credential(state, 'one', 'worker-a', 1, 'exec', 'Account12345678')
+        state = c.record_credential(state, 'one', 'worker-a', 1, 'exec', 'Account12345678', '12345678-1234-1234-1234-123456789abc')
         state = c.finish_attempt(state, 'one', 'worker-a', 1, 'exec', 'inconclusive')
         with self.assertRaises(c.CoordinationError):
             c.cleanup(state, 'one', 'worker-a', 1, True)
@@ -180,7 +180,7 @@ class CoordinationTests(unittest.TestCase):
         state = c.pin_manifest(state, 'one', 'worker-a', 1, manifest)
         state = c.reserve_attempt(state, 'one', 'worker-a', 1, 'exec', 'sha')
         state = c.reserve_credential(state, 'one', 'worker-a', 1, 'exec', 'TestGateway12345', 'oce-attempt-one')
-        state = c.record_credential(state, 'one', 'worker-a', 1, 'exec', 'Account12345678')
+        state = c.record_credential(state, 'one', 'worker-a', 1, 'exec', 'Account12345678', '12345678-1234-1234-1234-123456789abc')
         ns = 'oce-relay-' + hashlib.sha256(b'exec').hexdigest()[:16]
         state = c.reserve_relay(state, 'one', 'worker-a', 1, 'exec', ns, ns + '.apps.example.test')
         state = c.record_relay_namespace(state, 'one', 'worker-a', 1, 'exec', 'NamespaceUID12345')

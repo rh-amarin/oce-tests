@@ -97,7 +97,7 @@ class WorkerTests(unittest.TestCase):
     def begin_credential(self, store, run_id, worker_id, generation, execution_id, manifest):
         c.transact(store, c.reserve_credential, run_id, worker_id, generation, execution_id,
                    manifest['openshell_gateway_id'], 'oce-attempt-test')
-        c.transact(store, c.record_credential, run_id, worker_id, generation, execution_id, 'Account12345678')
+        c.transact(store, c.record_credential, run_id, worker_id, generation, execution_id, 'Account12345678', '12345678-1234-1234-1234-123456789abc')
         return True
 
     def end_credential(self, store, run_id, worker_id, generation, execution_id):
@@ -195,7 +195,7 @@ class WorkerTests(unittest.TestCase):
         client.list_accounts.return_value = []
         def create(gateway, name, path):
             expires = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=2)).isoformat()
-            data = {'id': 'Account12345678', 'gateway_id': gateway, 'name': name,
+            data = {'id': 'Account12345678', 'subject': '12345678-1234-1234-1234-123456789abc', 'gateway_id': gateway, 'name': name,
                     'role': 'openshell-user', 'status': 'ready', 'expires_at': expires,
                     'credential': {'client_secret': 'private-secret', 'client_id': 'client', 'audience': 'aud',
                                    'gateway_endpoint': 'https://gateway.test', 'token_endpoint': 'https://login.test/token',

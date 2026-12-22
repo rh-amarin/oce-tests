@@ -37,7 +37,7 @@ class IdentityTests(unittest.TestCase):
         return c.transact(self.store, operation, *args)[1]
 
     def write_credential(self, gateway, name, path):
-        data = {'id': 'Account12345678', 'gateway_id': gateway, 'name': name,
+        data = {'id': 'Account12345678', 'subject': '12345678-1234-1234-1234-123456789abc', 'gateway_id': gateway, 'name': name,
                 'role': 'openshell-user', 'status': 'ready', 'expires_at': '2026-12-22T02:00:00Z',
                 'credential': {'client_secret': 'private-secret', 'client_id': 'client', 'audience': 'aud',
                                'gateway_endpoint': 'https://gateway.test', 'token_endpoint': 'https://login.test/token',
@@ -54,7 +54,9 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(result['account_id'], 'Account12345678')
         self.assertNotIn('private-secret', json.dumps(self.store.state))
         self.assertTrue(identity.revoke(self.store, 'run', 'worker', 1, 'exec', self.client))
-        self.assertEqual(self.store.state['runs']['run']['attempts'][-1]['credential']['state'], 'revoked')
+        record = self.store.state['runs']['run']['attempts'][-1]['credential']
+        self.assertEqual(record['state'], 'revoked')
+        self.assertEqual(record['subject'], '12345678-1234-1234-1234-123456789abc')
         self.client.delete.assert_called_once_with('TestGateway12345', 'Account12345678')
 
     def test_unknown_create_is_not_retried_and_keeps_reservation(self):
@@ -86,6 +88,18 @@ class IdentityTests(unittest.TestCase):
             Path(path).write_text(json.dumps(data))
         self.client.create_once.side_effect = unsafe
         with self.assertRaises(identity.CredentialUncertain): self.create()
+        self.assertFalse(Path(self.path).exists())
+        self.assertEqual(self.store.state['runs']['run']['attempts'][-1]['credential']['state'], 'creating')
+
+    def test_missing_subject_is_inconclusive_and_secret_is_removed(self):
+        def unsafe(gateway, name, path):
+            self.write_credential(gateway, name, path)
+            data = json.loads(Path(path).read_text())
+            del data['subject']
+            Path(path).write_text(json.dumps(data))
+        self.client.create_once.side_effect = unsafe
+        with self.assertRaises(identity.CredentialUncertain):
+            self.create()
         self.assertFalse(Path(self.path).exists())
         self.assertEqual(self.store.state['runs']['run']['attempts'][-1]['credential']['state'], 'creating')
 

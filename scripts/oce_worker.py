@@ -141,7 +141,8 @@ def run(store, run_id, worker_id, adapters):
             _, before_execution = store.read()
             credential = before_execution['runs'][run_id]['attempts'][-1].get('credential') or {}
             if (credential.get('state') != 'active' or
-                    credential.get('gateway_id') != manifest['openshell_gateway_id']):
+                    credential.get('gateway_id') != manifest['openshell_gateway_id'] or
+                    not credential.get('subject')):
                 raise WorkerError('credential is not durably recorded')
             if adapters.relay_begin(store, run_id, worker_id, generation, execution_id) is not True:
                 raise WorkerError('inference relay is unavailable')

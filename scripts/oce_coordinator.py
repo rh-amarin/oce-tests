@@ -291,7 +291,7 @@ def reserve_credential(state, run_id, worker_id, generation, execution_id, gatew
     return value
 
 
-def record_credential(state, run_id, worker_id, generation, execution_id, account_id):
+def record_credential(state, run_id, worker_id, generation, execution_id, account_id, subject):
     value = _state(state)
     run = _owned(value, run_id, worker_id, generation)
     if (run['state'] != 'testing' or not run['attempts'] or
@@ -301,8 +301,12 @@ def record_credential(state, run_id, worker_id, generation, execution_id, accoun
     credential = run['attempts'][-1].get('credential') or {}
     if credential.get('state') != 'creating':
         raise CoordinationError('credential creation was not reserved')
+    if (not isinstance(subject, str) or
+            not re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', subject)):
+        raise CoordinationError('invalid credential subject')
     credential['state'] = 'active'
     credential['account_id'] = account_id
+    credential['subject'] = subject
     return value
 
 

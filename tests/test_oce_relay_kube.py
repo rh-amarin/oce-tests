@@ -54,7 +54,7 @@ class WorkerRelayTests(unittest.TestCase):
         self.tx(c.pin_manifest, 'run', 'worker', 1, manifest)
         self.tx(c.reserve_attempt, 'run', 'worker', 1, 'exec', 'sha')
         self.tx(c.reserve_credential, 'run', 'worker', 1, 'exec', 'TestGateway12345', 'oce-attempt-one')
-        self.tx(c.record_credential, 'run', 'worker', 1, 'exec', 'Account12345678')
+        self.tx(c.record_credential, 'run', 'worker', 1, 'exec', 'Account12345678', '12345678-1234-1234-1234-123456789abc')
         self.client = FakeClient()
         source = 'print("trusted")\n'
         self.worker = relay.WorkerRelay(str(self.root), source, hashlib.sha256(source.encode()).hexdigest(),

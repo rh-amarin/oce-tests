@@ -167,7 +167,10 @@ unknown result requires reconciliation. A live probe created, validated,
 revoked and confirmed absence of such an account on a disposable gateway,
 then deleted that gateway. The worker attempt lifecycle now requires this adapter to record an active
 credential before execution and a revoked credential before releasing its
-lock. The worker resolution adapter now connects the claimed run to a recorded runtime
+lock. The non-secret account subject is retained in the journal so its default
+workspace membership can be reconciled if gateway cleanup is interrupted.
+HyperShell does not automatically remove that membership when the account is
+deleted; the disposable test gateway and its namespaces must also be removed. The worker resolution adapter now connects the claimed run to a recorded runtime
 gateway and pinned registry inputs; production GitHub Actions credential setup
 and the remaining execution adapters are not yet connected. Other long-lived credentials
 must still be isolated from candidate-influenced cluster configuration.
