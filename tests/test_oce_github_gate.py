@@ -3,6 +3,7 @@ import copy
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import oce_github_gate as g
@@ -51,6 +52,27 @@ class GithubGateTests(unittest.TestCase):
         for change in ({'authorized': False}, {'required_checks': {}}):
             with self.assertRaises(g.GateError):
                 g.preflight(self.pr, **{**self.args, **change})
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_complete_paginated_checks(self):
+        pages = [{'total_count': 2, 'check_runs': [{'id': 1}]},
+                 {'total_count': 2, 'check_runs': [{'id': 2}]}]
+        with mock.patch.object(g.GhSnapshot, '_api', return_value=pages):
+            self.assertEqual(len(g.GhSnapshot().checks('a' * 40)), 2)
+
+    def test_incomplete_or_duplicate_check_results_fail_closed(self):
+        for pages in ([{'total_count': 2, 'check_runs': [{'id': 1}]}],
+                      [{'total_count': 2, 'check_runs': [{'id': 1}, {'id': 1}]}],
+                      [{'total_count': 1001, 'check_runs': []}]):
+            with mock.patch.object(g.GhSnapshot, '_api', return_value=pages):
+                with self.assertRaises(g.GateError):
+                    g.GhSnapshot().checks('a' * 40)
+
+    def test_pull_must_match_requested_number(self):
+        with mock.patch.object(g.GhSnapshot, '_api', return_value={'number': 8}):
+            with self.assertRaises(g.GateError):
+                g.GhSnapshot().pull(7)
 
 
 if __name__ == '__main__':

@@ -61,3 +61,49 @@ def preflight(pr, *, issue, expected_head, expected_base, app_author_id,
     if any(run.get('status') != 'completed' or run.get('conclusion') != 'success' for run in latest.values()):
         raise GateError('required check has not passed')
     return True
+
+
+class GhSnapshot:
+    """Read a bounded, complete PR/check snapshot from the fixed repository."""
+    @staticmethod
+    def _api(args):
+        import json
+        import subprocess
+        try:
+            proc = subprocess.run(['gh', 'api', *args], stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, timeout=60, check=False)
+            if proc.returncode or len(proc.stdout) > 10_000_000:
+                raise GateError('GitHub API request failed')
+            return json.loads(proc.stdout)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            raise GateError('GitHub API request failed') from None
+
+    def pull(self, number):
+        if type(number) is not int or number < 1:
+            raise GateError('invalid pull request number')
+        result = self._api([f'repos/{REPOSITORY}/pulls/{number}'])
+        if not isinstance(result, dict) or result.get('number') != number:
+            raise GateError('invalid pull request response')
+        return result
+
+    def checks(self, head):
+        if not isinstance(head, str) or not SHA.fullmatch(head):
+            raise GateError('invalid commit identity')
+        pages = self._api(['--paginate', '--slurp',
+                           f'repos/{REPOSITORY}/commits/{head}/check-runs?per_page=100'])
+        if not isinstance(pages, list) or not pages:
+            raise GateError('invalid check response')
+        rows, totals = [], set()
+        for page in pages:
+            if not isinstance(page, dict) or type(page.get('total_count')) is not int or not isinstance(page.get('check_runs'), list):
+                raise GateError('invalid check response')
+            totals.add(page['total_count'])
+            rows.extend(page['check_runs'])
+        # GitHub limits listing to 1,000 check suites per name. Refuse an
+        # incomplete or changing response instead of overlooking a newer run.
+        if len(totals) != 1 or next(iter(totals)) != len(rows) or len(rows) > 1000:
+            raise GateError('check response is incomplete or changed')
+        ids = [row.get('id') for row in rows if isinstance(row, dict)]
+        if len(ids) != len(rows) or any(type(i) is not int or i < 1 for i in ids) or len(set(ids)) != len(ids):
+            raise GateError('check response contains invalid identities')
+        return rows
