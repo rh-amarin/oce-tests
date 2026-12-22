@@ -5,6 +5,8 @@ The caller authenticates the gateway endpoint, token supplier, sandbox and
 command. This adapter does not provision them or provide external fencing.
 Raw sandbox output and credentials are never logged or returned.
 """
+import base64
+import binascii
 import json
 import os
 import re
@@ -15,6 +17,9 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 MAX_STREAM = 2_000_000
+STAGE = re.compile(rb'(?:^|\n)OCE installation: FAIL \(failed step: '
+                   rb'(images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|'
+                   rb'callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users|unknown)\)\r?(?:\n|$)')
 
 
 class ExecStreamError(RuntimeError):
@@ -24,6 +29,7 @@ class ExecStreamError(RuntimeError):
 @dataclass(frozen=True)
 class ExecExit:
     code: int
+    failed_step: str | None = None
 
 
 def terminal_event(raw, transport_status):
@@ -40,7 +46,7 @@ def terminal_event(raw, transport_status):
                 value[key] = item
             return value
         decoder = json.JSONDecoder(object_pairs_hook=unique)
-        position, terminal = 0, None
+        position, terminal, tail = 0, None, b""
         while position < len(text):
             while position < len(text) and text[position].isspace():
                 position += 1
@@ -53,6 +59,9 @@ def terminal_event(raw, transport_status):
             if kind in ('stdout', 'stderr'):
                 if not isinstance(payload, dict) or set(payload) - {'data'} or not isinstance(payload.get('data', ''), str):
                     raise ValueError
+                chunk = base64.b64decode(payload.get('data', ''), validate=True)
+                if kind == 'stdout':
+                    tail = (tail + chunk)[-4096:]
             elif kind == 'exit':
                 if not isinstance(payload, dict) or set(payload) - {'exitCode', 'exit_code'} or len(payload) > 1:
                     raise ValueError
@@ -64,8 +73,9 @@ def terminal_event(raw, transport_status):
                 raise ValueError
         if terminal is None:
             raise ValueError
-        return terminal
-    except (UnicodeDecodeError, ValueError, TypeError, RecursionError):
+        match = STAGE.search(tail) if terminal.code else None
+        return ExecExit(terminal.code, match.group(1).decode('ascii') if match else None)
+    except (UnicodeDecodeError, ValueError, TypeError, RecursionError, binascii.Error):
         raise ExecStreamError('execution stream is incomplete') from None
 
 

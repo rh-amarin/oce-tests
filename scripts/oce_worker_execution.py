@@ -13,6 +13,7 @@ import tempfile
 
 import oce_candidate
 import oce_executor
+import oce_grpc_exec
 
 
 class ExecutionAdapterError(ValueError):
@@ -98,7 +99,19 @@ class WorkerExecution:
                 candidate=destination, installer_sha256=identity['installer_sha256'], manifest=manifest,
                 inputs=inputs, policy=self.policy, environment=environment)
         if result.get('result') == 'installer_failed':
+            step = result.get('failed_step')
+            if step is not None and (not isinstance(step, str) or not oce_grpc_exec.STAGE.fullmatch(
+                    ('OCE installation: FAIL (failed step: ' + step + ')').encode('utf-8'))):
+                raise ExecutionAdapterError('invalid failure stage')
+            self.prepared[execution_id]['failed_step'] = step
             return 'fail'
         if result.get('result') != 'installer_completed':
             raise ExecutionAdapterError('installer outcome is not complete')
         return 'completed'
+
+    def failure_for(self, execution_id):
+        """Return only a fixed stage name; raw sandbox output remains private."""
+        attempt = self.prepared.get(execution_id)
+        if not isinstance(attempt, dict) or 'failed_step' not in attempt:
+            raise ExecutionAdapterError('confirmed failure is unavailable')
+        return {'failed_step': attempt['failed_step']}

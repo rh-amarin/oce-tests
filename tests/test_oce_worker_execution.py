@@ -60,8 +60,17 @@ class ExecutionAdapterTests(unittest.TestCase):
 
     @mock.patch('oce_worker_execution.oce_executor.run_attempt')
     def test_confirmed_installer_failure_can_trigger_repair(self, run):
-        run.return_value = {'result': 'installer_failed'}
+        run.return_value = {'result': 'installer_failed', 'failed_step': 'render'}
         self.assertEqual(self.adapter.execute(str(self.repo), self.base, self.manifest, 'exec'), 'fail')
+        self.assertEqual(self.adapter.failure_for('exec'), {'failed_step': 'render'})
+
+    @mock.patch('oce_worker_execution.oce_executor.run_attempt')
+    def test_invalid_failure_stage_is_not_exposed(self, run):
+        run.return_value = {'result': 'installer_failed', 'failed_step': 'private-secret'}
+        with self.assertRaises(execution.ExecutionAdapterError):
+            self.adapter.execute(str(self.repo), self.base, self.manifest, 'exec')
+        with self.assertRaises(execution.ExecutionAdapterError):
+            self.adapter.failure_for('exec')
 
     @mock.patch('oce_worker_execution.oce_executor.run_attempt')
     def test_different_issue_prefix_or_channel_cannot_launch(self, run):

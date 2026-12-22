@@ -113,8 +113,10 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(self.client.list_names.call_count, 2)
 
     def test_confirmed_remote_failure_is_distinct_from_transport_failure(self):
-        self.client.exec.return_value = oce_grpc_exec.ExecExit(7)
-        self.assertEqual(self.run_attempt()['result'], 'installer_failed')
+        self.client.exec.return_value = oce_grpc_exec.ExecExit(7, 'render')
+        result = self.run_attempt()
+        self.assertEqual(result['result'], 'installer_failed')
+        self.assertEqual(result['failed_step'], 'render')
         self.client.delete.assert_called_once()
 
     def test_upload_error_still_deletes_and_confirms_absence(self):

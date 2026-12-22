@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import base64
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,16 @@ class ExecStreamTests(unittest.TestCase):
                             (b'{"stderr":{}}' * (stream.MAX_STREAM // 10 + 1), 0)):
             with self.subTest(status=status, length=len(raw)), self.assertRaises(stream.ExecStreamError):
                 stream.terminal_event(raw, status)
+
+    def test_only_allowlisted_failure_stage_leaves_stdout(self):
+        def event(value):
+            return json.dumps({'stdout': {'data': base64.b64encode(value).decode()}}).encode()
+        raw = event(b'private output\nOCE installation: FAIL (failed step: render)\n') + b'{"exit":{"exitCode":1}}'
+        self.assertEqual(stream.terminal_event(raw, 0), stream.ExecExit(1, 'render'))
+        raw = event(b'OCE installation: FAIL (failed step: private-secret)\n') + b'{"exit":{"exitCode":1}}'
+        self.assertEqual(stream.terminal_event(raw, 0), stream.ExecExit(1))
+        raw = event(b'OCE installation: FAIL (failed step: render)\n') + b'{"exit":{}}'
+        self.assertEqual(stream.terminal_event(raw, 0), stream.ExecExit(0))
 
     def test_transport_keeps_token_out_of_arguments_and_reads_remote_exit(self):
         with tempfile.TemporaryDirectory() as tmp:

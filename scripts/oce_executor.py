@@ -165,7 +165,10 @@ def run_attempt(client, *, gateway, name, candidate, installer_sha256, manifest,
                     raise CleanupUncertain('sandbox cleanup could not be verified')
             except Exception:
                 raise CleanupUncertain('sandbox cleanup could not be verified') from None
-        return {'result': outcome, 'installer_sha256': digest, 'manifest_sha256': manifest_sha256, 'sandbox': name}
+        result = {'result': outcome, 'installer_sha256': digest, 'manifest_sha256': manifest_sha256, 'sandbox': name}
+        if outcome == 'installer_failed' and isinstance(status, oce_grpc_exec.ExecExit) and status.failed_step:
+            result['failed_step'] = status.failed_step
+        return result
 
 
 class OpenShellClient:
