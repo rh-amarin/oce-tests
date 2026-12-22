@@ -66,3 +66,46 @@ def ensure(client, owner, placement, expected_id=None, creation_reserved=False, 
     if not isinstance(created_id, str) or not created_id or not isinstance(matches, list) or len(matches) != 1:
         raise GatewayError('gateway creation outcome requires reconciliation')
     return {'id': _check(matches[0], owner, placement, created_id), 'created': True}
+
+
+class HsctlReadClient:
+    """List visible gateways with hsctl; this adapter cannot create or mutate.
+
+    An authenticated principal's list is permission-filtered. It is suitable
+    for reconciling a previously recorded ID, not for proving global absence.
+    Readiness here reflects service status; the caller must additionally log in
+    and check the OpenShell endpoint before using the gateway.
+    """
+    def __init__(self, binary='hsctl'):
+        self.binary = binary
+
+    def list_by_name(self, name):
+        import json
+        import subprocess
+        if name != NAME:
+            raise GatewayError('unexpected gateway name')
+        try:
+            proc = subprocess.run([self.binary, 'list', 'gateways', '-o', 'json'],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, timeout=60, check=False)
+            if proc.returncode or len(proc.stdout) > 10_000_000:
+                raise GatewayError('gateway lookup failed')
+            value = json.loads(proc.stdout)
+            if (not isinstance(value, dict) or value.get('kind') != 'GatewayList' or
+                    not isinstance(value.get('items'), list) or type(value.get('total')) is not int or
+                    value['total'] != len(value['items'])):
+                raise GatewayError('gateway listing is incomplete')
+            result = []
+            for item in value['items']:
+                if not isinstance(item, dict) or not isinstance(item.get('name'), str):
+                    raise GatewayError('gateway listing is invalid')
+                if item['name'] != NAME:
+                    continue
+                if any(not isinstance(item.get(key), str) or not item[key] for key in ('id', 'created_by', 'cluster_id')):
+                    raise GatewayError('gateway identity is incomplete')
+                result.append({'name': NAME, 'id': item['id'], 'owner': item['created_by'],
+                               'placement': item['cluster_id'],
+                               'ready': item.get('phase') == 'Running' and item.get('status') == 'Healthy'})
+            return result
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            raise GatewayError('gateway lookup failed') from None

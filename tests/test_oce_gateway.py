@@ -2,6 +2,8 @@
 import pathlib
 import sys
 import unittest
+import json
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
@@ -62,6 +64,24 @@ class GatewayTests(unittest.TestCase):
         with self.assertRaises(g.GatewayError):
             g.ensure(client, 'account-1', 'cluster-1', 'gw-1')
         client.create_once.assert_not_called()
+
+
+class HsctlReadTests(unittest.TestCase):
+    @mock.patch('subprocess.run')
+    def test_normalizes_real_gateway_response(self, run):
+        item = {'id': 'gw-1', 'name': 'oce-tests', 'created_by': 'amarin', 'cluster_id': 'cluster-1',
+                'phase': 'Running', 'status': 'Healthy'}
+        run.return_value = SimpleNamespace(returncode=0, stdout=json.dumps({'kind': 'GatewayList', 'total': 1, 'items': [item]}).encode())
+        self.assertEqual(g.HsctlReadClient().list_by_name('oce-tests'),
+                         [{'id': 'gw-1', 'name': 'oce-tests', 'owner': 'amarin', 'placement': 'cluster-1', 'ready': True}])
+
+    @mock.patch('subprocess.run')
+    def test_rejects_incomplete_listing_or_identity(self, run):
+        for data in ({'kind': 'GatewayList', 'total': 1, 'items': []},
+                     {'kind': 'GatewayList', 'total': 1, 'items': [{'name': 'oce-tests'}]}):
+            run.return_value = SimpleNamespace(returncode=0, stdout=json.dumps(data).encode())
+            with self.assertRaises(g.GatewayError):
+                g.HsctlReadClient().list_by_name('oce-tests')
 
 
 if __name__ == '__main__':
