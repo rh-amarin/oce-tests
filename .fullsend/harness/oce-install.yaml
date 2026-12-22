@@ -35,6 +35,8 @@ host_files:
     dest: /tmp/oce-input/gateway.json
   - src: ${OCE_INSTALL_INPUT}/oidc.json
     dest: /tmp/oce-input/oidc.json
+  - src: ${OCE_INSTALL_INPUT}/callback-ca.pem
+    dest: /tmp/oce-input/callback-ca.pem
 validation_loop:
   script: scripts/validate-output-schema.sh
   schema: schemas/oce-install-result.schema.json

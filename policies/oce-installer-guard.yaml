@@ -29,8 +29,9 @@
 #    binds, and refuses any subject except OCE's ServiceAccounts or the
 #    ServiceAccounts group of the target namespace. The installer cannot bind itself.
 #
-# Seeded Secrets: occ-openshell-oidc, oce-enmaas-seed, occ-oidc-login (created by
-# the runner) and occ-private-listener-tls (a copy of the ingress certificate).
+# Reserved Secrets: occ-openshell-oidc, oce-enmaas-seed, occ-oidc-login and
+# occ-private-listener-tls. The callback certificate is generated per run;
+# oce-enmaas-seed remains denied for defense in depth and is no longer seeded.
 # Keep the list in scripts/sandbox-identity.sh (SEEDED_SECRETS) in step.
 ---
 apiVersion: admissionregistration.k8s.io/v1

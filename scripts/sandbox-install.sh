@@ -8,6 +8,7 @@ case "$KUBE_TOKEN" in openshell:resolve:env:*) ;; *) echo 'refusing non-placehol
 case "$OCE_TEST_API_URL" in https://c111-e.us-east.containers.cloud.ibm.com:31195) ;; *) echo 'unexpected Kubernetes API endpoint' >&2; exit 1;; esac
 case "$OCE_PREFIX" in fs[0-9]*) ;; *) echo 'invalid test prefix' >&2; exit 1;; esac
 case "$OCE_PREFIX" in *[!a-z0-9]*) echo 'invalid test prefix' >&2; exit 1;; esac
+export OCE_CALLBACK_CA_FILE=/tmp/oce-input/callback-ca.pem
 export OCE_SANDBOX_MODE=yes KUBECONFIG=/tmp/oce-kubeconfig SA_FILE=/tmp/oce-input/gateway.json RUN_DIR=/tmp/oce-state
 mkdir -p "$RUN_DIR/keycloak" "$FULLSEND_OUTPUT_DIR"
 cp /tmp/oce-input/oidc.json "$RUN_DIR/keycloak/oidc.json"

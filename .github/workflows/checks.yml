@@ -22,6 +22,8 @@ jobs:
           bash tests/run.sh
           bash tests/test-sandbox-install.sh
           bash tests/test-trusted-oce-helpers.sh
+          bash tests/test-callback-cert.sh
+          bash tests/test-seed-sandbox.sh
           bash tests/test-sandbox-identity.sh
           bash tests/test-oce-helper-job.sh
           python3 -I tests/test-sandbox-policy.py

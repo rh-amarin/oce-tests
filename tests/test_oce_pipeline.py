@@ -90,6 +90,7 @@ class PipelineComponentsTest(unittest.TestCase):
             inputs.mkdir()
             (inputs / 'gateway.json').write_text('{}')
             (inputs / 'oidc.json').write_text('{}')
+            (inputs / 'callback-ca.pem').write_text('public certificate')
             policy = root / 'policy.yaml'
             policy.write_text('version: 1')
             pin = 'example.invalid/image@sha256:' + 'a' * 64

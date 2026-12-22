@@ -59,7 +59,7 @@ def run_attempt(client, *, gateway, name, candidate, installer_sha256, manifest,
         raise ExecutionError('absolute runner-owned paths are required')
     if not (candidate / 'install-oce.sh').is_file() or not (candidate / 'scripts/sandbox-install.sh').is_file():
         raise ExecutionError('candidate checkout is incomplete')
-    if not all((inputs / item).is_file() and not (inputs / item).is_symlink() for item in ('gateway.json', 'oidc.json')):
+    if not all((inputs / item).is_file() and not (inputs / item).is_symlink() for item in ('gateway.json', 'oidc.json', 'callback-ca.pem')):
         raise ExecutionError('sandbox inputs are incomplete')
     if not policy.is_file() or policy.is_symlink():
         raise ExecutionError('sandbox policy is missing')
@@ -114,7 +114,7 @@ def run_attempt(client, *, gateway, name, candidate, installer_sha256, manifest,
             raise ExecutionError('sandbox entrypoint does not match the pinned manifest')
         input_stage = Path(tmp) / 'input'
         input_stage.mkdir(mode=0o700)
-        for item in ('gateway.json', 'oidc.json'):
+        for item in ('gateway.json', 'oidc.json', 'callback-ca.pem'):
             if (inputs / item).stat().st_size > 100_000:
                 raise ExecutionError('sandbox input exceeds size limit')
             shutil.copyfile(inputs / item, input_stage / item)

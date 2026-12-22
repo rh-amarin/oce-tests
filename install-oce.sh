@@ -897,7 +897,9 @@ callback_prepare() {
   [ "$OCE_PREFIX" = oce ] || label=$OCE_PREFIX-occ
   host=${OCE_CALLBACK_HOST:-$label.$sub}
   case "$host" in *".$sub") ;; *) die "host must end in .$sub";; esac
-  if ! sandbox; then   # sandbox: the runner copies the ingress certificate (scripts/seed-sandbox-secrets.sh)
+  if sandbox; then
+    [ -s "${OCE_CALLBACK_CA_FILE:-}" ] || die "runner callback CA is missing"
+  else   # host-only legacy path uses the ingress certificate
     cert=$(k -n openshift-ingress-operator get ingresscontroller default -o jsonpath='{.spec.defaultCertificate.name}')
     [ -n "$cert" ] || die "the default ingress controller has no custom (IBM) certificate"
     k -n openshift-ingress get secret "$cert" -o json |
@@ -943,11 +945,20 @@ spec:
     ports: [{protocol: TCP, port: 443}]
 YAML
   upgrade_installation
-  jq -n --arg host "$host" --arg svc "$svc" --arg rel "$RELEASE" '{
-    apiVersion:"route.openshift.io/v1",kind:"Route",
-    metadata:{name:($rel+"-callback"),namespace:"envoy-gateway-system"},
-    spec:{host:$host,to:{kind:"Service",name:$svc,weight:100},port:{targetPort:10443},
-      tls:{termination:"passthrough",insecureEdgeTerminationPolicy:"Redirect"},wildcardPolicy:"None"}}' | k apply -f - >/dev/null
+  if sandbox; then
+    # Public TLS terminates at the router; it re-encrypts using only the per-run CA.
+    jq -n --arg host "$host" --arg svc "$svc" --arg rel "$RELEASE" --rawfile ca "$OCE_CALLBACK_CA_FILE" '{
+      apiVersion:"route.openshift.io/v1",kind:"Route",
+      metadata:{name:($rel+"-callback"),namespace:"envoy-gateway-system"},
+      spec:{host:$host,to:{kind:"Service",name:$svc,weight:100},port:{targetPort:10443},
+        tls:{termination:"reencrypt",destinationCACertificate:$ca,insecureEdgeTerminationPolicy:"Redirect"},wildcardPolicy:"None"}}' | k apply -f - >/dev/null
+  else
+    jq -n --arg host "$host" --arg svc "$svc" --arg rel "$RELEASE" '{
+      apiVersion:"route.openshift.io/v1",kind:"Route",
+      metadata:{name:($rel+"-callback"),namespace:"envoy-gateway-system"},
+      spec:{host:$host,to:{kind:"Service",name:$svc,weight:100},port:{targetPort:10443},
+        tls:{termination:"passthrough",insecureEdgeTerminationPolicy:"Redirect"},wildcardPolicy:"None"}}' | k apply -f - >/dev/null
+  fi
   say "callback host: https://$host"
 }
 

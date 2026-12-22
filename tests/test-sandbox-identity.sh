@@ -62,7 +62,7 @@ check "guard: covers Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Replic
 seeded_in_policy=$(jq -r '.[]|select(.metadata.name=="oce-installer-secret-guard" and .kind=="ValidatingAdmissionPolicy")|.spec.variables[]|select(.name=="seeded")|.expression' "$TMP/guard.json" | tr -d "[]',")
 seeded_in_script=$(grep '^SEEDED_SECRETS=' "$ID" | sed 's/^SEEDED_SECRETS="//; s/"$//')
 check "guard: seeded Secret list matches sandbox-identity.sh" [ "$(printf '%s\n' $seeded_in_policy | sort | tr '\n' ' ')" = "$(printf '%s\n' $seeded_in_script | sort | tr '\n' ' ')" ]
-for n in occ-openshell-oidc oce-enmaas-seed occ-oidc-login occ-private-listener-tls; do
+for n in occ-openshell-oidc occ-oidc-login occ-private-listener-tls; do
   check "guard: seeded Secret $n is created by the runner" grep -q "$n" "$ROOT/scripts/seed-sandbox-secrets.sh" "$ROOT/scripts/install-fullsend.sh"
 done
 

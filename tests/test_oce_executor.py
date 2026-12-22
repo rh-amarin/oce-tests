@@ -29,6 +29,7 @@ class ExecutorTests(unittest.TestCase):
         self.inputs.mkdir()
         (self.inputs / 'gateway.json').write_text('{}')
         (self.inputs / 'oidc.json').write_text('{}')
+        (self.inputs / 'callback-ca.pem').write_text('public certificate')
         (self.inputs / 'secret').write_text('must not upload')
         self.policy = self.root / 'policy.yaml'
         self.policy.write_text('version: 1\n')
@@ -57,7 +58,7 @@ class ExecutorTests(unittest.TestCase):
             if destination == '/sandbox/oce-workspace':
                 self.assertFalse((source / '.git').exists())
             if destination == '/tmp/oce-input':
-                self.assertEqual({p.name for p in source.iterdir()}, {'gateway.json', 'oidc.json'})
+                self.assertEqual({p.name for p in source.iterdir()}, {'gateway.json', 'oidc.json', 'callback-ca.pem'})
         self.client.upload.side_effect = upload
         result = self.run_attempt()
         self.assertEqual(result['result'], 'installer_completed')

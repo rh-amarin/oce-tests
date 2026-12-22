@@ -130,8 +130,9 @@ Workload Identity Federation credentials are not configured.
 The read-only `HsctlReadClient` was validated against one healthy, existing
 `oce-tests` gateway. Its view is permission-filtered and it does not prove that
 the GitHub Actions identity can access that gateway, create one if absent, or
-fence another worker. A local search did not find an access grant matching the
-`oce-fixer` CI identity. The caller must establish these properties separately.
+fence another worker. The `oce-fixer` CI identity now has gateway-admin access after explicit user
+approval. GitHub OIDC login and the actual worker have not yet been exercised.
+The caller must establish the remaining properties separately.
 
 The `intake_probe` dispatch option on the draft `oce-test.yml` runs only a
 read-only check against an existing issue. It reconstructs a synthetic label
@@ -147,3 +148,10 @@ merge controller remain necessary. The controller verifier checks the actual
 Kubernetes controller container image ID in addition to the deployment pin;
 the external OpenShell agent runtime image remains unverified. Multi-platform
 image indices whose selected manifest has a different digest fail closed.
+
+The sandbox secret-staging path no longer seeds the unused long-lived EnMaaS
+key or copies the cluster ingress wildcard private key. It creates a per-run
+backend certificate and uses an OpenShift re-encrypt Route. An isolated live
+cluster probe verified the router-to-backend TLS path and its temporary
+namespace was deleted. This does not resolve the remaining risk from the
+long-lived gateway credential or prove the complete OCE installation.
