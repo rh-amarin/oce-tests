@@ -10,6 +10,7 @@ import hashlib
 import re
 
 import oce_manifest
+import oce_grpc_exec
 
 MAX_ATTEMPTS = 3
 
@@ -421,8 +422,14 @@ def finish_attempt(state, run_id, worker_id, generation, execution_id, outcome, 
                 not oce_manifest.HEX256.fullmatch(evidence['challenge_sha256'])):
             raise CoordinationError('pass evidence does not match the reserved attempt')
         run['attempts'][-1]['evidence'] = copy.deepcopy(evidence)
+    elif outcome == 'fail' and evidence is not None:
+        if (not isinstance(evidence, dict) or set(evidence) != {'failed_step'} or
+                not isinstance(evidence['failed_step'], str) or not oce_grpc_exec.STAGE.fullmatch(
+                    ('OCE installation: FAIL (failed step: ' + evidence['failed_step'] + ')').encode('utf-8'))):
+            raise CoordinationError('failure stage is invalid')
+        run['attempts'][-1]['failure'] = {'failed_step': evidence['failed_step']}
     elif evidence is not None:
-        raise CoordinationError('failure details belong in sanitized reporting, not pass evidence')
+        raise CoordinationError('inconclusive attempts cannot carry failure evidence')
     run['attempts'][-1]['status'] = outcome
     run['state'] = 'cleaning'
     return value

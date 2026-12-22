@@ -145,7 +145,7 @@ class FullsendRunner:
 
 
 class WorkerRepair:
-    def __init__(self, directory, store, run_id, worker_id, generation, execution, runner):
+    def __init__(self, directory, store, run_id, worker_id, generation, runner):
         root = Path(directory)
         try:
             info = root.lstat()
@@ -158,7 +158,7 @@ class WorkerRepair:
             raise RepairError('valid worker ownership is required')
         self.root, self.store, self.run_id = root, store, run_id
         self.worker_id, self.generation = worker_id, generation
-        self.execution, self.runner = execution, runner
+        self.runner = runner
         self.candidates = []
 
     def repair(self, repo, sha, manifest):
@@ -173,8 +173,7 @@ class WorkerRepair:
                     run['manifest']['sha256'] != oce_manifest.identity(manifest) or
                     (state.get('gateway') or {}).get('id') != self.runner.gateway_id):
                 raise ValueError
-            evidence = self.execution.failure_for(attempt['execution_id'])
-            step = evidence['failed_step']
+            step = (attempt.get('failure') or {}).get('failed_step')
             if not isinstance(step, str) or not oce_grpc_exec.STAGE.fullmatch(
                     ('OCE installation: FAIL (failed step: ' + step + ')').encode('utf-8')):
                 return None
@@ -201,7 +200,7 @@ class WorkerRepair:
             oce_candidate.validate_candidate(destination, manifest['source_commit'], identity['candidate_sha'])
             self.candidates.append(destination)
             return destination, identity['candidate_sha']
-        except (KeyError, TypeError, ValueError, OSError, oce_candidate.CandidateError, oce_patch.PatchError):
+        except (KeyError, AttributeError, TypeError, ValueError, OSError, oce_candidate.CandidateError, oce_patch.PatchError):
             if created and destination is not None and destination not in self.candidates:
                 shutil.rmtree(destination, ignore_errors=True)
             raise RepairError('fixer could not produce a valid candidate') from None

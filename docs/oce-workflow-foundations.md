@@ -208,8 +208,10 @@ path; the existing CLI adapter still treats nonzero exits as inconclusive. The
 gRPC adapter is covered by local protocol and subprocess tests but has not yet
 been wired into an Actions worker or verified against a live gateway.
 
-The fixer bridge accepts only the confirmed, allowlisted failing stage and
-fixed manifest fields. It supplies the existing `oce-fixer` Fullsend agent with
+The worker journals only the confirmed, allowlisted failing stage, allowing
+the fixer bridge to recover that diagnostic without raw logs. Candidate Git
+objects still require durable publication and recovery wiring across runner
+restarts. The fixer bridge accepts the stage and fixed manifest fields. It supplies the existing `oce-fixer` Fullsend agent with
 protected Git files, validates the resulting installer-only patch, and creates
 a candidate commit separate from the result commit. Local worker integration
 tests exercise failure, candidate creation and retest with mocked external

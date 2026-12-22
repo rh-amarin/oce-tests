@@ -160,6 +160,15 @@ class CoordinationTests(unittest.TestCase):
         self.assertIsNone(state['owner'])
         self.assertEqual(state['runs']['one']['attempts'][0]['credential']['state'], 'revoked')
 
+    def test_only_allowlisted_failure_stage_can_be_journaled(self):
+        state = c.claim(self.s, 'one', 'worker-a')
+        state = c.pin_manifest(state, 'one', 'worker-a', 1, sample_manifest())
+        state = c.reserve_attempt(state, 'one', 'worker-a', 1, 'exec', 'sha')
+        with self.assertRaises(c.CoordinationError):
+            c.finish_attempt(state, 'one', 'worker-a', 1, 'exec', 'fail', {'failed_step': 'private-secret'})
+        state = c.finish_attempt(state, 'one', 'worker-a', 1, 'exec', 'fail', {'failed_step': 'render'})
+        self.assertEqual(state['runs']['one']['attempts'][-1]['failure'], {'failed_step': 'render'})
+
     def test_unknown_credential_creation_keeps_lock_until_reconciled(self):
         state = c.claim(self.s, 'one', 'worker-a')
         manifest = sample_manifest()

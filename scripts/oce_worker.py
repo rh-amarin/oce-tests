@@ -166,7 +166,19 @@ def run(store, run_id, worker_id, adapters):
                 observation = 'pass'
         if observation != 'pass':
             outcome = observation if observation in ('fail', 'inconclusive') else 'inconclusive'
-            state = finish_or_cleanup(generation, execution_id, outcome)
+            failure = None
+            if outcome == 'fail':
+                try:
+                    detail = adapters.failure_for(execution_id)
+                    if (isinstance(detail, dict) and set(detail) == {'failed_step'} and
+                            isinstance(detail['failed_step'], str)):
+                        # Validate before writing: only the fixed stage, never raw output.
+                        _, current = store.read()
+                        journal.finish_attempt(current, run_id, worker_id, generation, execution_id, 'fail', detail)
+                        failure = detail
+                except Exception:
+                    failure = None
+            state = finish_or_cleanup(generation, execution_id, outcome, failure)
         # Revoke the gateway credential, clean the install, and remove the
         # protected inference relay independently. Any uncertainty keeps the lock.
         cleaned = True

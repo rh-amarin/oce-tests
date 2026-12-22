@@ -48,17 +48,15 @@ class RepairTests(unittest.TestCase):
         tx(c.pin_manifest, 'run', 'worker', 1, self.manifest)
         tx(c.record_gateway, 'run', 'worker', 1, 'SharedGateway123')
         tx(c.reserve_attempt, 'run', 'worker', 1, 'exec', self.base)
-        tx(c.finish_attempt, 'run', 'worker', 1, 'exec', 'fail')
+        tx(c.finish_attempt, 'run', 'worker', 1, 'exec', 'fail', {'failed_step': 'render'})
         tx(c.cleanup, 'run', 'worker', 1, True, True)
         self.runner = mock.Mock()
         self.runner.gateway_id = 'SharedGateway123'
-        self.execution = mock.Mock()
-        self.execution.failure_for.return_value = {'failed_step': 'render'}
         self.patch = '--- a/install-oce.sh\n+++ b/install-oce.sh\n@@ -1 +1 @@\n-baseline\n+fixed\n'
         self.runner.run.return_value = {'cause': 'script', 'patch': self.patch}
         self.runner.guard_patch.return_value = True
         self.worker = repair.WorkerRepair(str(self.root), self.store, 'run', 'worker', 1,
-                                          self.execution, self.runner)
+                                          self.runner)
 
     def git(self, *args):
         return subprocess.check_output(['git', *args], cwd=self.repo, env=self.env).decode().strip()
@@ -83,7 +81,7 @@ class RepairTests(unittest.TestCase):
             self.worker.repair(str(self.repo), self.base, self.manifest)
         self.runner.run.assert_not_called()
         self.store.state['owner']['worker_id'] = 'worker'
-        self.execution.failure_for.return_value = {'failed_step': 'private-secret'}
+        self.store.state['runs']['run']['attempts'][-1]['failure'] = {'failed_step': 'private-secret'}
         self.assertIsNone(self.worker.repair(str(self.repo), self.base, self.manifest))
         self.runner.run.assert_not_called()
 

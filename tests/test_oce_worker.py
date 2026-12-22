@@ -65,6 +65,7 @@ class WorkerTests(unittest.TestCase):
         self.adapters.gateway_end.side_effect = self.end_gateway
         self.adapters.cleanup.return_value = True
         self.adapters.execute.return_value = 'completed'
+        self.adapters.failure_for.return_value = {'failed_step': 'render'}
         self.adapters.verify.side_effect = self.proof
         self.adapters.credential_begin.side_effect = self.begin_credential
         self.adapters.credential_end.side_effect = self.end_credential
@@ -310,21 +311,20 @@ class WorkerTests(unittest.TestCase):
             return self.resolve_manifest(grant, store, run_id, worker_id, generation)
         self.adapters.resolve.side_effect = resolve
         self.adapters.execute.side_effect = ['fail', 'completed']
-        execution = mock.Mock()
-        execution.failure_for.return_value = {'failed_step': 'render'}
         runner = mock.Mock()
         runner.gateway_id = 'SharedGateway123'
         runner.guard_patch.return_value = True
         runner.run.return_value = {'cause': 'script', 'patch':
             '--- a/install-oce.sh\n+++ b/install-oce.sh\n@@ -1 +1 @@\n-baseline\n+fixed\n'}
         bridge = oce_worker_repair.WorkerRepair(str(self.repo.resolve()), self.store, 'run', 'worker', 1,
-                                               execution, runner)
+                                               runner)
         self.adapters.repair.side_effect = bridge.repair
         self.assertEqual(oce_worker.run(self.store, 'run', 'worker', self.adapters)['state'], 'publishing')
         attempts = self.store.state['runs']['run']['attempts']
         self.assertEqual([attempt['status'] for attempt in attempts], ['fail', 'pass'])
         self.assertNotEqual(attempts[1]['candidate_sha'], self.base)
         self.assertEqual(attempts[0]['candidate_sha'], self.base)
+        self.assertEqual(attempts[0]['failure'], {'failed_step': 'render'})
         runner.run.assert_called_once()
 
     def test_failed_attempt_is_repaired_and_retested(self):
