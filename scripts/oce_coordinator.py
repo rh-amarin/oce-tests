@@ -574,6 +574,18 @@ def record_merge(state, run_id, pr_number, result_sha, merge_sha):
     return value
 
 
+def reserve_report(state, run_id, body_sha256):
+    """Record one issue-comment intent before the GitHub write."""
+    value = _state(state)
+    run = value['runs'].get(run_id)
+    if (not isinstance(run, dict) or run.get('state') != 'finalizing' or run.get('interrupt') is not None or
+            (value.get('owner') or {}).get('run_id') == run_id or not isinstance(body_sha256, str) or
+            not oce_manifest.HEX256.fullmatch(body_sha256) or run.get('report') is not None):
+        raise CoordinationError('report cannot be reserved or requires reconciliation')
+    run['report'] = {'state': 'creating', 'body_sha256': body_sha256}
+    return value
+
+
 def complete(state, run_id, report_id):
     """Record a reconciled issue report created by the trusted reporter."""
     value = _state(state)
@@ -582,8 +594,11 @@ def complete(state, run_id, report_id):
         raise CoordinationError('invalid report identity')
     if run.get('state') == 'complete' and run.get('report_id') == report_id:
         return value
-    if run.get('state') != 'finalizing':
-        raise CoordinationError('run is not finalizing')
+    report = run.get('report')
+    if (run.get('state') != 'finalizing' or run.get('interrupt') is not None or
+            not isinstance(report, dict) or report.get('state') != 'creating'):
+        raise CoordinationError('report was not reserved or was interrupted')
+    run['report']['state'] = 'published'
     run['report_id'] = report_id
     run['state'] = 'complete'
     return value

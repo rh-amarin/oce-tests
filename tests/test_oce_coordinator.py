@@ -98,6 +98,11 @@ class CoordinationTests(unittest.TestCase):
             c.record_merge(state, 'one', 21, 'b' * 40, 'c' * 40)
         state = c.record_merge(state, 'one', 21, 'a' * 40, 'c' * 40)
         self.assertEqual(c.record_merge(state, 'one', 21, 'a' * 40, 'c' * 40), state)
+        with self.assertRaises(c.CoordinationError):
+            c.complete(state, 'one', 123)
+        state = c.reserve_report(state, 'one', 'd' * 64)
+        with self.assertRaises(c.CoordinationError):
+            c.reserve_report(state, 'one', 'd' * 64)
         state = c.complete(state, 'one', 123)
         self.assertEqual(c.complete(state, 'one', 123), state)
         self.assertEqual(state['runs']['one']['state'], 'complete')

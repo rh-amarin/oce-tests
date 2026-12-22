@@ -223,3 +223,9 @@ When no candidate passes, the proposal component can validate the last tested
 installer-only commit and confirm its attempt-specific ref before linking it
 from the issue report. The result PR contains only the baseline result. These
 components are not yet deployed as a controller.
+
+The protected issue reporter verifies the App-authored merged PR, exact merge
+parents, result tree and journal-derived index before rendering a report. It
+reserves one comment intent and reconciles an uncertain write by reading the
+issue, without retrying a create. This adapter is tested locally but is not yet
+deployed or tested against a live issue.
