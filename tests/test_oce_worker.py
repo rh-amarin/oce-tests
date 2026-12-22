@@ -17,6 +17,7 @@ import oce_coordinator as c
 import oce_manifest
 import oce_worker
 import oce_worker_credentials
+import oce_worker_repair
 import oce_relay_kube
 import oce_resolver
 import oce_test_gateway
@@ -290,6 +291,35 @@ class WorkerTests(unittest.TestCase):
         self.assertIsNone(self.store.state['owner'])
         self.adapters.cleanup.assert_called_once()
         self.adapters.publish.assert_called_once()
+
+    def test_worker_calls_fixer_bridge_then_retests_separate_candidate(self):
+        (self.repo / 'keycloak.sh').write_text('protected\n')
+        (self.repo / 'knowledge').mkdir()
+        (self.repo / 'knowledge/gotchas.md').write_text('known details\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'fixer inputs')
+        self.base = self.git('rev-parse', 'HEAD')
+        self.manifest['source_commit'] = self.base
+        def resolve(grant, store, run_id, worker_id, generation):
+            c.transact(store, c.record_gateway, run_id, worker_id, generation, 'SharedGateway123')
+            return self.resolve_manifest(grant, store, run_id, worker_id, generation)
+        self.adapters.resolve.side_effect = resolve
+        self.adapters.execute.side_effect = ['fail', 'completed']
+        execution = mock.Mock()
+        execution.failure_for.return_value = {'failed_step': 'render'}
+        runner = mock.Mock()
+        runner.gateway_id = 'SharedGateway123'
+        runner.run.return_value = {'cause': 'script', 'patch':
+            '--- a/install-oce.sh\n+++ b/install-oce.sh\n@@ -1 +1 @@\n-baseline\n+fixed\n'}
+        bridge = oce_worker_repair.WorkerRepair(str(self.repo.resolve()), self.store, 'run', 'worker', 1,
+                                               execution, runner)
+        self.adapters.repair.side_effect = bridge.repair
+        self.assertEqual(oce_worker.run(self.store, 'run', 'worker', self.adapters)['state'], 'publishing')
+        attempts = self.store.state['runs']['run']['attempts']
+        self.assertEqual([attempt['status'] for attempt in attempts], ['fail', 'pass'])
+        self.assertNotEqual(attempts[1]['candidate_sha'], self.base)
+        self.assertEqual(attempts[0]['candidate_sha'], self.base)
+        runner.run.assert_called_once()
 
     def test_failed_attempt_is_repaired_and_retested(self):
         repair = self.candidate('fixed\n')

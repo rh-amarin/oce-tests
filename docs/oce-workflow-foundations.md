@@ -205,3 +205,11 @@ from an interrupted transport. Only the former can enter the fix-and-retest
 path; the existing CLI adapter still treats nonzero exits as inconclusive. The
 gRPC adapter is covered by local protocol and subprocess tests but has not yet
 been wired into an Actions worker or verified against a live gateway.
+
+The fixer bridge accepts only the confirmed, allowlisted failing stage and
+fixed manifest fields. It supplies the existing `oce-fixer` Fullsend agent with
+protected Git files, validates the resulting installer-only patch, and creates
+a candidate commit separate from the result commit. Local worker integration
+tests exercise failure, candidate creation and retest with mocked external
+services; the Fullsend agent and its shared-gateway login have not run through
+this bridge in GitHub Actions.
