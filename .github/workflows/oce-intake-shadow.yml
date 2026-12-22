@@ -1,0 +1,30 @@
+# Read-only trial of the new intake contract. The legacy OCE workflow remains
+# authoritative until the complete controller and protected verifier exist.
+name: OCE intake shadow
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  inspect:
+    if: >-
+      vars.OCE_WORKFLOW_SHADOW == 'true' &&
+      github.event.label.name == 'agent/oce-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate label grant and request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/oce_intake.py > /dev/null
+          echo 'Shadow intake accepted the grant and request.' >> "$GITHUB_STEP_SUMMARY"

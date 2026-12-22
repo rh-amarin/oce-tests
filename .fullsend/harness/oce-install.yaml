@@ -38,7 +38,8 @@ host_files:
 validation_loop:
   script: scripts/validate-output-schema.sh
   schema: schemas/oce-install-result.schema.json
-  max_iterations: 2
+  # One model invocation per installation attempt: validation must not rerun it.
+  max_iterations: 1
   preflight_check: python3 -I -c "import jsonschema"
 post_script: scripts/post-oce-install.sh
 trigger: "false"

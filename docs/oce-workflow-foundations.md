@@ -1,0 +1,120 @@
+# OCE workflow foundations
+
+These modules are a starting point for the planned Fullsend compatibility
+workflow. They are not wired into the production workflow and do not authorize
+or run tests, create PRs, or merge changes.
+
+`scripts/oce_request.py` normalizes a compatibility-test issue and validates a
+label-event snapshot against a fresh issue, complete event history and the
+labeling person's current permissions. The caller must fetch these inputs from
+GitHub and fail closed on API errors. The webhook does not include an issue-event
+ID, so matching currently requires an exact timestamp and actor match to one
+latest active label event. GitHub webhook and event timestamps must be verified
+against real deliveries before integration; failure to match rejects the request.
+A material request change requires a new grant. The contract accepts only an
+OCE channel; legacy install-retention, planted-bug and configuration overrides
+are rejected if selected.
+
+`scripts/oce_journal.py` supplies SQLite transaction primitives for unique
+issue/grant admission and an atomic maximum of three scenario reservations. A
+reservation is committed before launch and is never refunded. Direct transition
+into testing is forbidden. `preparing` must pass through cleanup if interrupted.
+
+SQLite alone is not a distributed queue, a durable GitHub Actions backend, a
+worker lease or fencing mechanism. Do not deploy the journal on an ephemeral
+runner or a filesystem without reliable SQLite locks. The service adapters, independently protected verifier, gateway credential
+lifecycle, publication controller and authenticated merge gate remain to be
+implemented or connected. The existing
+workflow is unchanged and must not be used to run agent-generated candidates
+with privileged credentials.
+
+Run the local tests with `python3 -I tests/test_oce_workflow.py`.
+
+## Additional components under development
+
+- `oce_verifier.py` sends a fresh challenge through a trusted transport and
+  checks the returned run ID, terminal status and challenge response. It emits
+  only bounded evidence. The transport must be implemented in protected code;
+  the module must not be pointed at sandbox files or a candidate-supplied
+  command. Agent creation, image verification and protected task transport are
+  not yet integrated.
+- `oce_ref_store.py` offers append-only compare-and-swap updates to a dedicated
+  Git branch. `oce_coordinator.py` uses it for ordered admission, exclusive
+  ownership, launch reservations and gateway creation intent. The Git branch
+  must be pre-provisioned and protected against unauthorized writers and force
+  updates. Git history retains every value: do not store credentials, raw logs,
+  or other sensitive material. The backend provides persistence and optimistic
+  concurrency, not external worker fencing, broker authorization or automatic
+  recovery from uncertain execution. The disabled admission workflow can write
+  to it only after the journal is provisioned.
+- `oce_gateway.py` selects a verified `oce-tests` gateway and requires a durable
+  creation reservation before issuing a single create. HyperShell gateway names
+  are not unique, so creation cannot rely on name uniqueness. A timed-out create
+  must be reconciled before another is attempted. This module requires a trusted
+  HyperShell adapter and verified lease/fencing, which are not yet implemented.
+- `oce_merge_gate.py` compares the proposed merge tree to the tested source and
+  restricts failure PRs to an index-only diff. It requires the caller to have
+  already authenticated the evidence and independently checked authorization,
+  required checks, issue/PR linkage, head/base freshness and index contents. It
+  is not an independent GitHub App, signature validator or a complete merge gate.
+
+These components do not deploy, trigger tests or request auto-merge. Do not
+interpret their unit tests as proof that the live workflow is safe.
+
+`oce_candidate.py` validates immutable candidate Git trees: a candidate must
+be based on the selected commit and change only the regular `install-oce.sh`
+file without changing its mode. This is a path and identity check, not a
+sandbox, patch safety proof, or verifier.
+
+`.github/workflows/oce-intake-shadow.yml` connects the new read-only intake to
+GitHub label events only when `OCE_WORKFLOW_SHADOW=true`. It reads the live
+issue, full label-event history and granting actor's current permissions. It
+never launches a test, records a grant, creates a PR or writes an issue. The
+legacy workflow remains active. A shadow test issue must also carry
+`agent/oce-test-manual-only` before the trigger label, or the legacy workflow
+will start an installation. The installed Fullsend workflows may independently
+respond to issue events; review their routing before creating a test issue.
+The event-to-history timestamp assumption remains unverified for real webhook
+deliveries. A local check against issue 35 used a synthetic snapshot and live
+GitHub API reads; it did not validate an actual webhook event.
+
+The worktree's `install-fullsend.sh` now runs a second, fresh challenge via the
+runner-owned checkout after agent creation and before it reports a pass. The
+challenge checks the expected namespace and agent and does not print the raw
+reply. The hosted runner stages its operator helpers from a pinned, reviewed
+snapshot in `scripts/trusted-oce`; release-specific helper code is staged only
+inside the restricted installer sandbox. The verifier still depends on the OCE
+runtime under test and has not been exercised on the live cluster.
+
+A candidate can be validated and materialized into a separate checkout with
+`oce_candidate.py`. The optional candidate path in the launcher deliberately
+stops after materialization. The current Fullsend installer agent can modify
+its writable checkout before launching the script, so it cannot establish that
+the tested source matches the candidate. The deterministic sandbox executor is implemented but not connected to this
+launcher. Independent result verification, termination reconciliation and
+credential fencing must be established before enabling candidate execution.
+
+The worktree includes a disabled `OCE request admission` Actions job. It can
+record a validated label event in an already-provisioned protected Git journal;
+it does not launch a worker. It requires `OCE_WORKFLOW_ADMIT=true` and
+`OCE_TEST_ENABLED=false`, so it must not be enabled as a production cutover:
+the latter also disables the legacy nightly sweep. The journal branch, trusted
+writer restrictions, external worker fencing, protected result publication,
+and reconciliation are prerequisites that have not been provisioned.
+
+`oce_executor.py` implements the intended deterministic OpenShell invocation
+behind a protected caller. It uses a separate execution gateway, validates a
+pinned installer digest and images, and treats uncertain creation or deletion
+as blocking. Its tests use a fake OpenShell client. It is not connected to the
+live launcher: the known OCE configuration/egress path that could expose a
+seeded secret and the full runtime-image verification still need to be closed
+before running agent-generated code against the cluster.
+
+The draft-PR building blocks can create a pending commit, update the fixed
+issue branch using a Git lease, and reconcile one PR with the expected App
+identity and run marker. They are not wired into a controller. Final result
+publication builds a new commit from the tested candidate, removing the pending
+file; the merge-tree check requires an authenticated journal and trusted
+GitHub-side gate that do not yet exist. GitHub auto-merge is currently disabled
+in the repository. No setting should be enabled until the gates and privileges
+have been configured and tested together.

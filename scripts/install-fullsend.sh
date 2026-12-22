@@ -8,6 +8,8 @@ set -euo pipefail
 set +x
 umask 077
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# Host-side OCE operator helpers must come from the protected checkout.
+export OCE_TRUSTED_HELPERS=yes
 : "${ISSUE:?}" "${WORK_DIR:?}" "${OCE_GW_DIR:?}" "${OCE_TEST_API_URL:?}" "${KUBECONFIG:?}" "${SA_FILE:?}" "${ENMAAS_API_KEY_FILE:?}"
 case "$ISSUE" in *[!0-9]*|'') exit 2;; esac
 export OCE_PREFIX="${OCE_TEST_PREFIX:-fs$ISSUE}" RUN_DIR="$WORK_DIR/run-dir"
@@ -17,6 +19,22 @@ case "$digits" in ''|*[!0-9]*) exit 2;; esac
 [ -z "${OCE_SSO_USERS:-}" ] || { echo 'SSO user seeding is not supported in sandbox mode' >&2; exit 1; }
 case "$OCE_TEST_API_URL" in https://c111-e.us-east.containers.cloud.ibm.com:31195) ;; *) echo 'unexpected Kubernetes API endpoint' >&2; exit 1;; esac
 [ -z "${OCE_TEST_CA:-}" ] || { echo 'proxy mode requires the public API certificate and no pinned CA' >&2; exit 1; }
+mkdir -p "$WORK_DIR"
+# Only the sandbox receives a candidate checkout. Every privileged runner
+# phase above and below uses ROOT, which must be the protected, clean checkout.
+target_repo=$ROOT
+if [ -n "${OCE_CANDIDATE_SHA:-}" ]; then
+  : "${OCE_PROTECTED_SHA:?candidate requires the protected source revision}"
+  [ "$(git -C "$ROOT" rev-parse HEAD)" = "$OCE_PROTECTED_SHA" ] || { echo 'protected checkout revision mismatch' >&2; exit 1; }
+  [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=all)" ] || { echo 'protected checkout is not clean' >&2; exit 1; }
+  target_repo="$WORK_DIR/candidate"
+  python3 -I "$ROOT/scripts/oce_candidate.py" "$ROOT" "$OCE_PROTECTED_SHA" "$OCE_CANDIDATE_SHA" "$target_repo"
+  # The current Fullsend installer agent can modify its checkout before running
+  # it. Until a deterministic executor enforces the tested commit, do not launch
+  # a model-controlled candidate with cluster access or claim a verified result.
+  echo 'candidate execution requires a deterministic protected executor' >&2
+  exit 1
+fi
 mkdir -p "$WORK_DIR" "$RUN_DIR" "$WORK_DIR/input"
 # Refuse to overwrite a previously kept or partially installed run.
 for ns in "$OCE_PREFIX-system" "$OCE_PREFIX-db" "$OCE_PREFIX-bridge"; do
@@ -67,7 +85,7 @@ export GOOGLE_APPLICATION_CREDENTIALS="$WORK_DIR/vertex-placeholder.json"
 export OPENSHELL_GATEWAY="$gw" FULLSEND_GATEWAY_NAME="$gw"
 unset KEYCLOAK_ADMIN_CLIENT_ID KEYCLOAK_ADMIN_CLIENT_SECRET ENMAAS_API_KEY_FILE SA_FILE
 rc=0
-fullsend run oce-install --fullsend-dir "$ROOT/.fullsend" --target-repo "$ROOT" || rc=$?
+fullsend run oce-install --fullsend-dir "$ROOT/.fullsend" --target-repo "$target_repo" || rc=$?
 rm -f "$WORK_DIR/vertex-placeholder.json"
 [ "$rc" -eq 0 ] && [ -s "$OCE_INSTALL_OUTPUT" ] && jq -e '.result == "PASS" and .exit_code == 0' "$OCE_INSTALL_OUTPUT" >/dev/null || exit 1
 # Runner phase after the sandbox: the credential source with the EnMaaS key and the Agent,
@@ -77,6 +95,11 @@ export ENMAAS_API_KEY_FILE=$RUNNER_ENMAAS_KEY_FILE SA_FILE=$RUNNER_SA_FILE OCE_S
 bash "$ROOT/install-oce.sh" post-sandbox
 bash "$ROOT/install-oce.sh" model-source
 bash "$ROOT/install-oce.sh" agent
-# The agent result is not sufficient by itself: check the real deployment state.
+# Verify the deployments and their resolved controller pin from the runner.
 kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" rollout status deploy/openclaw-enterprise-api --timeout=60s >/dev/null
 kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" rollout status deploy/openclaw-enterprise-worker --timeout=60s >/dev/null
+python3 -I "$ROOT/scripts/oce_verify_deployments.py"
+# Execute a separate fresh challenge from the runner-owned checkout and state.
+# Keep the raw turn and verification evidence private; neither comes from the sandbox.
+python3 -I "$ROOT/scripts/oce_verify_runner.py" > "$WORK_DIR/verification.json"
+jq -e '.result == "pass"' "$WORK_DIR/verification.json" >/dev/null

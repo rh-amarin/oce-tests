@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from test_oce_manifest import sample as sample_manifest
+import oce_coordinator as c
+
+
+def grant(issue, event):
+    return {'repository_id': 1, 'issue_id': issue, 'issue_number': issue, 'grant_id': event,
+            'actor_id': 10, 'request_sha256': 'x', 'request': {'oce_channel': 'latest'}}
+
+
+class CoordinationTests(unittest.TestCase):
+    def setUp(self):
+        self.s = c.accept(c.initial_state(), 'one', grant(1, 11))
+
+    def test_duplicate_grant_is_idempotent_but_issue_cannot_repeat(self):
+        self.assertEqual(self.s, c.accept(self.s, 'one', grant(1, 11)))
+        with self.assertRaises(c.CoordinationError):
+            c.accept(self.s, 'two', grant(1, 12))
+
+    def test_queue_is_ordered_and_cluster_ownership_exclusive(self):
+        self.s = c.accept(self.s, 'two', grant(2, 12))
+        with self.assertRaises(c.CoordinationError):
+            c.claim(self.s, 'two', 'worker-b')
+        self.s = c.claim(self.s, 'one', 'worker-a')
+        self.s = c.pin_manifest(self.s, 'one', 'worker-a', 1, sample_manifest())
+        with self.assertRaises(c.CoordinationError):
+            c.claim(self.s, 'two', 'worker-b')
+
+    def test_reservations_cannot_exceed_three_or_reuse_execution_id(self):
+        self.s = c.claim(self.s, 'one', 'worker-a')
+        self.s = c.pin_manifest(self.s, 'one', 'worker-a', 1, sample_manifest())
+        for n in range(1, 4):
+            self.s = c.reserve_attempt(self.s, 'one', 'worker-a', 1, f'exec-{n}', 'sha')
+            with self.assertRaises(c.CoordinationError):
+                c.reserve_attempt(self.s, 'one', 'worker-a', 1, f'exec-{n}', 'sha')
+            self.s = c.finish_attempt(self.s, 'one', 'worker-a', 1, f'exec-{n}', 'fail')
+            if n < 3:
+                self.s = c.cleanup(self.s, 'one', 'worker-a', 1, True, retry=True)
+        with self.assertRaises(c.CoordinationError):
+            c.cleanup(self.s, 'one', 'worker-a', 1, True, retry=True)
+        self.s = c.cleanup(self.s, 'one', 'worker-a', 1, True)
+        self.assertEqual(len(self.s['runs']['one']['attempts']), 3)
+        self.assertIsNone(self.s['owner'])
+
+    def test_uncertain_cleanup_blocks_next_run(self):
+        self.s = c.accept(self.s, 'two', grant(2, 12))
+        self.s = c.claim(self.s, 'one', 'worker-a')
+        self.s = c.pin_manifest(self.s, 'one', 'worker-a', 1, sample_manifest())
+        self.s = c.reserve_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'sha')
+        self.s = c.finish_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'inconclusive')
+        self.s = c.cleanup(self.s, 'one', 'worker-a', 1, False)
+        with self.assertRaises(c.CoordinationError):
+            c.claim(self.s, 'two', 'worker-b')
+        self.s = c.cleanup(self.s, 'one', 'worker-a', 1, True)
+        self.s = c.claim(self.s, 'two', 'worker-b')
+        self.assertEqual(self.s['owner']['generation'], 2)
+        with self.assertRaises(c.CoordinationError):
+            c.reserve_attempt(self.s, 'two', 'worker-a', 1, 'old', 'sha')
+
+    def test_aborted_preparation_cannot_retry_without_a_failed_attempt(self):
+        self.s = c.claim(self.s, 'one', 'worker-a')
+        self.s = c.pin_manifest(self.s, 'one', 'worker-a', 1, sample_manifest())
+        self.s = c.abort_preparation(self.s, 'one', 'worker-a', 1)
+        with self.assertRaises(c.CoordinationError):
+            c.cleanup(self.s, 'one', 'worker-a', 1, True, retry=True)
+
+    def test_one_issue_has_one_recorded_pr(self):
+        state = c.claim(self.s, 'one', 'worker-a')
+        state = c.record_pr(state, 'one', 'worker-a', 1, 21, 'oce-agent/issue-1')
+        self.assertEqual(c.record_pr(state, 'one', 'worker-a', 1, 21, 'oce-agent/issue-1'), state)
+        with self.assertRaises(c.CoordinationError):
+            c.record_pr(state, 'one', 'worker-a', 1, 22, 'oce-agent/issue-1')
+        with self.assertRaises(c.CoordinationError):
+            c.record_pr(state, 'one', 'worker-a', 1, 21, 'other')
+
+    def test_manifest_is_required_and_cannot_change(self):
+        state = c.claim(self.s, 'one', 'worker-a')
+        with self.assertRaises(c.CoordinationError):
+            c.reserve_attempt(state, 'one', 'worker-a', 1, 'exec', 'sha')
+        state = c.pin_manifest(state, 'one', 'worker-a', 1, sample_manifest())
+        changed = sample_manifest()
+        changed['openshell_version'] = 'v9.9.9'
+        with self.assertRaises(c.CoordinationError):
+            c.pin_manifest(state, 'one', 'worker-a', 1, changed)
+
+    def test_revocation_prevents_retries_and_keeps_lock_until_cleanup(self):
+        self.s = c.accept(self.s, 'two', grant(2, 12))
+        self.s = c.claim(self.s, 'one', 'worker-a')
+        self.s = c.pin_manifest(self.s, 'one', 'worker-a', 1, sample_manifest())
+        self.s = c.reserve_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'sha')
+        self.s = c.interrupt(self.s, 'one', 'revoked')
+        with self.assertRaises(c.CoordinationError):
+            c.finish_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'pass')
+        self.s = c.finish_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'inconclusive')
+        self.s = c.cleanup(self.s, 'one', 'worker-a', 1, False)
+        with self.assertRaises(c.CoordinationError):
+            c.claim(self.s, 'two', 'worker-b')
+        self.s = c.cleanup(self.s, 'one', 'worker-a', 1, True)
+        self.assertEqual(self.s['runs']['one']['state'], 'revoked')
+        self.assertIsNone(self.s['owner'])
+
+    def test_interrupt_cannot_bypass_uncertain_gateway_creation(self):
+        self.s = c.claim(self.s, 'one', 'worker-a')
+        self.s = c.reserve_gateway_creation(self.s, 'one', 'worker-a', 1)
+        self.s = c.interrupt(self.s, 'one', 'cancelled')
+        self.s = c.abort_preparation(self.s, 'one', 'worker-a', 1)
+        with self.assertRaises(c.CoordinationError):
+            c.cleanup(self.s, 'one', 'worker-a', 1, True)
+
+    def test_gateway_creation_is_reserved_once_and_uncertainty_blocks_release(self):
+        self.s = c.claim(self.s, 'one', 'worker-a')
+        self.s = c.pin_manifest(self.s, 'one', 'worker-a', 1, sample_manifest())
+        self.s = c.reserve_gateway_creation(self.s, 'one', 'worker-a', 1)
+        with self.assertRaises(c.CoordinationError):
+            c.reserve_gateway_creation(self.s, 'one', 'worker-a', 1)
+        with self.assertRaises(c.CoordinationError):
+            c.reserve_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'sha')
+        self.s = c.abort_preparation(self.s, 'one', 'worker-a', 1)
+        with self.assertRaises(c.CoordinationError):
+            c.cleanup(self.s, 'one', 'worker-a', 1, True)
+
+    def test_verified_gateway_id_cannot_be_replaced(self):
+        self.s = c.claim(self.s, 'one', 'worker-a')
+        self.s = c.pin_manifest(self.s, 'one', 'worker-a', 1, sample_manifest())
+        self.s = c.record_gateway(self.s, 'one', 'worker-a', 1, 'gw-1')
+        with self.assertRaises(c.CoordinationError):
+            c.record_gateway(self.s, 'one', 'worker-a', 1, 'gw-2')
+
+    def test_pass_requires_evidence_bound_to_attempt_and_manifest(self):
+        self.s = c.claim(self.s, 'one', 'worker-a')
+        manifest = sample_manifest()
+        self.s = c.pin_manifest(self.s, 'one', 'worker-a', 1, manifest)
+        self.s = c.reserve_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'sha')
+        with self.assertRaises(c.CoordinationError):
+            c.finish_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'pass')
+        proof = {'candidate_sha': 'wrong', 'manifest_sha256': self.s['runs']['one']['manifest']['sha256'],
+                 'agent_run_id': 'turn', 'challenge_sha256': 'e' * 64,
+                 'controller_image': manifest['controller_image'], 'runtime_image': manifest['runtime_image'],
+                 'openshell_version': manifest['openshell_version'], 'openshell_build': manifest['openshell_build']}
+        with self.assertRaises(c.CoordinationError):
+            c.finish_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'pass', proof)
+        proof['candidate_sha'] = 'sha'
+        result = c.finish_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'pass', proof)
+        self.assertEqual(result['runs']['one']['attempts'][0]['evidence'], proof)
+
+    def test_cannot_manipulate_incorrect_owner_or_finish_unknown_attempt(self):
+        self.s = c.claim(self.s, 'one', 'worker-a')
+        self.s = c.pin_manifest(self.s, 'one', 'worker-a', 1, sample_manifest())
+        with self.assertRaises(c.CoordinationError):
+            c.reserve_attempt(self.s, 'one', 'attacker', 1, 'exec', 'sha')
+        self.s = c.reserve_attempt(self.s, 'one', 'worker-a', 1, 'exec', 'sha')
+        with self.assertRaises(c.CoordinationError):
+            c.finish_attempt(self.s, 'one', 'worker-a', 1, 'another', 'pass')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -593,8 +593,12 @@ operator_session() {
   else cred=$(ls -dt "$HOME"/.local/state/occ/installation-credentials/*/ | head -1); fi
   export OCC_SERVICE_KEY_FILE="${cred}bootstrap-client-key.json"
   [ -s "$OCC_SERVICE_KEY_FILE" ] || die "no bootstrap client key in $cred"
-  ( cd "$src" && source docs/snippets/openshell-quickstart/stage-session.sh )
-  rm -rf "$RUN_DIR/kubernetes"; cp -R "$src/docs/snippets/openshell-quickstart/kubernetes" "$RUN_DIR/kubernetes"
+  # Hosted runner helpers come from the protected checkout; the restricted
+  # installer sandbox uses helpers from the selected OCE release.
+  local helper_scope=host
+  if sandbox; then helper_scope=sandbox; fi
+  bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/stage-oce-helpers.sh" \
+    "$src/docs/snippets/openshell-quickstart" "$RUN_DIR" "$helper_scope"
   # Same substitutions for the helpers run later (trusted peers, request helpers); the Envoy Service
   # name carries a per-install hash.
   local envoy_svc
@@ -605,7 +609,6 @@ operator_session() {
     perl -pi -e "s/oce-system/$NS/g" "$f"
     [ -z "$envoy_svc" ] || perl -pi -e "s/occ-gateway-362888b35fce/$envoy_svc/g" "$f"
   done
-  install -m 600 "$src/docs/snippets/openshell-quickstart/platform-kubernetes.sh" "$RUN_DIR/platform.sh"
   perl -pi -e "s/oce-system/$NS/g" "$RUN_DIR/platform.sh"
   set +u
   # shellcheck disable=SC1091
@@ -1205,6 +1208,7 @@ stage_agent() {
   agent_phase namespace
   local namespace modelSource request_id work status revision network_revision=""
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
+  printf '%s\n' "$namespace" > "$RUN_DIR/agent-namespace-id"
   export namespace base="/namespaces/$namespace" TENANT_NAMESPACE
   TENANT_NAMESPACE=$(k get ns -l "openclaw.dev/namespace=$namespace" -o json | jq -er '.items|select(length==1)|first.metadata.name')
   modelSource=$(jq -er .data.id "$RUN_DIR/model-source.json")
@@ -1315,11 +1319,18 @@ stage_chat() {
   export namespace agent
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
   agent=$(cat "$RUN_DIR/agent-id" 2>/dev/null || jq -er '.data.agentId' "$RUN_DIR/agent-provision-status.json")
-  printf '%s\n' 'Reply with OCE_READY.' > "$RUN_DIR/agent-prompt"
+  local expected=OCE_READY
+  if [ -n "${OCE_VERIFY_TOKEN:-}" ]; then
+    [[ "$OCE_VERIFY_TOKEN" =~ ^OCE_READY_[0-9a-f]{48}$ ]] || die "invalid verification challenge"
+    [ "$namespace" = "${OCE_VERIFY_NAMESPACE:-}" ] || die "verification namespace changed"
+    [ "$agent" = "${OCE_VERIFY_AGENT:-}" ] || die "verification agent changed"
+    expected=$OCE_VERIFY_TOKEN
+  fi
+  printf 'Reply with exactly this token: %s\n' "$expected" > "$RUN_DIR/agent-prompt"
   export OCC_TEST=1
   turn "$RUN_DIR/agent-prompt" > "$RUN_DIR/agent-result.json"
-  jq -e '.outcome.status=="ok" and (.outcome.terminalReply.text|contains("OCE_READY"))' "$RUN_DIR/agent-result.json" >/dev/null &&
-    say "agent answered OCE_READY" || { jq -c . "$RUN_DIR/agent-result.json" | cut -c1-800; die "agent did not answer OCE_READY"; }
+  jq -e --arg expected "$expected" '.outcome.status=="ok" and (.outcome.terminalReply.text|contains($expected))' "$RUN_DIR/agent-result.json" >/dev/null &&
+    say "agent answered the challenge" || die "agent did not answer the challenge; see structured agent diagnostics"
 }
 
 # ---- route (public callback host via OpenShift Route) --------------------------

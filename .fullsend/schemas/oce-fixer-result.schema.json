@@ -33,7 +33,35 @@
     "patch": {
       "type": "string",
       "maxLength": 60000,
-      "description": "unified diff (git diff) of the edits to install-oce.sh, keycloak.sh and knowledge/; empty when nothing changed"
+      "description": "unified diff of install-oce.sh only; empty for non-script causes or when no safe fix is known"
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "cause": {
+            "enum": [
+              "upstream",
+              "environment",
+              "unknown"
+            ]
+          }
+        },
+        "required": [
+          "cause"
+        ]
+      },
+      "then": {
+        "properties": {
+          "fix": {
+            "maxLength": 0
+          },
+          "patch": {
+            "maxLength": 0
+          }
+        }
+      }
+    }
+  ]
 }

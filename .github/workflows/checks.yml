@@ -21,10 +21,34 @@ jobs:
         run: |
           bash tests/run.sh
           bash tests/test-sandbox-install.sh
+          bash tests/test-trusted-oce-helpers.sh
           bash tests/test-sandbox-identity.sh
           bash tests/test-oce-helper-job.sh
           python3 -I tests/test-sandbox-policy.py
           python3 -I tests/test-agent-diagnostics.py
+          python3 -I tests/test_oce_workflow.py
+          python3 -I tests/test_oce_candidate.py
+          python3 -I tests/test_oce_patch.py
+          python3 -I tests/test_oce_execution_boundary.py
+          python3 -I tests/test_oce_executor.py
+          python3 -I tests/test_oce_fixer_schema.py
+          python3 -I tests/test_oce_manifest.py
+          python3 -I tests/test_oce_index.py
+          python3 -I tests/test_oce_publish.py
+          python3 -I tests/test_oce_github_pr.py
+          python3 -I tests/test_oce_branch.py
+          python3 -I tests/test_oce_pending.py
+          python3 -I tests/test_oce_intake.py
+          python3 -I tests/test_oce_admit.py
+          python3 -I tests/test_oce_verifier.py
+          python3 -I tests/test_oce_verify_runner.py
+          python3 -I tests/test_oce_verify_deployments.py
+          python3 -I tests/test_oce_ref_store.py
+          python3 -I tests/test_oce_coordinator.py
+          python3 -I tests/test_oce_worker.py
+          python3 -I tests/test_oce_merge_gate.py
+          python3 -I tests/test_oce_gateway.py
+          python3 -I tests/test_oce_pipeline.py
       - name: shellcheck
         run: shellcheck -S error scripts/*.sh scripts/hosted/*.sh .fullsend/scripts/*.sh install-oce.sh keycloak.sh tests/*.sh
       - name: Secret scan of the change

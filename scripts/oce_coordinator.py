@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Pure state transitions for the protected OCE Git-ref journal.
+
+Mutations are persisted with RefStore's compare-and-swap. This module does not
+perform GitHub authorization, dispatch tests, provide a credential broker, or
+fence an external worker; the caller must enforce those separately.
+"""
+import copy
+
+import oce_manifest
+
+MAX_ATTEMPTS = 3
+
+
+class CoordinationError(ValueError):
+    pass
+
+
+def initial_state():
+    return {'version': 1, 'next_sequence': 1, 'generation': 0, 'owner': None, 'gateway': None, 'runs': {}}
+
+
+def _state(state):
+    if not isinstance(state, dict) or state.get('version') != 1 or not isinstance(state.get('runs'), dict):
+        raise CoordinationError('invalid journal state')
+    return copy.deepcopy(state)
+
+
+def accept(state, run_id, grant):
+    """Record one validated human grant; retries for the identical run are idempotent."""
+    value = _state(state)
+    if not isinstance(run_id, str) or not run_id or not isinstance(grant, dict):
+        raise CoordinationError('invalid run or grant')
+    required = ('repository_id', 'issue_id', 'issue_number', 'grant_id', 'actor_id', 'request_sha256', 'request')
+    if any(key not in grant for key in required):
+        raise CoordinationError('incomplete grant')
+    existing = value['runs'].get(run_id)
+    if existing is not None:
+        if existing.get('grant') == grant:
+            return value
+        raise CoordinationError('run identity already belongs to a different grant')
+    for other in value['runs'].values():
+        old = other['grant']
+        if old['repository_id'] == grant['repository_id'] and (old['issue_id'] == grant['issue_id'] or old['grant_id'] == grant['grant_id']):
+            raise CoordinationError('issue or grant already accepted')
+    seq = value.get('next_sequence')
+    if not isinstance(seq, int) or isinstance(seq, bool) or seq < 1:
+        raise CoordinationError('invalid acceptance sequence')
+    value['runs'][run_id] = {'grant': copy.deepcopy(grant), 'sequence': seq, 'state': 'queued', 'attempts': [], 'manifest': None, 'pr': None, 'interrupt': None}
+    value['next_sequence'] = seq + 1
+    return value
+
+
+def interrupt(state, run_id, reason):
+    """Record an authorized stop request; never release active resources here."""
+    value = _state(state)
+    if reason not in ('cancelled', 'revoked', 'superseded'):
+        raise CoordinationError('invalid interrupt')
+    run = value['runs'].get(run_id)
+    if not isinstance(run, dict) or run['state'] in ('complete', 'cancelled', 'revoked', 'superseded'):
+        raise CoordinationError('run cannot be interrupted')
+    if run.get('interrupt') not in (None, reason):
+        raise CoordinationError('run already has a different interrupt')
+    run['interrupt'] = reason
+    if run['state'] in ('queued', 'publishing', 'awaiting_merge'):
+        run['state'] = reason
+    return value
+
+
+def claim(state, run_id, worker_id):
+    """Claim the first queued run; ownership never expires or transfers silently."""
+    value = _state(state)
+    if not isinstance(worker_id, str) or not worker_id:
+        raise CoordinationError('missing worker identity')
+    if value.get('owner') is not None:
+        raise CoordinationError('cluster is owned or awaiting reconciliation')
+    run = value['runs'].get(run_id)
+    queued = [r['sequence'] for r in value['runs'].values() if r['state'] == 'queued']
+    if not run or run['state'] != 'queued' or not queued or run['sequence'] != min(queued):
+        raise CoordinationError('run is not first in the queue')
+    generation = value.get('generation')
+    if not isinstance(generation, int) or isinstance(generation, bool) or generation < 0:
+        raise CoordinationError('invalid generation')
+    value['generation'] = generation + 1
+    value['owner'] = {'run_id': run_id, 'worker_id': worker_id, 'generation': generation + 1}
+    run['state'] = 'preparing'
+    return value
+
+
+def _owned(value, run_id, worker_id, generation):
+    if value.get('owner') != {'run_id': run_id, 'worker_id': worker_id, 'generation': generation}:
+        raise CoordinationError('worker does not own the current generation')
+    run = value['runs'].get(run_id)
+    if not isinstance(run, dict):
+        raise CoordinationError('run not found')
+    return run
+
+
+def record_pr(state, run_id, worker_id, generation, number, branch):
+    """Record the one draft PR for this issue after trusted forge verification."""
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if run.get('interrupt') is not None:
+        raise CoordinationError('run was interrupted')
+    if run['state'] != 'preparing' or type(number) is not int or number < 1:
+        raise CoordinationError('invalid PR identity')
+    expected = 'oce-agent/issue-' + str(run['grant']['issue_number'])
+    if branch != expected:
+        raise CoordinationError('unexpected PR branch')
+    record = {'number': number, 'branch': branch}
+    if run.get('pr') not in (None, record):
+        raise CoordinationError('run already has a different PR')
+    run['pr'] = record
+    return value
+
+
+def pin_manifest(state, run_id, worker_id, generation, manifest):
+    """Freeze resolved external inputs once for all attempts in this run."""
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if run.get('interrupt') is not None:
+        raise CoordinationError('run was interrupted')
+    if run['state'] != 'preparing':
+        raise CoordinationError('run is not preparing')
+    try:
+        identity = oce_manifest.identity(manifest)
+    except oce_manifest.ManifestError as exc:
+        raise CoordinationError('invalid immutable input manifest') from exc
+    record = {'sha256': identity, 'inputs': copy.deepcopy(manifest)}
+    if run.get('manifest') not in (None, record):
+        raise CoordinationError('run inputs are already pinned')
+    run['manifest'] = record
+    return value
+
+
+def reserve_gateway_creation(state, run_id, worker_id, generation):
+    """Record one creation intent before calling the non-idempotent API."""
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if run.get('interrupt') is not None:
+        raise CoordinationError('run was interrupted')
+    if run['state'] != 'preparing' or value.get('gateway') is not None:
+        raise CoordinationError('gateway is already recorded or needs reconciliation')
+    value['gateway'] = {'state': 'creating', 'run_id': run_id, 'generation': generation}
+    return value
+
+
+def record_gateway(state, run_id, worker_id, generation, gateway_id):
+    """Record a gateway after the trusted adapter has verified its identity."""
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if run.get('interrupt') is not None:
+        raise CoordinationError('run was interrupted')
+    if run['state'] != 'preparing' or not isinstance(gateway_id, str) or not gateway_id:
+        raise CoordinationError('invalid gateway identity')
+    current = value.get('gateway')
+    if current is not None and current not in (
+        {'state': 'creating', 'run_id': run_id, 'generation': generation},
+        {'state': 'ready', 'id': gateway_id},
+    ):
+        raise CoordinationError('gateway identity changed or needs reconciliation')
+    value['gateway'] = {'state': 'ready', 'id': gateway_id}
+    return value
+
+
+def reserve_attempt(state, run_id, worker_id, generation, execution_id, candidate_sha):
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if run['state'] != 'preparing':
+        raise CoordinationError('run is not preparing')
+    if run.get('interrupt') is not None:
+        raise CoordinationError('run was interrupted')
+    if run.get('manifest') is None:
+        raise CoordinationError('run inputs have not been pinned')
+    if isinstance(value.get('gateway'), dict) and value['gateway'].get('state') == 'creating':
+        raise CoordinationError('gateway creation needs reconciliation')
+    if not isinstance(execution_id, str) or not execution_id or not isinstance(candidate_sha, str) or not candidate_sha:
+        raise CoordinationError('missing execution or candidate identity')
+    attempts = run['attempts']
+    if len(attempts) >= MAX_ATTEMPTS:
+        raise CoordinationError('attempt budget exhausted')
+    if any(execution_id == attempt['execution_id'] for r in value['runs'].values() for attempt in r['attempts']):
+        raise CoordinationError('execution identity already reserved')
+    attempts.append({'ordinal': len(attempts) + 1, 'execution_id': execution_id, 'candidate_sha': candidate_sha, 'status': 'reserved'})
+    run['state'] = 'testing'
+    return value
+
+
+def abort_preparation(state, run_id, worker_id, generation):
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if run['state'] != 'preparing':
+        raise CoordinationError('run is not preparing')
+    run['state'] = 'cleaning'
+    return value
+
+
+def finish_attempt(state, run_id, worker_id, generation, execution_id, outcome, evidence=None):
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if run['state'] != 'testing' or not run['attempts'] or run['attempts'][-1]['execution_id'] != execution_id:
+        raise CoordinationError('attempt is not the active execution')
+    if outcome not in ('pass', 'fail', 'inconclusive'):
+        raise CoordinationError('invalid outcome')
+    if run.get('interrupt') is not None and outcome != 'inconclusive':
+        raise CoordinationError('interrupted attempts must be inconclusive')
+    if outcome == 'pass':
+        # These fields must be assembled by a protected verifier, not by the
+        # installer. Recording them does not itself authenticate that verifier.
+        expected = run['manifest']
+        inputs = expected['inputs']
+        keys = {'candidate_sha', 'manifest_sha256', 'agent_run_id', 'challenge_sha256',
+                'controller_image', 'runtime_image', 'openshell_version', 'openshell_build'}
+        if not isinstance(evidence, dict) or set(evidence) != keys:
+            raise CoordinationError('pass requires complete protected evidence')
+        if (evidence['candidate_sha'] != run['attempts'][-1]['candidate_sha'] or
+                evidence['manifest_sha256'] != expected['sha256'] or
+                evidence['controller_image'] != inputs['controller_image'] or
+                evidence['runtime_image'] != inputs['runtime_image'] or
+                evidence['openshell_version'] != inputs['openshell_version'] or
+                evidence['openshell_build'] != inputs['openshell_build'] or
+                not isinstance(evidence['agent_run_id'], str) or not evidence['agent_run_id'] or
+                not isinstance(evidence['challenge_sha256'], str) or
+                not oce_manifest.HEX256.fullmatch(evidence['challenge_sha256'])):
+            raise CoordinationError('pass evidence does not match the reserved attempt')
+        run['attempts'][-1]['evidence'] = copy.deepcopy(evidence)
+    elif evidence is not None:
+        raise CoordinationError('failure details belong in sanitized reporting, not pass evidence')
+    run['attempts'][-1]['status'] = outcome
+    run['state'] = 'cleaning'
+    return value
+
+
+def cleanup(state, run_id, worker_id, generation, cleaned, retry=False):
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if run['state'] not in ('cleaning', 'cleanup_blocked') or not isinstance(cleaned, bool):
+        raise CoordinationError('cleanup cannot be recorded')
+    if cleaned and isinstance(value.get('gateway'), dict) and value['gateway'].get('state') == 'creating':
+        raise CoordinationError('uncertain gateway creation requires reconciliation')
+    if not cleaned:
+        run['state'] = 'cleanup_blocked'
+    elif run.get('interrupt') is not None:
+        run['state'] = run['interrupt']
+        value['owner'] = None
+    elif retry:
+        if not run['attempts'] or len(run['attempts']) >= MAX_ATTEMPTS or run['attempts'][-1]['status'] != 'fail':
+            raise CoordinationError('run cannot retry')
+        run['state'] = 'preparing'
+    else:
+        run['state'] = 'publishing'
+        value['owner'] = None
+    return value
+
+
+def transact(store, operation, *args, **kwargs):
+    """Apply one pure transition using the store's compare-and-swap.
+
+    A failed or uncertain publish is never retried here. Re-read and reconcile
+    the operation identity before initiating external work.
+    """
+    base, previous = store.read()
+    current = operation(previous, *args, **kwargs)
+    if current == previous:
+        return base, current
+    commit = store.publish(base, current)
+    return commit, current
