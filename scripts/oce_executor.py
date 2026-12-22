@@ -18,6 +18,7 @@ import tempfile
 from urllib.parse import urlsplit
 
 import oce_manifest
+import oce_grpc_exec
 
 IMAGE = re.compile(r'^\S+@sha256:[0-9a-f]{64}$')
 NAME = re.compile(r'^oce-attempt-[a-z0-9-]{1,48}$')
@@ -146,9 +147,12 @@ def run_attempt(client, *, gateway, name, candidate, installer_sha256, manifest,
                                  ['/bin/sh', '-c', code, 'oce-verify', digest])
             # CLI exit 1 can mean either a remote test failure or transport
             # failure. Until independently distinguished, it is inconclusive.
-            if status != 0:
+            if isinstance(status, oce_grpc_exec.ExecExit):
+                outcome = 'installer_completed' if status.code == 0 else 'installer_failed'
+            elif type(status) is int and status == 0:
+                outcome = 'installer_completed'
+            else:
                 raise ExecutionError('installer execution outcome is inconclusive')
-            outcome = 'installer_completed'
         except ExecutionError:
             raise
         except Exception:
@@ -166,8 +170,9 @@ def run_attempt(client, *, gateway, name, candidate, installer_sha256, manifest,
 
 class OpenShellClient:
     """Minimal CLI adapter. Outputs are suppressed except bounded JSON listings."""
-    def __init__(self, binary='openshell'):
+    def __init__(self, binary='openshell', rpc_exec=None):
         self.binary = binary
+        self.rpc_exec = rpc_exec
 
     def _command(self, gateway, *args, timeout=120, collect=False, allow_failure=False):
         env = os.environ.copy()
@@ -218,6 +223,8 @@ class OpenShellClient:
         self._command(gateway, 'sandbox', 'upload', '--no-git-ignore', name, source, destination, timeout=300)
 
     def exec(self, gateway, name, workdir, environment, command):
+        if self.rpc_exec is not None:
+            return self.rpc_exec.exec(gateway, name, workdir, environment, command)
         args = ['sandbox', 'exec', '--no-login-shell', '--no-tty', '--workdir', workdir, '--timeout', '2700']
         for key, value in sorted(environment.items()):
             args += ['--env', key + '=' + value]

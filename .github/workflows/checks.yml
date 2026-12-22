@@ -34,6 +34,7 @@ jobs:
           python3 -I tests/test_oce_patch.py
           python3 -I tests/test_oce_execution_boundary.py
           python3 -I tests/test_oce_executor.py
+          python3 -I tests/test_oce_grpc_exec.py
           python3 -I tests/test_oce_ephemeral_identity.py
           python3 -I tests/test_oce_fixer_schema.py
           python3 -I tests/test_oce_manifest.py

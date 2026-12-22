@@ -12,6 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_oce_manifest import sample as sample_manifest
 import oce_executor as executor
+import oce_grpc_exec
 
 
 class ExecutorTests(unittest.TestCase):
@@ -110,6 +111,11 @@ class ExecutorTests(unittest.TestCase):
             self.run_attempt()
         self.client.delete.assert_called_once()
         self.assertEqual(self.client.list_names.call_count, 2)
+
+    def test_confirmed_remote_failure_is_distinct_from_transport_failure(self):
+        self.client.exec.return_value = oce_grpc_exec.ExecExit(7)
+        self.assertEqual(self.run_attempt()['result'], 'installer_failed')
+        self.client.delete.assert_called_once()
 
     def test_upload_error_still_deletes_and_confirms_absence(self):
         self.client.upload.side_effect = RuntimeError('private content')

@@ -195,3 +195,9 @@ TLS-verified kubeconfig for the selected HyperShell spoke to confirm that the
 gateway and workspace namespaces are gone; that mapping has not been configured
 in GitHub Actions. Sandbox preparation no longer changes cluster node labels,
 and safe cleanup avoids removing shared Envoy resources or node labels.
+
+A bounded gRPC exec adapter can distinguish an explicit remote installer exit
+from an interrupted transport. Only the former can enter the fix-and-retest
+path; the existing CLI adapter still treats nonzero exits as inconclusive. The
+gRPC adapter is covered by local protocol and subprocess tests but has not yet
+been wired into an Actions worker or verified against a live gateway.

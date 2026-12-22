@@ -97,6 +97,8 @@ class WorkerExecution:
             result = oce_executor.run_attempt(self.client, gateway=self.gateway, name=name,
                 candidate=destination, installer_sha256=identity['installer_sha256'], manifest=manifest,
                 inputs=inputs, policy=self.policy, environment=environment)
+        if result.get('result') == 'installer_failed':
+            return 'fail'
         if result.get('result') != 'installer_completed':
             raise ExecutionAdapterError('installer outcome is not complete')
         return 'completed'

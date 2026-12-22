@@ -59,6 +59,11 @@ class ExecutionAdapterTests(unittest.TestCase):
             self.adapter.execute(str(self.repo), self.base, self.manifest, 'exec')
 
     @mock.patch('oce_worker_execution.oce_executor.run_attempt')
+    def test_confirmed_installer_failure_can_trigger_repair(self, run):
+        run.return_value = {'result': 'installer_failed'}
+        self.assertEqual(self.adapter.execute(str(self.repo), self.base, self.manifest, 'exec'), 'fail')
+
+    @mock.patch('oce_worker_execution.oce_executor.run_attempt')
     def test_different_issue_prefix_or_channel_cannot_launch(self, run):
         env = self.setup.prepare.return_value['environment']
         for field, invalid in [('OCE_PREFIX', 'fs8'), ('OCE_CHANNEL', 'older')]:

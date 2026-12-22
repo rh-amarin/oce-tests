@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Read an OpenShell exec's terminal event without trusting its stdout.
+
+The caller authenticates the gateway endpoint, token supplier, sandbox and
+command. This adapter does not provision them or provide external fencing.
+Raw sandbox output and credentials are never logged or returned.
+"""
+import json
+import os
+import re
+import selectors
+import subprocess
+import time
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+MAX_STREAM = 2_000_000
+
+
+class ExecStreamError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class ExecExit:
+    code: int
+
+
+def terminal_event(raw, transport_status):
+    """Return only a terminal RPC exit; partial or invalid streams fail closed."""
+    if type(transport_status) is not int or transport_status != 0 or not isinstance(raw, bytes) or len(raw) > MAX_STREAM:
+        raise ExecStreamError('execution stream is incomplete')
+    try:
+        text = raw.decode('utf-8')
+        def unique(pairs):
+            value = {}
+            for key, item in pairs:
+                if key in value:
+                    raise ValueError
+                value[key] = item
+            return value
+        decoder = json.JSONDecoder(object_pairs_hook=unique)
+        position, terminal = 0, None
+        while position < len(text):
+            while position < len(text) and text[position].isspace():
+                position += 1
+            if position == len(text):
+                break
+            event, position = decoder.raw_decode(text, position)
+            if not isinstance(event, dict) or len(event) != 1 or terminal is not None:
+                raise ValueError
+            kind, payload = next(iter(event.items()))
+            if kind in ('stdout', 'stderr'):
+                if not isinstance(payload, dict) or set(payload) - {'data'} or not isinstance(payload.get('data', ''), str):
+                    raise ValueError
+            elif kind == 'exit':
+                if not isinstance(payload, dict) or set(payload) - {'exitCode', 'exit_code'} or len(payload) > 1:
+                    raise ValueError
+                code = payload.get('exitCode', payload.get('exit_code', 0))
+                if type(code) is not int or not 0 <= code <= 255:
+                    raise ValueError
+                terminal = ExecExit(code)
+            else:
+                raise ValueError
+        if terminal is None:
+            raise ValueError
+        return terminal
+    except (UnicodeDecodeError, ValueError, TypeError, RecursionError):
+        raise ExecStreamError('execution stream is incomplete') from None
+
+
+class GrpcExec:
+    """Single authenticated exec stream; caller must never retry an unknown run."""
+    def __init__(self, gateway_name, endpoint, token_supplier, binary='grpcurl', timeout=2760):
+        if not isinstance(gateway_name, str) or not gateway_name or gateway_name == 'oce-tests' or not callable(token_supplier):
+            raise ExecStreamError('invalid test gateway')
+        try:
+            parsed = urlsplit(endpoint)
+            if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or
+                    parsed.path not in ('', '/') or parsed.query or parsed.fragment or
+                    not re.fullmatch(r'[A-Za-z0-9.-]+', parsed.hostname)):
+                raise ValueError
+            port = parsed.port or 443
+        except (ValueError, TypeError):
+            raise ExecStreamError('invalid test gateway endpoint') from None
+        if not isinstance(timeout, int) or not 1 <= timeout <= 3600:
+            raise ExecStreamError('invalid execution timeout')
+        self.gateway_name, self.address = gateway_name, parsed.hostname + ':' + str(port)
+        self.token_supplier, self.binary, self.timeout = token_supplier, binary, timeout
+
+    def exec(self, gateway, name, workdir, environment, command):
+        if (gateway != self.gateway_name or not isinstance(name, str) or
+                not re.fullmatch(r'oce-attempt-[a-z0-9-]{1,48}', name) or workdir != '/sandbox/oce-workspace' or
+                not isinstance(environment, dict) or not isinstance(command, list) or
+                not command or any(not isinstance(item, str) for item in command)):
+            raise ExecStreamError('invalid execution request')
+        try:
+            token = self.token_supplier()
+            if not isinstance(token, str) or not token or len(token) > 16000 or any(c in token for c in '\r\n\x00'):
+                raise ValueError
+            request = json.dumps({'workspace_scope': {'workspace': 'default'}, 'sandbox': name,
+                                  'command': command, 'workdir': workdir, 'environment': environment,
+                                  'execution_timeout': str(self.timeout - 30 if self.timeout > 30 else self.timeout) + 's',
+                                  'no_login_shell': True}, separators=(',', ':')).encode()
+            if len(request) > 30000:
+                raise ValueError
+        except (ValueError, TypeError):
+            raise ExecStreamError('invalid execution request') from None
+        env = os.environ.copy()
+        env['OCE_EXEC_TOKEN'] = token
+        args = [self.binary, '-expand-headers', '-H', 'authorization: Bearer ${OCE_EXEC_TOKEN}',
+                '-max-time', str(self.timeout), '-d', '@', self.address, 'openshell.v1.OpenShell/ExecSandbox']
+        proc, selector = None, None
+        try:
+            proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+            proc.stdin.write(request)
+            proc.stdin.close()
+            selector = selectors.DefaultSelector()
+            selector.register(proc.stdout, selectors.EVENT_READ)
+            deadline = time.monotonic() + self.timeout
+            output = bytearray()
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ExecStreamError('execution stream timed out')
+                events = selector.select(min(remaining, 1))
+                for key, _ in events:
+                    data = os.read(key.fd, 65536)
+                    if not data:
+                        selector.unregister(key.fileobj)
+                        continue
+                    output.extend(data)
+                    if len(output) > MAX_STREAM:
+                        raise ExecStreamError('execution stream exceeds limit')
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ExecStreamError('execution stream timed out')
+            status = proc.wait(timeout=remaining)
+            return terminal_event(bytes(output), status)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            raise ExecStreamError('execution stream failed') from None
+        finally:
+            if selector is not None:
+                selector.close()
+            if proc is not None:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                if proc.stdin is not None and not proc.stdin.closed:
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+                if proc.stdout is not None:
+                    proc.stdout.close()
