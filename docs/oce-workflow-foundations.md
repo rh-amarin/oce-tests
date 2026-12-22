@@ -118,3 +118,17 @@ file; the merge-tree check requires an authenticated journal and trusted
 GitHub-side gate that do not yet exist. GitHub auto-merge is currently disabled
 in the repository. No setting should be enabled until the gates and privileges
 have been configured and tested together.
+
+The draft explicitly sets an empty GitHub tracker target allowlist so Fullsend
+triage cannot create prerequisite issues in other repositories. Fullsend's
+v0.59 triage and configuration documentation describe different defaults for
+an omitted tracker, so do not assume the live default branch has this explicit
+restriction. Creating an issue also dispatches the existing triage workflow.
+The reusable review currently cannot start because its repository-level Vertex
+Workload Identity Federation credentials are not configured.
+
+The read-only `HsctlReadClient` was validated against one healthy, existing
+`oce-tests` gateway. Its view is permission-filtered and it does not prove that
+the GitHub Actions identity can access that gateway, create one if absent, or
+fence another worker. A local search did not find an access grant matching the
+`oce-fixer` CI identity. The caller must establish these properties separately.
