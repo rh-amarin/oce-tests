@@ -83,6 +83,10 @@ class PipelineComponentsTest(unittest.TestCase):
             tested = candidate_record['candidate_sha']
             git('fetch', '-q', str(patch_repo), tested)
             git('checkout', '-q', '--detach', tested)
+            tx(coordinator.reserve_candidate, 'run', 'worker', 1, tested)
+            _, current = journal.read()
+            branch = current['runs']['run']['candidates']['2']['branch']
+            tx(coordinator.record_candidate, 'run', 'worker', 1, 2, branch, tested)
             tx(coordinator.reserve_attempt, 'run', 'worker', 1, 'attempt-2', tested)
             isolated = root / 'isolated'
             candidate.materialize_candidate(str(patch_repo), baseline, tested, str(isolated))

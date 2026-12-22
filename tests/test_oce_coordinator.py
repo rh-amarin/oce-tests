@@ -37,12 +37,17 @@ class CoordinationTests(unittest.TestCase):
         self.s = c.claim(self.s, 'one', 'worker-a')
         self.s = c.pin_manifest(self.s, 'one', 'worker-a', 1, sample_manifest())
         for n in range(1, 4):
-            self.s = c.reserve_attempt(self.s, 'one', 'worker-a', 1, f'exec-{n}', 'sha')
+            candidate = 'a' * 40 if n == 1 else ('b' if n == 2 else 'c') * 40
+            self.s = c.reserve_attempt(self.s, 'one', 'worker-a', 1, f'exec-{n}', candidate)
             with self.assertRaises(c.CoordinationError):
                 c.reserve_attempt(self.s, 'one', 'worker-a', 1, f'exec-{n}', 'sha')
             self.s = c.finish_attempt(self.s, 'one', 'worker-a', 1, f'exec-{n}', 'fail')
             if n < 3:
                 self.s = c.cleanup(self.s, 'one', 'worker-a', 1, True, retry=True)
+                next_sha = ('b' if n == 1 else 'c') * 40
+                self.s = c.reserve_candidate(self.s, 'one', 'worker-a', 1, next_sha)
+                record = self.s['runs']['one']['candidates'][str(n + 1)]
+                self.s = c.record_candidate(self.s, 'one', 'worker-a', 1, n + 1, record['branch'], next_sha)
         with self.assertRaises(c.CoordinationError):
             c.cleanup(self.s, 'one', 'worker-a', 1, True, retry=True)
         self.s = c.cleanup(self.s, 'one', 'worker-a', 1, True)

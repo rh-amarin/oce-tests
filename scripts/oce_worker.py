@@ -25,7 +25,8 @@ def run(store, run_id, worker_id, adapters):
     relay_begin(store, run_id, worker_id, generation, execution_id),
     relay_end(store, run_id, worker_id, generation, execution_id),
     cleanup(), gateway_end(store, run_id, worker_id, generation),
-    repair(repo, sha, manifest) -> (repo, sha) or None, and
+    repair(repo, sha, manifest) -> (repo, sha) or None,
+    persist_candidate(store, run_id, worker_id, generation, repo, sha, manifest), and
     publish(journal_state, run_id). Credential adapters must reserve and
     reconcile through the journal. All adapters must be protected runner code.
     """
@@ -232,6 +233,12 @@ def run(store, run_id, worker_id, adapters):
             next_repo, next_sha = repair
             # Compare every cumulative candidate to the protected run baseline.
             oce_candidate.validate_candidate(next_repo, manifest['source_commit'], next_sha)
+            if adapters.persist_candidate(store, run_id, worker_id, generation, next_repo, next_sha, manifest) is not True:
+                raise WorkerError('candidate ref is unavailable')
+            _, confirmed = store.read()
+            durable = (confirmed['runs'][run_id].get('candidates') or {}).get(str(ordinal + 1)) or {}
+            if durable.get('state') != 'ready' or durable.get('candidate_sha') != next_sha:
+                raise WorkerError('candidate ref is not durably recorded')
         except Exception:
             state = tx(journal.abort_preparation, run_id, worker_id, generation)
             if not finalize_gateway(generation):

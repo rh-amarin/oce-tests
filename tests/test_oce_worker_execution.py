@@ -45,6 +45,7 @@ class ExecutionAdapterTests(unittest.TestCase):
     end_gateway = WorkerTests.end_gateway
     begin_credential = WorkerTests.begin_credential
     end_credential = WorkerTests.end_credential
+    persist_candidate = WorkerTests.persist_candidate
     begin_relay = WorkerTests.begin_relay
     end_relay = WorkerTests.end_relay
 

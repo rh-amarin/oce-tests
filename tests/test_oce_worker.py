@@ -66,6 +66,7 @@ class WorkerTests(unittest.TestCase):
         self.adapters.cleanup.return_value = True
         self.adapters.execute.return_value = 'completed'
         self.adapters.failure_for.return_value = {'failed_step': 'render'}
+        self.adapters.persist_candidate.side_effect = self.persist_candidate
         self.adapters.verify.side_effect = self.proof
         self.adapters.credential_begin.side_effect = self.begin_credential
         self.adapters.credential_end.side_effect = self.end_credential
@@ -83,6 +84,14 @@ class WorkerTests(unittest.TestCase):
 
     def end_gateway(self, store, run_id, worker_id, generation):
         c.transact(store, c.clear_test_gateway, run_id, worker_id, generation, 'TestGateway12345', True)
+        return True
+
+    def persist_candidate(self, store, run_id, worker_id, generation, repo, sha, manifest):
+        c.transact(store, c.reserve_candidate, run_id, worker_id, generation, sha)
+        _, state = store.read()
+        ordinal = len(state['runs'][run_id]['attempts']) + 1
+        branch = state['runs'][run_id]['candidates'][str(ordinal)]['branch']
+        c.transact(store, c.record_candidate, run_id, worker_id, generation, ordinal, branch, sha)
         return True
 
     def begin_relay(self, store, run_id, worker_id, generation, execution_id):
@@ -336,6 +345,30 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual([x['status'] for x in attempts], ['fail', 'pass'])
         self.assertEqual(attempts[1]['candidate_sha'], repair[1])
         self.assertEqual(self.adapters.cleanup.call_count, 2)
+
+    def test_repair_is_not_retested_without_a_confirmed_candidate_ref(self):
+        candidate = self.candidate('fixed\n')
+        self.adapters.execute.return_value = 'fail'
+        self.adapters.repair.return_value = candidate
+        self.adapters.persist_candidate.side_effect = None
+        self.adapters.persist_candidate.return_value = True
+        oce_worker.run(self.store, 'run', 'worker', self.adapters)
+        self.assertEqual(len(self.store.state['runs']['run']['attempts']), 1)
+        self.assertEqual(self.adapters.execute.call_count, 1)
+
+    def test_unknown_candidate_publication_keeps_the_run_locked(self):
+        candidate = self.candidate('fixed\n')
+        self.adapters.execute.return_value = 'fail'
+        self.adapters.repair.return_value = candidate
+        def uncertain(store, run_id, worker_id, generation, repo, sha, manifest):
+            c.transact(store, c.reserve_candidate, run_id, worker_id, generation, sha)
+            raise RuntimeError('push outcome unknown')
+        self.adapters.persist_candidate.side_effect = uncertain
+        with self.assertRaises(c.CoordinationError):
+            oce_worker.run(self.store, 'run', 'worker', self.adapters)
+        self.assertIsNotNone(self.store.state['owner'])
+        self.assertEqual(self.store.state['runs']['run']['candidates']['2']['state'], 'creating')
+        self.adapters.publish.assert_not_called()
 
     def test_failed_cleanup_blocks_retry_and_publication(self):
         self.adapters.execute.return_value = 'fail'

@@ -209,9 +209,10 @@ gRPC adapter is covered by local protocol and subprocess tests but has not yet
 been wired into an Actions worker or verified against a live gateway.
 
 The worker journals only the confirmed, allowlisted failing stage, allowing
-the fixer bridge to recover that diagnostic without raw logs. Candidate Git
-objects still require durable publication and recovery wiring across runner
-restarts. The fixer bridge accepts the stage and fixed manifest fields. It supplies the existing `oce-fixer` Fullsend agent with
+the fixer bridge to recover that diagnostic without raw logs. Candidate Git objects are reserved, published to an attempt-specific ref with
+an absence lease, and read back before retesting. An uncertain push retains the
+run lock until reconciled. The candidate-ref adapter and ref protection still
+need deployment and restart recovery wiring in GitHub Actions. The fixer bridge accepts the stage and fixed manifest fields. It supplies the existing `oce-fixer` Fullsend agent with
 protected Git files, validates the resulting installer-only patch, and creates
 a candidate commit separate from the result commit. Local worker integration
 tests exercise failure, candidate creation and retest with mocked external

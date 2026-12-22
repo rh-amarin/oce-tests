@@ -250,6 +250,61 @@ def clear_test_gateway(state, run_id, worker_id, generation, gateway_id, confirm
     return value
 
 
+def reserve_candidate(state, run_id, worker_id, generation, candidate_sha):
+    """Record intent to publish a repair commit before its test attempt."""
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    attempts = run.get('attempts')
+    grant = run.get('grant') or {}
+    if (run.get('state') != 'preparing' or run.get('interrupt') is not None or
+            not isinstance(attempts, list) or not attempts or len(attempts) >= MAX_ATTEMPTS or
+            attempts[-1].get('status') != 'fail' or
+            not isinstance(candidate_sha, str) or not oce_manifest.SHA.fullmatch(candidate_sha) or
+            candidate_sha == attempts[-1].get('candidate_sha') or
+            type(grant.get('issue_number')) is not int or grant['issue_number'] < 1 or
+            type(grant.get('grant_id')) is not int or grant['grant_id'] < 1):
+        raise CoordinationError('candidate cannot be reserved')
+    ordinal = len(attempts) + 1
+    branch = 'oce-candidate/issue-' + str(grant['issue_number']) + '-grant-' + str(grant['grant_id']) + '-attempt-' + str(ordinal)
+    candidates = run.setdefault('candidates', {})
+    if not isinstance(candidates, dict):
+        raise CoordinationError('candidate journal is invalid')
+    record = {'state': 'creating', 'ordinal': ordinal, 'branch': branch, 'candidate_sha': candidate_sha}
+    if str(ordinal) in candidates:
+        raise CoordinationError('candidate reservation already exists; reconcile it')
+    candidates[str(ordinal)] = record
+    return value
+
+
+def record_candidate(state, run_id, worker_id, generation, ordinal, branch, candidate_sha):
+    """Record an authenticated remote-ref observation for a repair candidate."""
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    candidates = run.get('candidates') or {}
+    record = candidates.get(str(ordinal)) if isinstance(candidates, dict) else None
+    if (run.get('state') != 'preparing' or run.get('interrupt') is not None or type(ordinal) is not int or
+            ordinal != len(run.get('attempts', [])) + 1 or not isinstance(record, dict) or
+            record.get('state') not in ('creating', 'ready') or record.get('branch') != branch or
+            record.get('candidate_sha') != candidate_sha or record.get('ordinal') != ordinal):
+        raise CoordinationError('candidate ref is not confirmed')
+    record['state'] = 'ready'
+    return value
+
+
+def abandon_candidate(state, run_id, worker_id, generation, ordinal, observed_head):
+    """Resolve an unused candidate intent after a complete remote-ref read."""
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    candidates = run.get('candidates') or {}
+    record = candidates.get(str(ordinal)) if isinstance(candidates, dict) else None
+    if (run.get('state') not in ('preparing', 'cleaning', 'cleanup_blocked') or type(ordinal) is not int or
+            not isinstance(record, dict) or record.get('state') != 'creating' or
+            observed_head != record.get('candidate_sha')):
+        raise CoordinationError('candidate intent cannot be abandoned')
+    record['state'] = 'abandoned'
+    return value
+
+
 def reserve_attempt(state, run_id, worker_id, generation, execution_id, candidate_sha):
     value = _state(state)
     run = _owned(value, run_id, worker_id, generation)
@@ -264,6 +319,11 @@ def reserve_attempt(state, run_id, worker_id, generation, execution_id, candidat
     if not isinstance(execution_id, str) or not execution_id or not isinstance(candidate_sha, str) or not candidate_sha:
         raise CoordinationError('missing execution or candidate identity')
     attempts = run['attempts']
+    if attempts:
+        candidate = (run.get('candidates') or {}).get(str(len(attempts) + 1))
+        if (not isinstance(candidate, dict) or candidate.get('state') != 'ready' or
+                candidate.get('ordinal') != len(attempts) + 1 or candidate.get('candidate_sha') != candidate_sha):
+            raise CoordinationError('repair candidate is not durably recorded')
     if len(attempts) >= MAX_ATTEMPTS:
         raise CoordinationError('attempt budget exhausted')
     if any(execution_id == attempt['execution_id'] for r in value['runs'].values() for attempt in r['attempts']):
@@ -440,6 +500,10 @@ def cleanup(state, run_id, worker_id, generation, cleaned, retry=False):
     run = _owned(value, run_id, worker_id, generation)
     if run['state'] not in ('cleaning', 'cleanup_blocked') or not isinstance(cleaned, bool):
         raise CoordinationError('cleanup cannot be recorded')
+    candidates = run.get('candidates') or {}
+    if cleaned and (not isinstance(candidates, dict) or any(
+            not isinstance(item, dict) or item.get('state') not in ('ready', 'abandoned') for item in candidates.values())):
+        raise CoordinationError('candidate publication needs reconciliation')
     if cleaned and run['attempts']:
         credential = run['attempts'][-1].get('credential')
         if credential is not None and credential.get('state') != 'revoked':
