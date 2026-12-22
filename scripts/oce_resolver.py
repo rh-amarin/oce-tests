@@ -85,7 +85,7 @@ class WorkerResolution:
     The caller supplies the protected baseline and registry implementation.
     Physical cleanup remains the worker's responsibility after any failure.
     """
-    def __init__(self, repo, source_commit, gateway, registry):
+    def __init__(self, repo, source_commit, gateway, registry, *, agent_gateway):
         if not isinstance(repo, str) or not os.path.isabs(repo):
             raise ResolverError('protected repository path is required')
         try:
@@ -93,7 +93,7 @@ class WorkerResolution:
         except (ValueError, TypeError, oce_candidate.CandidateError):
             raise ResolverError('protected source revision is invalid') from None
         self.repo, self.source_commit = repo, source_commit
-        self.gateway, self.registry = gateway, registry
+        self.gateway, self.registry, self.agent_gateway = gateway, registry, agent_gateway
 
     def resolve(self, grant, store, run_id, worker_id, generation):
         try:
@@ -108,6 +108,7 @@ class WorkerResolution:
                 raise ValueError
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ResolverError('run is not owned or request is invalid') from None
+        self.agent_gateway.ensure(store, run_id, worker_id, generation)
         gateway = self.gateway.begin(store, run_id, worker_id, generation)
         manifest = resolve(self.repo, self.source_commit, request['oce_channel'], gateway, self.registry)
         return manifest, self.repo

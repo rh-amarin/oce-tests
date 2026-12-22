@@ -171,9 +171,11 @@ credential before execution and a revoked credential before releasing its
 lock. The non-secret account subject is retained in the journal so its default
 workspace membership can be reconciled if gateway cleanup is interrupted.
 HyperShell does not automatically remove that membership when the account is
-deleted; the disposable test gateway and its namespaces must also be removed. The worker resolution adapter now connects the claimed run to a recorded runtime
-gateway and pinned registry inputs; production GitHub Actions credential setup
-and the remaining execution adapters are not yet connected. Other long-lived credentials
+deleted; the disposable test gateway and its namespaces must also be removed. The worker resolution adapter now selects and records a verified reusable
+Fullsend gateway before creating a separate runtime gateway and pinning registry
+inputs. Creation of a missing shared gateway still requires trusted global
+visibility and a concrete creation client. Production GitHub Actions credential
+setup and the remaining execution adapters are not yet connected. Other long-lived credentials
 must still be isolated from candidate-influenced cluster configuration.
 
 The draft includes a per-attempt inference relay in a separate, runner-owned

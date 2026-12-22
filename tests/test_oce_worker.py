@@ -21,6 +21,7 @@ import oce_worker_repair
 import oce_relay_kube
 import oce_resolver
 import oce_test_gateway
+import oce_gateway
 from test_oce_manifest import sample
 
 
@@ -150,7 +151,11 @@ class WorkerTests(unittest.TestCase):
                 return {'Digest': 'sha256:' + 'e' * 64}
             raise AssertionError('unexpected image reference')
         registry.inspect.side_effect = inspect
-        bridge = oce_resolver.WorkerResolution(str(self.repo), baseline, gateway, registry)
+        agent_client = mock.Mock()
+        agent_client.list_by_name.return_value = [{'name': 'oce-tests', 'id': 'SharedGateway123',
+                                                    'owner': 'owner', 'placement': 'cluster', 'ready': True}]
+        agent = oce_gateway.WorkerAgentGateway(agent_client, 'owner', 'cluster', lambda _id: True)
+        bridge = oce_resolver.WorkerResolution(str(self.repo), baseline, gateway, registry, agent_gateway=agent)
         self.adapters.resolve.side_effect = bridge.resolve
         self.adapters.gateway_end.side_effect = gateway.end
         self.assertEqual(oce_worker.run(self.store, 'run', 'worker', self.adapters)['state'], 'publishing')

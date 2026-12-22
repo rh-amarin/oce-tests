@@ -6,6 +6,8 @@ a single create operation. HyperShell gateway names are not unique. This module 
 rotates a gateway or provider. Ownership and placement must be read from the
 service, not inferred from the name.
 """
+import oce_coordinator as journal
+
 NAME = 'oce-tests'
 
 
@@ -66,6 +68,49 @@ def ensure(client, owner, placement, expected_id=None, creation_reserved=False, 
     if not isinstance(created_id, str) or not created_id or not isinstance(matches, list) or len(matches) != 1:
         raise GatewayError('gateway creation outcome requires reconciliation')
     return {'id': _check(matches[0], owner, placement, created_id), 'created': True}
+
+
+class WorkerAgentGateway:
+    """Select the reusable gateway while holding the durable run reservation.
+
+    verify must independently authenticate the selected OpenShell endpoint.
+    The caller may assert global visibility only using a trusted inventory.
+    A client that can create must wait for readiness before returning from create.
+    """
+    def __init__(self, client, owner, placement, verify, global_visibility_verified=False):
+        if not isinstance(owner, str) or not owner or not isinstance(placement, str) or not placement or not callable(verify):
+            raise GatewayError('trusted gateway selection is required')
+        self.client, self.owner, self.placement, self.verify = client, owner, placement, verify
+        self.global_visibility_verified = global_visibility_verified is True
+
+    def ensure(self, store, run_id, worker_id, generation):
+        try:
+            _, state = store.read()
+            run = state['runs'][run_id]
+            if (state.get('owner') != {'run_id': run_id, 'worker_id': worker_id, 'generation': generation} or
+                    run.get('state') != 'preparing' or run.get('interrupt') is not None):
+                raise ValueError
+            known = state.get('gateway')
+            if known is not None and (not isinstance(known, dict) or known.get('state') != 'ready'):
+                raise ValueError
+            expected = known.get('id') if known else None
+            matches = self.client.list_by_name(NAME)
+            if not isinstance(matches, list) or len(matches) > 1:
+                raise ValueError
+            if matches:
+                selected = _check(matches[0], self.owner, self.placement, expected)
+            else:
+                if expected is not None or not self.global_visibility_verified:
+                    raise ValueError
+                journal.transact(store, journal.reserve_gateway_creation, run_id, worker_id, generation)
+                selected = ensure(self.client, self.owner, self.placement, creation_reserved=True,
+                                  global_visibility_verified=True)['id']
+            if self.verify(selected) is not True:
+                raise ValueError
+            journal.transact(store, journal.record_gateway, run_id, worker_id, generation, selected)
+            return selected
+        except Exception:
+            raise GatewayError('reusable gateway selection requires reconciliation') from None
 
 
 class HsctlReadClient:

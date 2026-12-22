@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import oce_resolver as resolver
 import oce_test_gateway
+import oce_gateway
 import oce_coordinator
 from test_oce_worker import Store
 
@@ -85,7 +86,11 @@ class ResolverTests(unittest.TestCase):
         client.create_once.return_value = record['id']
         client.get.return_value = record
         gateway = oce_test_gateway.WorkerGateway(client, mock.Mock(return_value=True))
-        bridge = resolver.WorkerResolution(str(self.repo), self.base, gateway, self.registry)
+        agent_client = mock.Mock()
+        agent_client.list_by_name.return_value = [{'name': 'oce-tests', 'id': 'SharedGateway123',
+                                                    'owner': 'owner', 'placement': 'cluster', 'ready': True}]
+        agent = oce_gateway.WorkerAgentGateway(agent_client, 'owner', 'cluster', lambda _id: True)
+        bridge = resolver.WorkerResolution(str(self.repo), self.base, gateway, self.registry, agent_gateway=agent)
         manifest, repo = bridge.resolve(store.state['runs']['run']['grant'], store, 'run', 'worker', 1)
         self.assertEqual(repo, str(self.repo))
         self.assertEqual(manifest['openshell_gateway_id'], record['id'])
@@ -97,7 +102,11 @@ class ResolverTests(unittest.TestCase):
         store = Store()
         oce_coordinator.transact(store, oce_coordinator.claim, 'run', 'worker')
         gateway = mock.Mock()
-        bridge = resolver.WorkerResolution(str(self.repo), self.base, gateway, self.registry)
+        agent_client = mock.Mock()
+        agent_client.list_by_name.return_value = [{'name': 'oce-tests', 'id': 'SharedGateway123',
+                                                    'owner': 'owner', 'placement': 'cluster', 'ready': True}]
+        agent = oce_gateway.WorkerAgentGateway(agent_client, 'owner', 'cluster', lambda _id: True)
+        bridge = resolver.WorkerResolution(str(self.repo), self.base, gateway, self.registry, agent_gateway=agent)
         grant = store.state['runs']['run']['grant']
         with self.assertRaises(resolver.ResolverError):
             bridge.resolve(grant, store, 'run', 'stale-worker', 1)
