@@ -79,6 +79,39 @@ def resolve(repo, source_commit, channel, gateway, registry):
         raise ResolverError('immutable inputs could not be resolved') from None
 
 
+class WorkerResolution:
+    """Connect a claimed journal run to gateway creation and pinned inputs.
+
+    The caller supplies the protected baseline and registry implementation.
+    Physical cleanup remains the worker's responsibility after any failure.
+    """
+    def __init__(self, repo, source_commit, gateway, registry):
+        if not isinstance(repo, str) or not os.path.isabs(repo):
+            raise ResolverError('protected repository path is required')
+        try:
+            oce_candidate._commit(repo, source_commit)
+        except (ValueError, TypeError, oce_candidate.CandidateError):
+            raise ResolverError('protected source revision is invalid') from None
+        self.repo, self.source_commit = repo, source_commit
+        self.gateway, self.registry = gateway, registry
+
+    def resolve(self, grant, store, run_id, worker_id, generation):
+        try:
+            _, state = store.read()
+            run = state['runs'][run_id]
+            request = grant['request']
+            if (state.get('owner') != {'run_id': run_id, 'worker_id': worker_id, 'generation': generation} or
+                    run.get('grant') != grant or run.get('state') != 'preparing' or
+                    not isinstance(request, dict) or set(request) != {'oce_channel'} or
+                    not isinstance(request['oce_channel'], str) or not CHANNEL.fullmatch(request['oce_channel'])):
+                raise ValueError
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise ResolverError('run is not owned or request is invalid') from None
+        gateway = self.gateway.begin(store, run_id, worker_id, generation)
+        manifest = resolve(self.repo, self.source_commit, request['oce_channel'], gateway, self.registry)
+        return manifest, self.repo
+
+
 class Registry:
     def _run(self, args, data=None, cwd=None, timeout=90):
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}

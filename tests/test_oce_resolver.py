@@ -9,8 +9,11 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import oce_resolver as resolver
 import oce_test_gateway
+import oce_coordinator
+from test_oce_worker import Store
 
 
 class ResolverTests(unittest.TestCase):
@@ -68,6 +71,39 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(result['openshell_version'], gateway['version'])
         self.assertEqual(result['openshell_build'], gateway['build'])
         self.assertNotIn('gateway_endpoint', result)
+
+    def test_worker_resolution_records_gateway_and_pins_requested_channel(self):
+        store = Store()
+        oce_coordinator.transact(store, oce_coordinator.claim, 'run', 'worker')
+        name = 'oce-runtime-' + hashlib.sha256(b'run').hexdigest()[:16]
+        record = {'id': 'TestGateway12345', 'name': name, 'phase': 'Running', 'status': 'Healthy',
+                  'gateway_version': '0.1.12-rhaiv.2', 'generation': 2, 'observed_generation': 2,
+                  'namespace': 'openshell-0123456789abcdef', 'cluster_id': 'Cluster12345678',
+                  'route_address': 'grpcs://gateway.example.test:443',
+                  'oidc': {'issuer': 'https://login.example.test/realms/hypershell'}}
+        client = mock.Mock()
+        client.create_once.return_value = record['id']
+        client.get.return_value = record
+        gateway = oce_test_gateway.WorkerGateway(client, mock.Mock(return_value=True))
+        bridge = resolver.WorkerResolution(str(self.repo), self.base, gateway, self.registry)
+        manifest, repo = bridge.resolve(store.state['runs']['run']['grant'], store, 'run', 'worker', 1)
+        self.assertEqual(repo, str(self.repo))
+        self.assertEqual(manifest['openshell_gateway_id'], record['id'])
+        self.assertEqual(store.state['runs']['run']['test_gateway']['state'], 'ready')
+        self.assertEqual(manifest['source_commit'], self.base)
+        self.registry.inspect.assert_any_call('ghcr.io/openclaw/openclaw-enterprise-controller:latest')
+
+    def test_worker_resolution_does_not_create_gateway_for_stale_owner_or_changed_request(self):
+        store = Store()
+        oce_coordinator.transact(store, oce_coordinator.claim, 'run', 'worker')
+        gateway = mock.Mock()
+        bridge = resolver.WorkerResolution(str(self.repo), self.base, gateway, self.registry)
+        grant = store.state['runs']['run']['grant']
+        with self.assertRaises(resolver.ResolverError):
+            bridge.resolve(grant, store, 'run', 'stale-worker', 1)
+        with self.assertRaises(resolver.ResolverError):
+            bridge.resolve({**grant, 'request': {'oce_channel': 'other'}}, store, 'run', 'worker', 1)
+        gateway.begin.assert_not_called()
 
     def test_mismatched_image_revisions_and_unpinned_envoy_fail_closed(self):
         original = self.registry.inspect.side_effect
