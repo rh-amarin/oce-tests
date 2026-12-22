@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import oce_grpc_exec as stream
@@ -29,6 +31,7 @@ class ExecStreamTests(unittest.TestCase):
             binary.write_text('''#!/usr/bin/env python3
 import json, os, sys
 assert os.environ.get("OCE_EXEC_TOKEN") == "private-example-token"
+assert "OCE_OTHER_SECRET" not in os.environ
 assert "private-example-token" not in " ".join(sys.argv)
 assert "authorization: Bearer ${OCE_EXEC_TOKEN}" in sys.argv
 request = json.load(sys.stdin)
@@ -41,8 +44,9 @@ print(json.dumps({"exit": {"exitCode": 3}}))
             binary.chmod(0o700)
             client = stream.GrpcExec('test-gateway', 'https://gateway.example.test:443',
                                      lambda: 'private-example-token', binary=str(binary), timeout=5)
-            result = client.exec('test-gateway', 'oce-attempt-123', '/sandbox/oce-workspace',
-                                 {'OCE_PREFIX': 'fs1'}, ['/bin/true'])
+            with mock.patch.dict(os.environ, {'OCE_OTHER_SECRET': 'must-not-inherit'}):
+                result = client.exec('test-gateway', 'oce-attempt-123', '/sandbox/oce-workspace',
+                                     {'OCE_PREFIX': 'fs1'}, ['/bin/true'])
             self.assertEqual(result, stream.ExecExit(3))
             with self.assertRaises(stream.ExecStreamError):
                 client.exec('oce-tests', 'oce-attempt-123', '/sandbox/oce-workspace', {}, ['/bin/true'])

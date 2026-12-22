@@ -106,7 +106,11 @@ class GrpcExec:
                 raise ValueError
         except (ValueError, TypeError):
             raise ExecStreamError('invalid execution request') from None
-        env = os.environ.copy()
+        # grpcurl needs network and trust configuration, not the runner's
+        # GitHub, cloud or cluster credentials.
+        allowed = ('PATH', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'GRPC_DEFAULT_SSL_ROOTS_FILE_PATH',
+                   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy')
+        env = {key: os.environ[key] for key in allowed if key in os.environ}
         env['OCE_EXEC_TOKEN'] = token
         args = [self.binary, '-expand-headers', '-H', 'authorization: Bearer ${OCE_EXEC_TOKEN}',
                 '-max-time', str(self.timeout), '-d', '@', self.address, 'openshell.v1.OpenShell/ExecSandbox']
