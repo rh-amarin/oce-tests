@@ -196,7 +196,7 @@ class WorkerTests(unittest.TestCase):
         def create(gateway, name, path):
             expires = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=2)).isoformat()
             data = {'id': 'Account12345678', 'subject': '12345678-1234-1234-1234-123456789abc', 'gateway_id': gateway, 'name': name,
-                    'role': 'openshell-user', 'status': 'ready', 'expires_at': expires,
+                    'role': 'openshell-admin', 'status': 'ready', 'expires_at': expires,
                     'credential': {'client_secret': 'private-secret', 'client_id': 'client', 'audience': 'aud',
                                    'gateway_endpoint': 'https://gateway.test', 'token_endpoint': 'https://login.test/token',
                                    'grant_type': 'client_credentials'}}

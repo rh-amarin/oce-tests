@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,12 @@ class IdentityTests(unittest.TestCase):
         manifest['openshell_gateway_id'] = 'TestGateway12345'
         self.tx(c.pin_manifest, 'run', 'worker', 1, manifest)
         self.tx(c.record_gateway, 'run', 'worker', 1, 'SharedGateway123')
+        name = 'oce-runtime-' + hashlib.sha256(b'run').hexdigest()[:16]
+        self.tx(c.reserve_test_gateway, 'run', 'worker', 1, name)
+        self.tx(c.record_test_gateway, 'run', 'worker', 1, 'TestGateway12345')
+        self.tx(c.ready_test_gateway, 'run', 'worker', 1, 'TestGateway12345',
+                manifest['openshell_version'], manifest['openshell_build'],
+                'openshell-0123456789abcdef', 'Cluster12345678')
         self.tx(c.reserve_attempt, 'run', 'worker', 1, 'exec', 'sha')
         self.client = mock.Mock()
         self.client.create_once.side_effect = self.write_credential
@@ -38,7 +45,7 @@ class IdentityTests(unittest.TestCase):
 
     def write_credential(self, gateway, name, path):
         data = {'id': 'Account12345678', 'subject': '12345678-1234-1234-1234-123456789abc', 'gateway_id': gateway, 'name': name,
-                'role': 'openshell-user', 'status': 'ready', 'expires_at': '2026-12-22T02:00:00Z',
+                'role': 'openshell-admin', 'status': 'ready', 'expires_at': '2026-12-22T02:00:00Z',
                 'credential': {'client_secret': 'private-secret', 'client_id': 'client', 'audience': 'aud',
                                'gateway_endpoint': 'https://gateway.test', 'token_endpoint': 'https://login.test/token',
                                'grant_type': 'client_credentials'}}
@@ -48,6 +55,15 @@ class IdentityTests(unittest.TestCase):
     def create(self):
         return identity.create(self.store, 'run', 'worker', 1, 'exec', 'TestGateway12345', self.path,
                                'https://gateway.test', 'https://login.test/token', self.client, now=self.now)
+
+    @mock.patch('oce_ephemeral_identity.subprocess.run')
+    def test_hsctl_requests_two_hour_admin_only_for_the_given_gateway(self, run):
+        run.return_value.returncode = 0
+        identity.HsctlClient().create_once('TestGateway12345', 'oce-attempt-test', self.path)
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index('--gateway-id') + 1], 'TestGateway12345')
+        self.assertEqual(command[command.index('--role') + 1], 'openshell-admin')
+        self.assertEqual(command[command.index('--expires-in') + 1], '2h')
 
     def test_scoped_expiring_credential_is_reserved_and_revoked(self):
         result = self.create()
@@ -84,7 +100,7 @@ class IdentityTests(unittest.TestCase):
         def unsafe(gateway, name, path):
             self.write_credential(gateway, name, path)
             data = json.loads(Path(path).read_text())
-            data['role'] = 'openshell-admin'
+            data['role'] = 'openshell-user'
             Path(path).write_text(json.dumps(data))
         self.client.create_once.side_effect = unsafe
         with self.assertRaises(identity.CredentialUncertain): self.create()
@@ -110,6 +126,12 @@ class IdentityTests(unittest.TestCase):
         self.client.create_once.side_effect = unsafe
         with self.assertRaises(identity.CredentialUncertain): self.create()
         self.assertFalse(Path(self.path).exists())
+
+    def test_admin_credential_is_never_created_on_shared_gateway(self):
+        with self.assertRaises(identity.CredentialError):
+            identity.create(self.store, 'run', 'worker', 1, 'exec', 'SharedGateway123', self.path,
+                            'https://gateway.test', 'https://login.test/token', self.client, now=self.now)
+        self.client.create_once.assert_not_called()
 
     def test_nonprivate_directory_or_endpoint_is_rejected_before_reserving(self):
         with self.assertRaises(identity.CredentialError):

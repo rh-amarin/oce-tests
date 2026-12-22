@@ -61,6 +61,19 @@ def create(store, run_id, worker_id, generation, execution_id, gateway_id, outpu
     if not isinstance(execution_id, str) or not execution_id:
         raise CredentialError('invalid execution identity')
     name = 'oce-attempt-' + hashlib.sha256(execution_id.encode('utf-8')).hexdigest()[:24]
+    # OCE manages its own workspace and providers, which requires admin on the
+    # disposable runtime gateway. Never create this credential on the shared
+    # Fullsend gateway or on an unrecorded gateway.
+    try:
+        _, state = store.read()
+        run = state['runs'][run_id]
+        target = run['test_gateway']
+        if (state.get('owner') != {'run_id': run_id, 'worker_id': worker_id, 'generation': generation} or
+                target.get('state') != 'ready' or target.get('id') != gateway_id or
+                (state.get('gateway') or {}).get('id') == gateway_id):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise CredentialError('credential requires the recorded disposable gateway') from None
     journal.transact(store, journal.reserve_credential, run_id, worker_id, generation,
                      execution_id, gateway_id, name)
     try:
@@ -72,7 +85,7 @@ def create(store, run_id, worker_id, generation, execution_id, gateway_id, outpu
         with open(output_path, encoding='utf-8') as stream:
             data = json.load(stream)
         cred = data['credential']
-        if (data['gateway_id'] != gateway_id or data['name'] != name or data['role'] != 'openshell-user' or
+        if (data['gateway_id'] != gateway_id or data['name'] != name or data['role'] != 'openshell-admin' or
                 data['status'] != 'ready' or cred['grant_type'] != 'client_credentials' or
                 cred['gateway_endpoint'] != gateway_endpoint or cred['token_endpoint'] != token_endpoint or
                 not isinstance(cred['client_secret'], str) or not 1 <= len(cred['client_secret']) <= 8192 or
@@ -147,7 +160,7 @@ class HsctlClient:
 
     def create_once(self, gateway, name, path):
         self._run('create', 'serviceAccount', '--gateway-id', gateway, '--name', name,
-                  '--role', 'openshell-user', '--expires-in', '2h', '--output-file', path)
+                  '--role', 'openshell-admin', '--expires-in', '2h', '--output-file', path)
 
     def delete(self, gateway, account):
         self._run('delete', 'serviceAccount', account, '--gateway-id', gateway, '--yes')

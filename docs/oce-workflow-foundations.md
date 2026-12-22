@@ -161,8 +161,9 @@ namespace was deleted. This does not resolve the remaining risk from the
 long-lived gateway credential or prove the complete OCE installation.
 
 `oce_ephemeral_identity.py` reserves a credential intent in the journal before
-creating a two-hour `openshell-user` account on the separately pinned test
-gateway. Cleanup cannot release the owner until revocation is confirmed; an
+creating a two-hour `openshell-admin` account on the separately pinned,
+disposable test gateway. OCE requires this role to create its own workspace and
+manage workspace providers; the adapter refuses the shared Fullsend gateway. Cleanup cannot release the owner until revocation is confirmed; an
 unknown result requires reconciliation. A live probe created, validated,
 revoked and confirmed absence of such an account on a disposable gateway,
 then deleted that gateway. The worker attempt lifecycle now requires this adapter to record an active
