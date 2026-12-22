@@ -213,3 +213,9 @@ a candidate commit separate from the result commit. Local worker integration
 tests exercise failure, candidate creation and retest with mocked external
 services; the Fullsend agent and its shared-gateway login have not run through
 this bridge in GitHub Actions.
+
+When no candidate passes, the proposal component can reserve an issue-specific
+ref, verify the installer-only commit and scan its additions, then create the
+ref with an absence lease and reconcile its exact remote head. A confirmed
+proposal can be linked from the issue report while the result PR contains only
+the baseline result. These components are not yet deployed as a controller.

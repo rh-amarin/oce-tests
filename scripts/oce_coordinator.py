@@ -461,6 +461,52 @@ def cleanup(state, run_id, worker_id, generation, cleaned, retry=False):
     return value
 
 
+def reserve_proposal(state, run_id):
+    """Record intent before publishing an unsuccessful installer proposal."""
+    value = _state(state)
+    run = value['runs'].get(run_id)
+    try:
+        match = re.fullmatch(r'issue-([1-9][0-9]*)-grant-([1-9][0-9]*)', run_id)
+        if (not match or not isinstance(run, dict) or run['state'] != 'publishing' or
+                run.get('interrupt') is not None or (value.get('owner') or {}).get('run_id') == run_id or
+                run['grant']['issue_id'] != int(match.group(1)) or run['grant']['grant_id'] != int(match.group(2))):
+            raise ValueError
+        issue = run['grant']['issue_number']
+        attempts = run['attempts']
+        if (type(issue) is not int or issue < 1 or not isinstance(attempts, list) or not attempts or
+                any(item['status'] == 'pass' for item in attempts) or
+                attempts[-1]['status'] not in ('fail', 'inconclusive')):
+            raise ValueError
+        base = run['manifest']['inputs']['source_commit']
+        candidate = attempts[-1]['candidate_sha']
+        if (not isinstance(base, str) or not oce_manifest.SHA.fullmatch(base) or
+                not isinstance(candidate, str) or not oce_manifest.SHA.fullmatch(candidate) or candidate == base):
+            raise ValueError
+        record = {'state': 'creating', 'branch': 'oce-proposal/issue-' + str(issue) + '-grant-' + match.group(2),
+                  'candidate_sha': candidate, 'base_sha': base, 'status': attempts[-1]['status']}
+        existing = run.get('proposal')
+        if existing is None:
+            run['proposal'] = record
+        elif existing != record:
+            raise ValueError
+        return value
+    except (KeyError, TypeError, ValueError):
+        raise CoordinationError('proposal cannot be reserved') from None
+
+
+def record_proposal(state, run_id, branch, candidate_sha):
+    """Record a fresh authenticated observation of the proposed-fix ref."""
+    value = _state(state)
+    run = value['runs'].get(run_id)
+    record = run.get('proposal') if isinstance(run, dict) else None
+    if (not isinstance(run, dict) or run.get('state') not in ('publishing', 'awaiting_merge', 'finalizing') or
+            run.get('interrupt') is not None or not isinstance(record, dict) or record.get('state') not in ('creating', 'published') or
+            record.get('branch') != branch or record.get('candidate_sha') != candidate_sha):
+        raise CoordinationError('proposal ref is not confirmed')
+    record['state'] = 'published'
+    return value
+
+
 def record_publication(state, run_id, pr_number, result_sha, action_run):
     """Record an authenticated PR head after its conditional branch update.
 
@@ -513,6 +559,9 @@ def complete(state, run_id, report_id):
         return value
     if run.get('state') != 'finalizing':
         raise CoordinationError('run is not finalizing')
+    proposal = run.get('proposal')
+    if proposal is not None and (not isinstance(proposal, dict) or proposal.get('state') != 'published'):
+        raise CoordinationError('proposal publication needs reconciliation')
     run['report_id'] = report_id
     run['state'] = 'complete'
     return value

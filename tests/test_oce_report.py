@@ -30,6 +30,19 @@ class ReportTests(unittest.TestCase):
         with self.assertRaises(oce_report.ReportError):
             oce_report.render(self.record, issue=7, authenticated=False)
 
+    def test_failed_proposal_requires_confirmed_same_issue_and_base(self):
+        record = {**self.record, 'outcome': 'fail', 'base_commit': 'b' * 40}
+        proposal = {'run_id': record['run_id'], 'issue': 7, 'base_sha': 'b' * 40,
+                    'candidate_sha': 'd' * 40, 'status': 'fail', 'branch': 'oce-proposal/issue-7-grant-20'}
+        result = oce_report.render(record, issue=7, authenticated=True, proposal=proposal, proposal_authenticated=True)
+        self.assertIn('Proposed installer fix', result)
+        self.assertIn('https://github.com/rh-amarin/oce-tests/commit/' + 'd' * 40, result)
+        for change in ({'issue': 8}, {'base_sha': 'a' * 40}, {'branch': 'untrusted'}, {'status': 'pass'}):
+            with self.assertRaises(oce_report.ReportError):
+                oce_report.render(record, issue=7, authenticated=True, proposal={**proposal, **change}, proposal_authenticated=True)
+        with self.assertRaises(oce_report.ReportError):
+            oce_report.render(record, issue=7, authenticated=True, proposal=proposal)
+
     def test_inconclusive_unresolved_result_does_not_invent_versions(self):
         entry = {k: self.record[k] for k in ('run_id', 'sequence', 'issue', 'actions_url')}
         entry['outcome'] = 'inconclusive'

@@ -18,7 +18,7 @@ class ReportError(ValueError):
     pass
 
 
-def render(record, *, issue, authenticated):
+def render(record, *, issue, authenticated, proposal=None, proposal_authenticated=False):
     if authenticated is not True or not isinstance(record, dict) or type(issue) is not int or issue < 1:
         raise ReportError('authenticated result and issue are required')
     run = record.get('run_id')
@@ -54,6 +54,19 @@ def render(record, *, issue, authenticated):
                   f'- Runtime image: `{pair["runtime_image"]}`']
     elif outcome != 'inconclusive':
         raise ReportError('a resolved result requires a version pair')
+    if proposal is not None:
+        grant = run.rsplit('-grant-', 1)[-1]
+        if (proposal_authenticated is not True or outcome == 'pass' or not isinstance(proposal, dict) or
+                set(proposal) != {'run_id', 'issue', 'base_sha', 'candidate_sha', 'status', 'branch'} or
+                proposal.get('run_id') != run or proposal.get('issue') != issue or
+                proposal.get('status') not in ('fail', 'inconclusive') or
+                proposal.get('base_sha') != record.get('base_commit') or
+                not isinstance(proposal.get('candidate_sha'), str) or not SHA.fullmatch(proposal['candidate_sha']) or
+                proposal.get('candidate_sha') == proposal.get('base_sha') or
+                proposal.get('branch') != 'oce-proposal/issue-' + str(issue) + '-grant-' + grant):
+            raise ReportError('proposed fix is not authenticated')
+        lines += [f'- [Proposed installer fix](https://github.com/{REPOSITORY}/commit/{proposal["candidate_sha"]}) '
+                  f'(last attempt: {proposal["status"]}; not verified)']
     lines += [f'- [GitHub Actions run]({url})', '',
               'Raw logs and credentials are excluded from this report.', '']
     return '\n'.join(lines)
