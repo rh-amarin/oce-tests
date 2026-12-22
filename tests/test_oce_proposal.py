@@ -56,6 +56,9 @@ class ProposalTests(unittest.TestCase):
         self.assertEqual(oce_proposal.confirm(proposal, self.candidate, journal=journal), proposal)
         with self.assertRaises(oce_proposal.ProposalError):
             oce_proposal.confirm(proposal, self.base, journal=journal)
+        journal['runs'][self.run_id]['interrupt'] = 'revoked'
+        with self.assertRaises(oce_proposal.ProposalError):
+            oce_proposal.confirm(proposal, self.candidate, journal=journal)
 
     def test_push_reserves_a_new_ref_and_reconciles_exact_remote_head(self):
         journal = c.reserve_proposal(self.journal, self.run_id)

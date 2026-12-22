@@ -65,15 +65,25 @@ def select(repo, journal, run_id):
 def confirm(proposal, branch_head, *, journal):
     """Bind a validated proposal to the journal and a fresh GitHub ref read."""
     try:
-        record = journal['runs'][proposal['run_id']]['proposal']
-        if (set(proposal) != {'run_id', 'issue', 'base_sha', 'candidate_sha', 'status', 'branch'} or
+        run = journal['runs'][proposal['run_id']]
+        record = run['proposal']
+        match = RUN.fullmatch(proposal['run_id'])
+        if (not match or journal.get('version') != 1 or
+                run.get('state') not in ('publishing', 'awaiting_merge', 'finalizing', 'complete') or
+                run.get('interrupt') is not None or (journal.get('owner') or {}).get('run_id') == proposal['run_id'] or
+                run['grant']['issue_id'] != int(match.group(1)) or run['grant']['grant_id'] != int(match.group(2)) or
+                run['grant']['issue_number'] != proposal['issue'] or
+                run['manifest']['inputs']['source_commit'] != proposal['base_sha'] or
+                run['attempts'][-1]['candidate_sha'] != proposal['candidate_sha'] or
+                run['attempts'][-1]['status'] != proposal['status'] or
+                set(proposal) != {'run_id', 'issue', 'base_sha', 'candidate_sha', 'status', 'branch'} or
                 not isinstance(branch_head, str) or branch_head != proposal['candidate_sha'] or
                 record != {'state': 'published', 'branch': proposal['branch'],
                            'candidate_sha': proposal['candidate_sha'], 'base_sha': proposal['base_sha'],
                            'status': proposal['status']}):
             raise ValueError
         return dict(proposal)
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, IndexError, AttributeError, TypeError, ValueError):
         raise ProposalError('proposal branch is not confirmed') from None
 
 
