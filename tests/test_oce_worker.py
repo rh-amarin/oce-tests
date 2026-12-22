@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import copy
+import datetime
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -13,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import oce_coordinator as c
 import oce_manifest
 import oce_worker
+import oce_worker_credentials
 from test_oce_manifest import sample
 
 
@@ -47,6 +50,7 @@ class WorkerTests(unittest.TestCase):
         self.base = self.git('rev-parse', 'HEAD')
         self.manifest = sample()
         self.manifest['source_commit'] = self.base
+        self.manifest['openshell_gateway_id'] = 'TestGateway12345'
         self.store = Store()
         self.adapters = mock.Mock()
         self.adapters.authorized.return_value = True
@@ -55,6 +59,18 @@ class WorkerTests(unittest.TestCase):
         self.adapters.cleanup.return_value = True
         self.adapters.execute.return_value = 'completed'
         self.adapters.verify.side_effect = self.proof
+        self.adapters.credential_begin.side_effect = self.begin_credential
+        self.adapters.credential_end.side_effect = self.end_credential
+
+    def begin_credential(self, store, run_id, worker_id, generation, execution_id, manifest):
+        c.transact(store, c.reserve_credential, run_id, worker_id, generation, execution_id,
+                   manifest['openshell_gateway_id'], 'oce-attempt-test')
+        c.transact(store, c.record_credential, run_id, worker_id, generation, execution_id, 'Account12345678')
+        return True
+
+    def end_credential(self, store, run_id, worker_id, generation, execution_id):
+        c.transact(store, c.clear_credential, run_id, worker_id, generation, execution_id, True)
+        return True
 
     def git(self, *args):
         return subprocess.check_output(['git', *args], cwd=self.repo, env=self.env).decode().strip()
@@ -84,6 +100,48 @@ class WorkerTests(unittest.TestCase):
         self.adapters.cleanup.assert_called_once()
         self.assertIsNotNone(self.store.state['owner'])
         self.adapters.publish.assert_not_called()
+
+    def test_missing_credential_does_not_execute_candidate(self):
+        self.adapters.credential_begin.side_effect = None
+        self.adapters.credential_begin.return_value = True
+        oce_worker.run(self.store, 'run', 'worker', self.adapters)
+        self.adapters.execute.assert_not_called()
+        self.assertEqual(self.store.state['runs']['run']['attempts'][0]['status'], 'inconclusive')
+
+    def test_uncertain_revocation_blocks_publication_and_keeps_lock(self):
+        self.adapters.credential_end.side_effect = RuntimeError('uncertain revocation')
+        self.assertEqual(oce_worker.run(self.store, 'run', 'worker', self.adapters)['state'], 'cleanup_blocked')
+        self.assertIsNotNone(self.store.state['owner'])
+        self.adapters.publish.assert_not_called()
+
+    def test_worker_uses_real_credential_adapter_and_removes_runner_secret(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        directory = str(Path(temp.name).resolve())
+        client = mock.Mock()
+        client.list_accounts.return_value = []
+        def create(gateway, name, path):
+            expires = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=2)).isoformat()
+            data = {'id': 'Account12345678', 'gateway_id': gateway, 'name': name,
+                    'role': 'openshell-user', 'status': 'ready', 'expires_at': expires,
+                    'credential': {'client_secret': 'private-secret', 'client_id': 'client', 'audience': 'aud',
+                                   'gateway_endpoint': 'https://gateway.test', 'token_endpoint': 'https://login.test/token',
+                                   'grant_type': 'client_credentials'}}
+            Path(path).write_text(json.dumps(data))
+            os.chmod(path, 0o600)
+        client.create_once.side_effect = create
+        credentials = oce_worker_credentials.WorkerCredentials(directory, 'TestGateway12345',
+                          'https://gateway.test', 'https://login.test/token', client)
+        self.adapters.credential_begin.side_effect = credentials.begin
+        self.adapters.credential_end.side_effect = credentials.end
+        def execute(repo, sha, manifest, execution_id):
+            self.assertTrue(Path(credentials.path_for(execution_id)).is_file())
+            return 'completed'
+        self.adapters.execute.side_effect = execute
+        self.assertEqual(oce_worker.run(self.store, 'run', 'worker', self.adapters)['state'], 'publishing')
+        self.assertEqual(list(Path(directory).iterdir()), [])
+        client.delete.assert_called_once()
+        self.assertNotIn('private-secret', json.dumps(self.store.state))
 
     def test_baseline_pass_publishes_only_after_cleanup(self):
         result = oce_worker.run(self.store, 'run', 'worker', self.adapters)

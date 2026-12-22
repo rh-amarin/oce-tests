@@ -161,6 +161,8 @@ creating a two-hour `openshell-user` account on the separately pinned test
 gateway. Cleanup cannot release the owner until revocation is confirmed; an
 unknown result requires reconciliation. A live probe created, validated,
 revoked and confirmed absence of such an account on a disposable gateway,
-then deleted that gateway. The helper is not yet wired into the production
-worker or its GitHub Actions credential setup. Other long-lived credentials
+then deleted that gateway. The worker attempt lifecycle now requires this adapter to record an active
+credential before execution and a revoked credential before releasing its
+lock. The production resolver and GitHub Actions credential setup are not yet
+connected. Other long-lived credentials
 must still be isolated from candidate-influenced cluster configuration.

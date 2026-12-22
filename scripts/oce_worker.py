@@ -19,8 +19,11 @@ def run(store, run_id, worker_id, adapters):
     Adapters: authorized(grant), ensure_pr(grant), resolve(grant) ->
     (manifest, trusted_repo), execute(repo, sha, manifest, execution_id) ->
     completed|failed|inconclusive, verify(repo, sha, manifest) -> pass proof,
+    credential_begin(store, run_id, worker_id, generation, execution_id, manifest),
+    credential_end(store, run_id, worker_id, generation, execution_id),
     cleanup(), repair(repo, sha, manifest) -> (repo, sha) or None, and
-    publish(journal_state, run_id). All adapters must be protected runner code.
+    publish(journal_state, run_id). Credential adapters must reserve and
+    reconcile through the journal. All adapters must be protected runner code.
     """
     def tx(operation, *args):
         return journal.transact(store, operation, *args)[1]
@@ -31,6 +34,10 @@ def run(store, run_id, worker_id, adapters):
         except Exception:
             # The journal may be unreachable after a side effect. Attempt physical
             # cleanup but keep the durable lock for later reconciliation.
+            try:
+                adapters.credential_end(store, run_id, worker_id, generation, execution_id)
+            except Exception:
+                pass
             try:
                 adapters.cleanup()
             except Exception:
@@ -100,6 +107,13 @@ def run(store, run_id, worker_id, adapters):
         execution_id = run_id + '-attempt-' + str(ordinal)
         tx(journal.reserve_attempt, run_id, worker_id, generation, execution_id, candidate_sha)
         try:
+            if adapters.credential_begin(store, run_id, worker_id, generation, execution_id, manifest) is not True:
+                raise WorkerError('credential is unavailable')
+            _, before_execution = store.read()
+            credential = before_execution['runs'][run_id]['attempts'][-1].get('credential') or {}
+            if (credential.get('state') != 'active' or
+                    credential.get('gateway_id') != manifest['openshell_gateway_id']):
+                raise WorkerError('credential is not durably recorded')
             observation = adapters.execute(repo, candidate_sha, manifest, execution_id)
         except Exception:
             observation = 'inconclusive'
@@ -117,9 +131,25 @@ def run(store, run_id, worker_id, adapters):
         if observation != 'pass':
             outcome = observation if observation in ('fail', 'inconclusive') else 'inconclusive'
             state = finish_or_cleanup(generation, execution_id, outcome)
+        # No retry or release while a created or uncertain credential remains.
+        cleanup_attempted = False
         try:
+            _, after_execution = store.read()
+            credential = after_execution['runs'][run_id]['attempts'][-1].get('credential')
+            if credential is not None and credential.get('state') != 'revoked':
+                if adapters.credential_end(store, run_id, worker_id, generation, execution_id) is not True:
+                    raise WorkerError('credential revocation is uncertain')
+                _, confirmed = store.read()
+                if confirmed['runs'][run_id]['attempts'][-1]['credential']['state'] != 'revoked':
+                    raise WorkerError('credential revocation is not durably recorded')
+            cleanup_attempted = True
             cleaned = adapters.cleanup() is True
         except Exception:
+            if not cleanup_attempted:
+                try:
+                    adapters.cleanup()
+                except Exception:
+                    pass
             cleaned = False
         if not cleaned:
             tx(journal.cleanup, run_id, worker_id, generation, False)
