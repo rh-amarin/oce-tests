@@ -18,6 +18,8 @@ import oce_manifest
 import oce_worker
 import oce_worker_credentials
 import oce_relay_kube
+import oce_resolver
+import oce_test_gateway
 from test_oce_manifest import sample
 
 
@@ -116,6 +118,47 @@ class WorkerTests(unittest.TestCase):
         self.git('add', 'install-oce.sh')
         self.git('commit', '-qm', 'fix')
         return str(self.repo), self.git('rev-parse', 'HEAD')
+
+    def test_worker_connects_gateway_lifecycle_to_immutable_resolution(self):
+        (self.repo / '.fullsend/policies').mkdir(parents=True)
+        (self.repo / '.fullsend/policies/oce-install.yaml').write_text('policy')
+        (self.repo / 'scripts').mkdir()
+        (self.repo / 'scripts/sandbox-install.sh').write_text('scenario')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'protected inputs')
+        baseline = self.git('rev-parse', 'HEAD')
+        name = 'oce-runtime-' + hashlib.sha256(b'run').hexdigest()[:16]
+        record = {'id': 'TestGateway12345', 'name': name, 'phase': 'Running', 'status': 'Healthy',
+                  'gateway_version': '0.1.12-rhaiv.2', 'generation': 1, 'observed_generation': 1,
+                  'namespace': 'openshell-0123456789abcdef', 'cluster_id': 'Cluster12345678',
+                  'route_address': 'grpcs://gateway.example.test:443',
+                  'oidc': {'issuer': 'https://login.example.test/realms/hypershell'}}
+        client = mock.Mock()
+        client.create_once.return_value = record['id']
+        client.get.return_value = record
+        gateway = oce_test_gateway.WorkerGateway(client, mock.Mock(return_value=True))
+        registry = mock.Mock()
+        registry.chart_envoy.return_value = 'envoyproxy/envoy@sha256:' + 'b' * 64
+        def inspect(ref):
+            if ref.startswith('ghcr.io/openclaw/'):
+                return {'Digest': 'sha256:' + ('c' if 'controller' in ref else 'd') * 64,
+                        'Labels': {'org.opencontainers.image.revision': 'a' * 40}}
+            if ref.startswith('docker.io/envoyproxy/'):
+                return {'Digest': 'sha256:' + 'b' * 64}
+            if ref == 'docker.io/library/postgres:18':
+                return {'Digest': 'sha256:' + 'e' * 64}
+            raise AssertionError('unexpected image reference')
+        registry.inspect.side_effect = inspect
+        bridge = oce_resolver.WorkerResolution(str(self.repo), baseline, gateway, registry)
+        self.adapters.resolve.side_effect = bridge.resolve
+        self.adapters.gateway_end.side_effect = gateway.end
+        self.assertEqual(oce_worker.run(self.store, 'run', 'worker', self.adapters)['state'], 'publishing')
+        run = self.store.state['runs']['run']
+        self.assertEqual(run['manifest']['inputs']['source_commit'], baseline)
+        self.assertEqual(run['manifest']['inputs']['openshell_gateway_id'], record['id'])
+        self.assertEqual(run['test_gateway']['state'], 'removed')
+        client.delete_once.assert_called_once_with(record['id'])
+        self.assertEqual(run['attempts'][0]['status'], 'pass')
 
     def test_resolution_journal_failure_still_attempts_cleanup(self):
         self.adapters.resolve.side_effect = ValueError('resolution failed')
