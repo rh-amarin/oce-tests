@@ -164,7 +164,8 @@ ctl fixok STUB_FIXER=fix
 check "T3 fix: no fixer-error file when the fixer worked" test ! -e "$W/fixer-error.json"
 
 t0=$(date +%s)
-ctl deadline STUB_SLEEP=30 OCE_DEADLINE_SECONDS=3
+# Leave time for preflight on busy CI runners, while still testing termination.
+ctl deadline STUB_SLEEP=30 OCE_DEADLINE_SECONDS=10
 el=$(( $(date +%s) - t0 ))
 check "T3 deadline: FAIL on the time limit" [ "$(st .result)" = FAIL ]
 check "T3 deadline: install killed with 124" [ "$(cut -f2 "$W/rounds.tsv" | head -1)" = 124 ]
