@@ -309,6 +309,7 @@ class WorkerTests(unittest.TestCase):
         execution.failure_for.return_value = {'failed_step': 'render'}
         runner = mock.Mock()
         runner.gateway_id = 'SharedGateway123'
+        runner.guard_patch.return_value = True
         runner.run.return_value = {'cause': 'script', 'patch':
             '--- a/install-oce.sh\n+++ b/install-oce.sh\n@@ -1 +1 @@\n-baseline\n+fixed\n'}
         bridge = oce_worker_repair.WorkerRepair(str(self.repo.resolve()), self.store, 'run', 'worker', 1,

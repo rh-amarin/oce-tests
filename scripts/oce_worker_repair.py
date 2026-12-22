@@ -18,6 +18,7 @@ import oce_candidate
 import oce_grpc_exec
 import oce_manifest
 import oce_patch
+import redact
 
 
 class RepairError(ValueError):
@@ -114,6 +115,35 @@ class FullsendRunner:
             raise RepairError('fixer did not return a valid result') from None
 
 
+    def guard_patch(self, directory, patch):
+        """Use the protected guard and reject secret-shaped added text."""
+        if not isinstance(patch, str) or not patch.strip() or len(patch.encode('utf-8')) > oce_patch.MAX_PATCH_BYTES:
+            return False
+        added = '\n'.join(line[1:] for line in patch.splitlines() if line.startswith('+') and not line.startswith('+++'))
+        if any(regex.sub(replacement, added) != added for regex, replacement in redact.PATTERNS + redact.WEAK):
+            return False
+        path = Path(directory) / 'candidate.patch'
+        created = False
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+            created = True
+            with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+                stream.write(patch)
+            proc = subprocess.run(['/bin/bash', str(Path(self.repo) / 'scripts/guard-patch.sh'), str(path)],
+                                  cwd=self.repo, env={'PATH': os.environ.get('PATH', '/usr/bin:/bin')},
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, timeout=30, check=False)
+            return proc.returncode == 0
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return False
+        finally:
+            if created:
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+
+
 class WorkerRepair:
     def __init__(self, directory, store, run_id, worker_id, generation, execution, runner):
         root = Path(directory)
@@ -163,6 +193,8 @@ class WorkerRepair:
                 result = self.runner.run(tmp)
                 if not isinstance(result, dict) or result.get('cause') != 'script' or not result.get('patch', '').strip():
                     return None
+                if self.runner.guard_patch(tmp, result['patch']) is not True:
+                    raise RepairError('fixer patch failed protected checks')
                 destination = str(self.root / ('candidate-' + os.urandom(16).hex()))
                 identity = oce_patch.prepare(repo, sha, result, destination)
                 created = True

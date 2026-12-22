@@ -53,6 +53,7 @@ class RepairTests(unittest.TestCase):
         self.execution.failure_for.return_value = {'failed_step': 'render'}
         self.patch = '--- a/install-oce.sh\n+++ b/install-oce.sh\n@@ -1 +1 @@\n-baseline\n+fixed\n'
         self.runner.run.return_value = {'cause': 'script', 'patch': self.patch}
+        self.runner.guard_patch.return_value = True
         self.worker = repair.WorkerRepair(str(self.root), self.store, 'run', 'worker', 1,
                                           self.execution, self.runner)
 
@@ -82,6 +83,12 @@ class RepairTests(unittest.TestCase):
         self.execution.failure_for.return_value = {'failed_step': 'private-secret'}
         self.assertIsNone(self.worker.repair(str(self.repo), self.base, self.manifest))
         self.runner.run.assert_not_called()
+
+    def test_rejected_patch_never_becomes_a_candidate(self):
+        self.runner.guard_patch.return_value = False
+        with self.assertRaises(repair.RepairError):
+            self.worker.repair(str(self.repo), self.base, self.manifest)
+        self.assertEqual(self.worker.candidates, [])
 
     def test_non_script_diagnosis_or_other_file_patch_is_not_applied(self):
         self.runner.run.return_value = {'cause': 'upstream', 'patch': ''}
@@ -115,6 +122,16 @@ class RepairTests(unittest.TestCase):
             job.mkdir(mode=0o700)
             result = runner.run(str(job))
         self.assertEqual(result, {'cause': 'script', 'patch': self.patch})
+        with mock.patch('oce_worker_repair.subprocess.run', return_value=SimpleNamespace(returncode=0)) as guarded:
+            self.assertTrue(runner.guard_patch(str(job), self.patch))
+            self.assertNotIn('GH_TOKEN', guarded.call_args.kwargs['env'])
+            self.assertFalse(runner.guard_patch(str(job), self.patch + '+password=private-value\n'))
+            guarded.assert_called_once()
+            existing = job / 'candidate.patch'
+            existing.write_text('leave intact')
+            self.assertFalse(runner.guard_patch(str(job), self.patch))
+            self.assertEqual(existing.read_text(), 'leave intact')
+            guarded.assert_called_once()
 
 
 if __name__ == '__main__':
