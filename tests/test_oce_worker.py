@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import copy
 import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import oce_coordinator as c
 import oce_manifest
 import oce_worker
 import oce_worker_credentials
+import oce_relay_kube
 from test_oce_manifest import sample
 
 
@@ -61,6 +63,20 @@ class WorkerTests(unittest.TestCase):
         self.adapters.verify.side_effect = self.proof
         self.adapters.credential_begin.side_effect = self.begin_credential
         self.adapters.credential_end.side_effect = self.end_credential
+        self.adapters.relay_begin.side_effect = self.begin_relay
+        self.adapters.relay_end.side_effect = self.end_relay
+
+    def begin_relay(self, store, run_id, worker_id, generation, execution_id):
+        namespace = 'oce-relay-' + hashlib.sha256(execution_id.encode()).hexdigest()[:16]
+        c.transact(store, c.reserve_relay, run_id, worker_id, generation, execution_id,
+                   namespace, namespace + '.apps.example.test')
+        c.transact(store, c.record_relay_namespace, run_id, worker_id, generation, execution_id, 'NamespaceUID12345')
+        c.transact(store, c.record_relay, run_id, worker_id, generation, execution_id)
+        return True
+
+    def end_relay(self, store, run_id, worker_id, generation, execution_id):
+        c.transact(store, c.clear_relay, run_id, worker_id, generation, execution_id, True)
+        return True
 
     def begin_credential(self, store, run_id, worker_id, generation, execution_id, manifest):
         c.transact(store, c.reserve_credential, run_id, worker_id, generation, execution_id,
@@ -142,6 +158,46 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(list(Path(directory).iterdir()), [])
         client.delete.assert_called_once()
         self.assertNotIn('private-secret', json.dumps(self.store.state))
+
+    def test_missing_relay_does_not_execute_candidate(self):
+        self.adapters.relay_begin.side_effect = None
+        self.adapters.relay_begin.return_value = True
+        oce_worker.run(self.store, 'run', 'worker', self.adapters)
+        self.adapters.execute.assert_not_called()
+        self.assertEqual(self.store.state['runs']['run']['attempts'][0]['status'], 'inconclusive')
+
+    def test_uncertain_relay_cleanup_keeps_lock(self):
+        self.adapters.relay_end.side_effect = RuntimeError('uncertain relay cleanup')
+        self.assertEqual(oce_worker.run(self.store, 'run', 'worker', self.adapters)['state'], 'cleanup_blocked')
+        self.assertIsNotNone(self.store.state['owner'])
+        self.adapters.publish.assert_not_called()
+
+    def test_worker_uses_real_relay_adapter_without_seeding_upstream_key_in_journal(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        directory = Path(temp.name).resolve()
+        key = directory / 'upstream'
+        key.write_text('private-upstream-key')
+        source = 'print("trusted")\n'
+        client = mock.Mock()
+        client.get_namespace.side_effect = [None, 'NamespaceUID12345']
+        client.create_namespace.return_value = 'NamespaceUID12345'
+        client.wait_ready.return_value = True
+        client.delete_namespace.return_value = True
+        relay = oce_relay_kube.WorkerRelay(str(directory), source, hashlib.sha256(source.encode()).hexdigest(),
+                        'apps.example.test', '172.30.0.10', ['1.1.1.1'], str(key), client)
+        self.adapters.relay_begin.side_effect = relay.begin
+        self.adapters.relay_end.side_effect = relay.end
+        def execute(repo, sha, manifest, execution_id):
+            info = relay.connection(execution_id)
+            self.assertTrue(Path(info['token_file']).is_file())
+            self.assertNotEqual(Path(info['token_file']).read_text(), 'private-upstream-key')
+            return 'completed'
+        self.adapters.execute.side_effect = execute
+        self.assertEqual(oce_worker.run(self.store, 'run', 'worker', self.adapters)['state'], 'publishing')
+        self.assertEqual([x.name for x in directory.iterdir()], ['upstream'])
+        self.assertNotIn('private-upstream-key', json.dumps(self.store.state))
+        client.delete_namespace.assert_called_once()
 
     def test_baseline_pass_publishes_only_after_cleanup(self):
         result = oce_worker.run(self.store, 'run', 'worker', self.adapters)

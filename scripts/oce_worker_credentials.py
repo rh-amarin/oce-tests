@@ -42,10 +42,17 @@ class WorkerCredentials:
         return path
 
     def end(self, store, run_id, worker_id, generation, execution_id):
+        owned = False
         try:
+            _, state = store.read()
+            run = state['runs'][run_id]
+            owned = (state.get('owner') == {'run_id': run_id, 'worker_id': worker_id, 'generation': generation}
+                     and run['attempts'][-1]['execution_id'] == execution_id)
+            if not owned:
+                raise identity.CredentialUncertain('credential owner changed')
             return identity.revoke(store, run_id, worker_id, generation, execution_id, self.client)
         finally:
-            path = self.paths.pop(execution_id, None)
+            path = self.paths.pop(execution_id, None) if owned else None
             if path:
                 try:
                     os.unlink(path)

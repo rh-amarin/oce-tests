@@ -91,6 +91,12 @@ class ExecutorTests(unittest.TestCase):
             self.run_attempt()
         self.client.create.assert_not_called()
 
+    def test_invalid_inference_proxy_host_is_rejected(self):
+        invalid = dict(self.env, OCE_INFERENCE_PROXY_HOST='attacker.invalid')
+        with self.assertRaises(executor.ExecutionError):
+            self.run_attempt(environment=invalid)
+        self.client.create.assert_not_called()
+
     def test_unknown_create_does_not_retry_or_delete(self):
         self.client.create.side_effect = TimeoutError()
         with self.assertRaises(executor.CleanupUncertain):

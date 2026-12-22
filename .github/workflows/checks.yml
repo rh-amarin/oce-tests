@@ -36,7 +36,11 @@ jobs:
           python3 -I tests/test_oce_ephemeral_identity.py
           python3 -I tests/test_oce_fixer_schema.py
           python3 -I tests/test_oce_manifest.py
+          python3 -I tests/test_oce_model_config.py
           python3 -I tests/test_oce_index.py
+          python3 -I tests/test_oce_inference_proxy.py
+          python3 -I tests/test_oce_relay_resources.py
+          python3 -I tests/test_oce_relay_kube.py
           python3 -I tests/test_oce_publish.py
           python3 -I tests/test_oce_report.py
           python3 -I tests/test_oce_github_pr.py

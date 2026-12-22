@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import pathlib
+import hashlib
 import sys
 import unittest
 
@@ -171,6 +172,26 @@ class CoordinationTests(unittest.TestCase):
             c.cleanup(state, 'one', 'worker-a', 1, True)
         with self.assertRaises(c.CoordinationError):
             c.clear_credential(state, 'one', 'worker-a', 1, 'exec', False)
+
+    def test_relay_must_be_removed_before_releasing_lock(self):
+        state = c.claim(self.s, 'one', 'worker-a')
+        manifest = sample_manifest()
+        manifest['openshell_gateway_id'] = 'TestGateway12345'
+        state = c.pin_manifest(state, 'one', 'worker-a', 1, manifest)
+        state = c.reserve_attempt(state, 'one', 'worker-a', 1, 'exec', 'sha')
+        state = c.reserve_credential(state, 'one', 'worker-a', 1, 'exec', 'TestGateway12345', 'oce-attempt-one')
+        state = c.record_credential(state, 'one', 'worker-a', 1, 'exec', 'Account12345678')
+        ns = 'oce-relay-' + hashlib.sha256(b'exec').hexdigest()[:16]
+        state = c.reserve_relay(state, 'one', 'worker-a', 1, 'exec', ns, ns + '.apps.example.test')
+        state = c.record_relay_namespace(state, 'one', 'worker-a', 1, 'exec', 'NamespaceUID12345')
+        state = c.record_relay(state, 'one', 'worker-a', 1, 'exec')
+        state = c.finish_attempt(state, 'one', 'worker-a', 1, 'exec', 'inconclusive')
+        state = c.clear_credential(state, 'one', 'worker-a', 1, 'exec', True)
+        with self.assertRaises(c.CoordinationError):
+            c.cleanup(state, 'one', 'worker-a', 1, True)
+        state = c.clear_relay(state, 'one', 'worker-a', 1, 'exec', True)
+        state = c.cleanup(state, 'one', 'worker-a', 1, True)
+        self.assertIsNone(state['owner'])
 
     def test_gateway_creation_is_reserved_once_and_uncertainty_blocks_release(self):
         self.s = c.claim(self.s, 'one', 'worker-a')

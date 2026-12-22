@@ -674,6 +674,15 @@ stage_tenant() {
   done
 }
 
+# A protected per-attempt relay keeps the upstream key outside the install.
+model_provider_host() {
+  if [ -z "${OCE_INFERENCE_PROXY_HOST:-}" ]; then printf '%s' api.enmaas.devshift.net; return; fi
+  local domain helper
+  domain=$(k get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}')
+  helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/oce_model_config.py"
+  python3 -I "$helper" "$OCE_INFERENCE_PROXY_HOST" "$domain"
+}
+
 # ---- model: EnMaaS as the model provider (OpenAI-compatible, Responses API) ----------------
 # Adapted from HyperShell deploy/oce-kind/seed-agent.sh. Touches only oce-test.
 # ENMAAS_API_KEY_FILE: one EnMaaS key. Never printed.
@@ -687,7 +696,9 @@ stage_model() {
     [ -s "$ENMAAS_API_KEY_FILE" ] || die "empty key file"
   fi
   operator_session
-  local url=https://api.enmaas.devshift.net/v1 namespace modelSource
+  local url namespace modelSource model_host
+  model_host=$(model_provider_host) || die "invalid inference endpoint"
+  url="https://$model_host/v1"
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
   base="/namespaces/$namespace"
   request GET "$base" | jq -e '.data.status=="ready"' >/dev/null || die "namespace not ready (run the tenant stage)"
@@ -719,7 +730,8 @@ stage_model_source() {
 }
 
 model_source_body() {
-  local namespace modelSource
+  local namespace modelSource model_host
+  model_host=$(model_provider_host) || die "invalid inference endpoint"
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
   base="/namespaces/$namespace"
   # OCE's request helper only allows /namespaces/... paths; Template creation is POST /connection-templates.
@@ -746,9 +758,9 @@ model_source_body() {
   }
   # This OCE revision has no /secrets endpoint. A custom endpoint needs a Static Connection Template
   # that names the exact requests, then a static Source that points at it and carries the key.
-  jq -n --arg ns "$namespace" '{displayName:"oce-test-enmaas",mode:"static",namespaceId:$ns,destinations:[
-      {host:"api.enmaas.devshift.net",port:443,path:"/v1/responses",method:"POST"},
-      {host:"api.enmaas.devshift.net",port:443,path:"/v1/chat/completions",method:"POST"}]}' |
+  jq -n --arg ns "$namespace" --arg host "$model_host" '{displayName:"oce-test-enmaas",mode:"static",namespaceId:$ns,destinations:[
+      {host:$host,port:443,path:"/v1/responses",method:"POST"},
+      {host:$host,port:443,path:"/v1/chat/completions",method:"POST"}]}' |
     create_once model-template /connection-templates
   local template; template=$(jq -er '.data.id' "$RUN_DIR/model-template.json")
   jq -n --rawfile token "$ENMAAS_API_KEY_FILE" --arg tpl "$template" \

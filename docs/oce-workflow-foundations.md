@@ -166,3 +166,16 @@ credential before execution and a revoked credential before releasing its
 lock. The production resolver and GitHub Actions credential setup are not yet
 connected. Other long-lived credentials
 must still be isolated from candidate-influenced cluster configuration.
+
+The draft includes a per-attempt inference relay in a separate, runner-owned
+namespace. It accepts a temporary bearer for two fixed model endpoints and
+adds the upstream key only inside the relay. The relay has bounded request and
+response sizes, concurrent connections, lifetime and a process-local call
+budget; upstream URLs and redirects are not configurable. Its network policy is
+created before the pod, and cleanup uses the Kubernetes namespace UID as a
+delete precondition. A live probe with fake keys verified route readiness,
+unauthenticated rejection and UID-bound cleanup. The worker requires active
+credential and relay journal records before executing and retains its lock on
+uncertain cleanup. OCE model configuration can target the validated relay host.
+The real upstream key, model turn, complete worker adapters and automatic merge
+have not yet been exercised end to end.

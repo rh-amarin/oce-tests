@@ -6,6 +6,7 @@ perform GitHub authorization, dispatch tests, provide a credential broker, or
 fence an external worker; the caller must enforce those separately.
 """
 import copy
+import hashlib
 import re
 
 import oce_manifest
@@ -235,6 +236,65 @@ def clear_credential(state, run_id, worker_id, generation, execution_id, confirm
     return value
 
 
+def reserve_relay(state, run_id, worker_id, generation, execution_id, namespace, host):
+    """Record an isolated relay namespace before creating its secret."""
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if (run['state'] != 'testing' or run.get('interrupt') is not None or not run['attempts'] or
+            run['attempts'][-1]['execution_id'] != execution_id or
+            not isinstance(execution_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,120}', execution_id)):
+        raise CoordinationError('invalid relay reservation')
+    expected = 'oce-relay-' + hashlib.sha256(execution_id.encode()).hexdigest()[:16]
+    if (namespace != expected or not isinstance(host, str) or len(host) > 253 or
+            not host.startswith(namespace + '.') or not re.fullmatch(r'[a-z0-9][a-z0-9.-]*[a-z0-9]', host)):
+        raise CoordinationError('invalid relay identity')
+    attempt = run['attempts'][-1]
+    if (attempt.get('credential') or {}).get('state') != 'active' or attempt.get('relay') is not None:
+        raise CoordinationError('credential is not active or relay intent exists')
+    attempt['relay'] = {'state': 'creating', 'namespace': namespace, 'host': host}
+    return value
+
+
+def record_relay_namespace(state, run_id, worker_id, generation, execution_id, namespace_uid):
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if (run['state'] != 'testing' or not run['attempts'] or
+            run['attempts'][-1]['execution_id'] != execution_id or
+            not isinstance(namespace_uid, str) or not re.fullmatch(r'[A-Za-z0-9-]{10,64}', namespace_uid)):
+        raise CoordinationError('invalid relay namespace identity')
+    relay = run['attempts'][-1].get('relay') or {}
+    if relay.get('state') != 'creating' or relay.get('namespace_uid') is not None:
+        raise CoordinationError('relay namespace was not reserved')
+    relay['namespace_uid'] = namespace_uid
+    return value
+
+
+def record_relay(state, run_id, worker_id, generation, execution_id):
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if (run['state'] != 'testing' or not run['attempts'] or
+            run['attempts'][-1]['execution_id'] != execution_id):
+        raise CoordinationError('invalid relay identity')
+    relay = run['attempts'][-1].get('relay') or {}
+    if relay.get('state') != 'creating' or not relay.get('namespace_uid'):
+        raise CoordinationError('relay namespace is not durably recorded')
+    relay['state'] = 'active'
+    return value
+
+
+def clear_relay(state, run_id, worker_id, generation, execution_id, confirmed_absent):
+    value = _state(state)
+    run = _owned(value, run_id, worker_id, generation)
+    if (confirmed_absent is not True or run['state'] not in ('testing', 'cleaning', 'cleanup_blocked') or
+            not run['attempts'] or run['attempts'][-1]['execution_id'] != execution_id):
+        raise CoordinationError('relay absence is not confirmed')
+    relay = run['attempts'][-1].get('relay') or {}
+    if relay.get('state') not in ('creating', 'active', 'removed'):
+        raise CoordinationError('relay was not reserved')
+    relay['state'] = 'removed'
+    return value
+
+
 def abort_preparation(state, run_id, worker_id, generation):
     value = _state(state)
     run = _owned(value, run_id, worker_id, generation)
@@ -289,6 +349,9 @@ def cleanup(state, run_id, worker_id, generation, cleaned, retry=False):
         credential = run['attempts'][-1].get('credential')
         if credential is not None and credential.get('state') != 'revoked':
             raise CoordinationError('ephemeral credential needs reconciliation')
+        relay = run['attempts'][-1].get('relay')
+        if relay is not None and relay.get('state') != 'removed':
+            raise CoordinationError('inference relay needs reconciliation')
     if cleaned and isinstance(value.get('gateway'), dict) and value['gateway'].get('state') == 'creating':
         raise CoordinationError('uncertain gateway creation requires reconciliation')
     if not cleaned:

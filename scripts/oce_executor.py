@@ -65,9 +65,12 @@ def run_attempt(client, *, gateway, name, candidate, installer_sha256, manifest,
         raise ExecutionError('sandbox policy is missing')
     required = {'OCE_PREFIX', 'OCE_GATEWAY_IP', 'OCE_CHANNEL', 'OCE_CONTROLLER_IMAGE',
                 'OCE_RUNTIME_IMAGE', 'ENVOY_IMAGE', 'POSTGRES_IMAGE'}
-    optional = {'KEYCLOAK_URL', 'KEYCLOAK_REALM'}
+    optional = {'KEYCLOAK_URL', 'KEYCLOAK_REALM', 'OCE_INFERENCE_PROXY_HOST'}
     if not isinstance(environment, dict) or not required <= set(environment) or set(environment) - required - optional:
         raise ExecutionError('sandbox environment contract mismatch')
+    relay_host = environment.get('OCE_INFERENCE_PROXY_HOST', '')
+    if relay_host and (not isinstance(relay_host, str) or not re.fullmatch(r'oce-relay-[0-9a-f]{16}\.[a-z0-9.-]{1,200}', relay_host) or '..' in relay_host):
+        raise ExecutionError('invalid inference relay host')
     url = environment.get('KEYCLOAK_URL', '')
     realm = environment.get('KEYCLOAK_REALM', '')
     if not isinstance(url, str) or not isinstance(realm, str) or any(c in url for c in '\r\n'):

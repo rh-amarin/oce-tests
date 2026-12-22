@@ -21,6 +21,8 @@ def run(store, run_id, worker_id, adapters):
     completed|failed|inconclusive, verify(repo, sha, manifest) -> pass proof,
     credential_begin(store, run_id, worker_id, generation, execution_id, manifest),
     credential_end(store, run_id, worker_id, generation, execution_id),
+    relay_begin(store, run_id, worker_id, generation, execution_id),
+    relay_end(store, run_id, worker_id, generation, execution_id),
     cleanup(), repair(repo, sha, manifest) -> (repo, sha) or None, and
     publish(journal_state, run_id). Credential adapters must reserve and
     reconcile through the journal. All adapters must be protected runner code.
@@ -40,6 +42,10 @@ def run(store, run_id, worker_id, adapters):
                 pass
             try:
                 adapters.cleanup()
+            except Exception:
+                pass
+            try:
+                adapters.relay_end(store, run_id, worker_id, generation, execution_id)
             except Exception:
                 pass
             raise
@@ -114,6 +120,12 @@ def run(store, run_id, worker_id, adapters):
             if (credential.get('state') != 'active' or
                     credential.get('gateway_id') != manifest['openshell_gateway_id']):
                 raise WorkerError('credential is not durably recorded')
+            if adapters.relay_begin(store, run_id, worker_id, generation, execution_id) is not True:
+                raise WorkerError('inference relay is unavailable')
+            _, before_execution = store.read()
+            relay = before_execution['runs'][run_id]['attempts'][-1].get('relay') or {}
+            if relay.get('state') != 'active' or not relay.get('namespace_uid'):
+                raise WorkerError('inference relay is not durably recorded')
             observation = adapters.execute(repo, candidate_sha, manifest, execution_id)
         except Exception:
             observation = 'inconclusive'
@@ -131,8 +143,9 @@ def run(store, run_id, worker_id, adapters):
         if observation != 'pass':
             outcome = observation if observation in ('fail', 'inconclusive') else 'inconclusive'
             state = finish_or_cleanup(generation, execution_id, outcome)
-        # No retry or release while a created or uncertain credential remains.
-        cleanup_attempted = False
+        # Revoke the gateway credential, clean the install, and remove the
+        # protected inference relay independently. Any uncertainty keeps the lock.
+        cleaned = True
         try:
             _, after_execution = store.read()
             credential = after_execution['runs'][run_id]['attempts'][-1].get('credential')
@@ -142,14 +155,23 @@ def run(store, run_id, worker_id, adapters):
                 _, confirmed = store.read()
                 if confirmed['runs'][run_id]['attempts'][-1]['credential']['state'] != 'revoked':
                     raise WorkerError('credential revocation is not durably recorded')
-            cleanup_attempted = True
-            cleaned = adapters.cleanup() is True
         except Exception:
-            if not cleanup_attempted:
-                try:
-                    adapters.cleanup()
-                except Exception:
-                    pass
+            cleaned = False
+        try:
+            if adapters.cleanup() is not True:
+                cleaned = False
+        except Exception:
+            cleaned = False
+        try:
+            _, after_cleanup = store.read()
+            relay = after_cleanup['runs'][run_id]['attempts'][-1].get('relay')
+            if relay is not None and relay.get('state') != 'removed':
+                if adapters.relay_end(store, run_id, worker_id, generation, execution_id) is not True:
+                    raise WorkerError('relay cleanup is uncertain')
+                _, confirmed = store.read()
+                if confirmed['runs'][run_id]['attempts'][-1]['relay']['state'] != 'removed':
+                    raise WorkerError('relay cleanup is not durably recorded')
+        except Exception:
             cleaned = False
         if not cleaned:
             tx(journal.cleanup, run_id, worker_id, generation, False)
