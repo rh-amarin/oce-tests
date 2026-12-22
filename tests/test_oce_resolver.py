@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import oce_resolver as resolver
+import oce_test_gateway
 
 
 class ResolverTests(unittest.TestCase):
@@ -54,6 +55,19 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(result['policy_sha256'], hashlib.sha256(b'protected policy\n').hexdigest())
         self.assertEqual(result['envoy_image'], 'docker.io/envoyproxy/envoy@sha256:' + 'b' * 64)
         self.assertIn('@sha256:', result['postgres_image'])
+
+    def test_accepts_observed_gateway_lifecycle_result(self):
+        record = {'id': 'TestGateway12345', 'name': 'oce-runtime-test', 'phase': 'Running',
+                  'status': 'Healthy', 'gateway_version': '0.1.12-rhaiv.2', 'generation': 2,
+                  'observed_generation': 2, 'namespace': 'openshell-0123456789abcdef',
+                  'cluster_id': 'Cluster12345678', 'route_address': 'grpcs://gateway.example.test:443',
+                  'oidc': {'issuer': 'https://login.example.test/realms/hypershell'}}
+        gateway = oce_test_gateway.observe(record, 'TestGateway12345', 'oce-runtime-test')
+        result = resolver.resolve(str(self.repo), self.base, 'latest', gateway, self.registry)
+        self.assertEqual(result['openshell_gateway_id'], gateway['id'])
+        self.assertEqual(result['openshell_version'], gateway['version'])
+        self.assertEqual(result['openshell_build'], gateway['build'])
+        self.assertNotIn('gateway_endpoint', result)
 
     def test_mismatched_image_revisions_and_unpinned_envoy_fail_closed(self):
         original = self.registry.inspect.side_effect

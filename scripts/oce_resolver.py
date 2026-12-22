@@ -34,7 +34,7 @@ def _image_ref(repository, digest):
 def resolve(repo, source_commit, channel, gateway, registry):
     if not os.path.isabs(repo) or not isinstance(channel, str) or not CHANNEL.fullmatch(channel):
         raise ResolverError('invalid protected repository or OCE channel')
-    if not isinstance(gateway, dict) or set(gateway) != {'id', 'version', 'build', 'ready'} or gateway['ready'] is not True:
+    if not isinstance(gateway, dict) or not {'id', 'version', 'build', 'ready'} <= set(gateway) or gateway['ready'] is not True:
         raise ResolverError('test gateway identity is unavailable')
     try:
         oce_candidate._commit(repo, source_commit)
