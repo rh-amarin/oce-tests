@@ -1245,27 +1245,14 @@ stage_agent() {
   if [ ! -e "$RUN_DIR/agent-provision-request.json" ]; then
     request_id=req_$(python3 -c 'import uuid; print(uuid.uuid4())')
     if [ "${AGENT_HARNESS:-openclaw}" = openclaw ]; then
-      cat > "$RUN_DIR/openclaw-configuration.jq" <<'JQ'
-# Dedicated OpenClaw worker; EnMaaS is a custom OpenAI-compatible provider.
-{
-  kind: "agent",
-  values: {
-    gateway: {mode: "local", bind: "lan",
-      auth: {password: {source: "env", provider: "default", id: "OPENCLAW_GATEWAY_PASSWORD"}}},
-    agents: {defaults: {model: ("openai/" + $model),
-      models: {("openai/" + $model): {agentRuntime: {id: "openclaw"}}}}},
-    models: {providers: {openai: {baseUrl: "https://api.enmaas.devshift.net/v1",
-      api: "openai-responses", models: [{id: $model, name: $model, contextWindow: 128000, maxTokens: 8192, cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}}]}}},
-    browser: {enabled: false},
-    tools: {elevated: {enabled: false}}
-  }
-}
-JQ
-      cfg="$RUN_DIR/openclaw-configuration.jq"
+      cfg="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/oce-openclaw-config.jq"
     else
       cfg="$RUN_DIR/codex-configuration.jq"
     fi
-    jq -n --arg model "$AGENT_MODEL" -f "$cfg" |
+    local model_host model_base
+    model_host=$(model_provider_host) || die "invalid inference endpoint"
+    model_base="https://$model_host/v1"
+    jq -n --arg model "$AGENT_MODEL" --arg model_base "$model_base" -f "$cfg" |
       jq --arg request "$request_id" --arg source "$modelSource" --arg name "$AGENT_NAME" \
         '{requestId:$request,name:$name,configuration:.,executionMode:"dedicated",
           gatewayManagedMode:true,nativeAdmin:true,harnessAuth:{method:"credential_source",sourceId:$source}}' \

@@ -2,11 +2,11 @@
 """Verify OCE API and worker deployment image pins from the trusted runner.
 
 This verifies deployment specifications and actual running controller image IDs.
+A verified OCI index may authorize its platform-specific manifest digests.
 It does not verify the external OpenShell agent runtime image or task success.
-A multi-architecture index whose digest differs from the runtime image ID fails
-closed until a trusted image-index resolution is available.
 """
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -51,7 +51,53 @@ def verify(deployments, expected_image):
     return {'result': 'pass', 'controller_image': expected_image}
 
 
-def verify_running_pods(deployments, replica_sets, pods, expected_image):
+def manifest_digests(expected_image, raw):
+    """Accept only OCI manifests cryptographically bound to the pinned index."""
+    if not isinstance(expected_image, str) or not PIN.fullmatch(expected_image) or not isinstance(raw, bytes):
+        raise VerificationError('invalid image manifest')
+    root = expected_image.rsplit('@', 1)[1]
+    if len(raw) > MAX_BYTES or 'sha256:' + hashlib.sha256(raw).hexdigest() != root:
+        raise VerificationError('registry manifest does not match the image pin')
+    try:
+        value = json.loads(raw)
+        if not isinstance(value, dict):
+            raise ValueError
+        children = value.get('manifests')
+        result = {root}
+        if children is not None:
+            if (value.get('mediaType') not in ('application/vnd.oci.image.index.v1+json',
+                                              'application/vnd.docker.distribution.manifest.list.v2+json') or
+                    not isinstance(children, list) or not 1 <= len(children) <= 64):
+                raise ValueError
+            for child in children:
+                platform = child.get('platform') or {}
+                if platform.get('os') != 'linux' or platform.get('architecture') not in ('amd64', 'arm64', 'ppc64le', 's390x'):
+                    continue
+                digest = child.get('digest')
+                if not isinstance(digest, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
+                    raise ValueError
+                result.add(digest)
+            if len(result) == 1:
+                raise ValueError
+        return result
+    except (ValueError, TypeError, AttributeError):
+        raise VerificationError('registry manifest is invalid') from None
+
+
+def resolve_manifest_digests(expected_image, run=subprocess.run):
+    if not isinstance(expected_image, str) or not PIN.fullmatch(expected_image):
+        raise VerificationError('controller image is not pinned')
+    try:
+        result = run(['skopeo', 'inspect', '--raw', 'docker://' + expected_image],
+                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=90, check=False)
+        if result.returncode:
+            raise VerificationError('could not resolve pinned registry manifest')
+        return manifest_digests(expected_image, result.stdout)
+    except (OSError, subprocess.TimeoutExpired):
+        raise VerificationError('could not resolve pinned registry manifest') from None
+
+
+def verify_running_pods(deployments, replica_sets, pods, expected_image, allowed_digests=None):
     """Verify live pods owned through ReplicaSets by the two pinned deployments.
 
     Inputs must be complete, fresh Kubernetes API listings from the protected
@@ -61,6 +107,11 @@ def verify_running_pods(deployments, replica_sets, pods, expected_image):
     if not isinstance(replica_sets, list) or not isinstance(pods, list):
         raise VerificationError('incomplete workload listing')
     digest = expected_image.rsplit('@', 1)[1]
+    if allowed_digests is None:
+        allowed_digests = {digest}
+    if (not isinstance(allowed_digests, set) or digest not in allowed_digests or
+            any(not isinstance(item, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', item) for item in allowed_digests)):
+        raise VerificationError('invalid trusted image digest set')
     try:
         owners = {}
         for component, deployment in deployments.items():
@@ -97,7 +148,7 @@ def verify_running_pods(deployments, replica_sets, pods, expected_image):
             if len(matches) != 1 or matches[0].get('ready') is not True:
                 raise VerificationError('controller container is not ready')
             image_id = matches[0].get('imageID')
-            if not isinstance(image_id, str) or not (image_id == digest or image_id.endswith('@' + digest)):
+            if not isinstance(image_id, str) or not any(image_id == item or image_id.endswith('@' + item) for item in allowed_digests):
                 raise VerificationError('running controller image does not match the pin')
             counts[component] += 1
         for component, deployment in deployments.items():
@@ -147,7 +198,8 @@ def main():
         deployments = {component: read_deployment(prefix, kubeconfig, component) for component in ('api', 'worker')}
         replica_sets = read_workloads(prefix, kubeconfig, 'replicasets')
         pods = read_workloads(prefix, kubeconfig, 'pods')
-        verify_running_pods(deployments, replica_sets, pods, image)
+        allowed_digests = resolve_manifest_digests(image)
+        verify_running_pods(deployments, replica_sets, pods, image, allowed_digests)
     except (KeyError, OSError, ValueError, VerificationError):
         print('Deployment image verification failed.', file=sys.stderr)
         return 1

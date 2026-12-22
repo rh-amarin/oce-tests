@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import copy
+import hashlib
+import json
 import pathlib
 import sys
 import unittest
@@ -87,6 +89,28 @@ class RunningPodTests(unittest.TestCase):
         self.pods[0]['metadata']['ownerReferences'][0]['uid'] = 'unrelated'
         with self.assertRaises(v.VerificationError):
             v.verify_running_pods(self.deployments, self.replica_sets, self.pods, IMAGE)
+
+
+class ManifestDigestTests(unittest.TestCase):
+    def test_pinned_index_authorizes_only_its_linux_platform_manifests(self):
+        child = 'sha256:' + 'b' * 64
+        raw = json.dumps({'mediaType': 'application/vnd.oci.image.index.v1+json',
+                          'manifests': [{'digest': child, 'platform': {'os': 'linux', 'architecture': 'amd64'}},
+                                        {'digest': 'sha256:' + 'c' * 64, 'platform': {'os': 'unknown', 'architecture': 'unknown'}}]},
+                         separators=(',', ':')).encode()
+        image = 'example.invalid/controller@sha256:' + hashlib.sha256(raw).hexdigest()
+        self.assertEqual(v.manifest_digests(image, raw), {image.rsplit('@', 1)[1], child})
+        with self.assertRaises(v.VerificationError):
+            v.manifest_digests(image, raw + b' ')
+
+    def test_unrelated_child_digest_does_not_verify_a_running_pod(self):
+        t = RunningPodTests()
+        t.setUp()
+        t.pods[0]['status']['containerStatuses'][0]['imageID'] = 'sha256:' + 'b' * 64
+        with self.assertRaises(v.VerificationError):
+            v.verify_running_pods(t.deployments, t.replica_sets, t.pods, IMAGE, {'sha256:' + 'a' * 64})
+        self.assertEqual(v.verify_running_pods(t.deployments, t.replica_sets, t.pods, IMAGE,
+                         {'sha256:' + 'a' * 64, 'sha256:' + 'b' * 64})['result'], 'pass')
 
 
 if __name__ == '__main__':

@@ -52,6 +52,15 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaises(candidate.CandidateError):
             candidate.materialize_candidate(str(self.repo), self.base, sha, str(dest))
 
+    def test_materializes_immutable_baseline_without_treating_it_as_a_fix(self):
+        dest = self.repo.parent / (self.repo.name + '-baseline')
+        self.addCleanup(lambda: __import__('shutil').rmtree(dest, ignore_errors=True))
+        result = candidate.materialize_candidate(str(self.repo), self.base, self.base, str(dest))
+        self.assertEqual(result['installer_sha256'], hashlib.sha256(b'baseline\n').hexdigest())
+        self.assertEqual((dest / 'install-oce.sh').read_text(), 'baseline\n')
+        with self.assertRaises(candidate.CandidateError):
+            candidate.validate_candidate(str(self.repo), self.base, self.base)
+
     def test_materializes_candidate_not_on_a_local_branch(self):
         (self.repo / 'install-oce.sh').write_text('candidate\n')
         sha = self.commit('candidate')

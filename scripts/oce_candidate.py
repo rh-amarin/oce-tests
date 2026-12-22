@@ -83,6 +83,25 @@ def validate_candidate(repo, base_sha, candidate_sha):
             'installer_sha256': hashlib.sha256(content).hexdigest()}
 
 
+def source_identity(repo, base_sha, candidate_sha):
+    """Return a baseline or validated installer-only candidate identity."""
+    if base_sha != candidate_sha:
+        return validate_candidate(repo, base_sha, candidate_sha)
+    _commit(repo, base_sha)
+    entry = _git(repo, 'ls-tree', '-z', base_sha, '--', 'install-oce.sh').stdout
+    if not (entry.startswith(b'100644 blob ') or entry.startswith(b'100755 blob ')) or not entry.endswith(b'\tinstall-oce.sh\0'):
+        raise CandidateError('installer must be a regular file')
+    size = int(_git(repo, 'cat-file', '-s', base_sha + ':install-oce.sh').stdout.strip())
+    if size > MAX_SCRIPT_BYTES:
+        raise CandidateError('installer exceeds size limit')
+    blob = _git(repo, 'rev-parse', '--verify', base_sha + ':install-oce.sh').stdout.decode('ascii').strip()
+    content = _git(repo, 'cat-file', 'blob', base_sha + ':install-oce.sh').stdout
+    if not SHA.fullmatch(blob) or len(content) != size:
+        raise CandidateError('installer blob identity is invalid')
+    return {'base_sha': base_sha, 'candidate_sha': candidate_sha, 'installer_blob': blob,
+            'installer_sha256': hashlib.sha256(content).hexdigest()}
+
+
 def materialize_candidate(repo, base_sha, candidate_sha, destination):
     """Materialize the verified Git tree into a new isolated local checkout.
 
@@ -91,7 +110,7 @@ def materialize_candidate(repo, base_sha, candidate_sha, destination):
     """
     if not os.path.isabs(repo) or not os.path.isabs(destination):
         raise CandidateError('repository and destination must be absolute')
-    identity = validate_candidate(repo, base_sha, candidate_sha)
+    identity = source_identity(repo, base_sha, candidate_sha)
     try:
         os.mkdir(destination, 0o700)
     except OSError:
