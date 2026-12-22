@@ -132,3 +132,18 @@ The read-only `HsctlReadClient` was validated against one healthy, existing
 the GitHub Actions identity can access that gateway, create one if absent, or
 fence another worker. A local search did not find an access grant matching the
 `oce-fixer` CI identity. The caller must establish these properties separately.
+
+The `intake_probe` dispatch option on the draft `oce-test.yml` runs only a
+read-only check against an existing issue. It reconstructs a synthetic label
+event from GitHub history and cannot validate the original webhook or exercise
+the test worker. On the draft branch, issue 35 passed this probe in Actions run
+51077047903, with gate, installation and sweep jobs skipped.
+
+`oce_gate_controller.py` combines live grant revalidation, app-bound check
+results, a journal-bound Actions run and the exact Git merge parents and tree.
+It is not a deployed GitHub App and cannot prevent a base, head, authorization
+or check change after assessment: enforced branch protection and a protected
+merge controller remain necessary. The controller verifier checks the actual
+Kubernetes controller container image ID in addition to the deployment pin;
+the external OpenShell agent runtime image remains unverified. Multi-platform
+image indices whose selected manifest has a different digest fail closed.

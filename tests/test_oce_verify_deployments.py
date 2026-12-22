@@ -55,5 +55,39 @@ class DeploymentTests(unittest.TestCase):
             v.verify(bad, IMAGE)
 
 
+class RunningPodTests(unittest.TestCase):
+    def setUp(self):
+        self.deployments = {x: deployment(x) for x in ('api', 'worker')}
+        self.replica_sets, self.pods = [], []
+        for component in ('api', 'worker'):
+            self.deployments[component]['metadata']['uid'] = 'deployment-' + component
+            self.replica_sets.append({'metadata': {'uid': 'rs-' + component, 'ownerReferences': [
+                {'uid': 'deployment-' + component, 'kind': 'Deployment', 'controller': True}]}})
+            self.pods.append({'metadata': {'uid': 'pod-' + component, 'ownerReferences': [
+                {'uid': 'rs-' + component, 'kind': 'ReplicaSet', 'controller': True}]},
+                'status': {'phase': 'Running', 'containerStatuses': [{'name': component, 'ready': True,
+                    'imageID': 'docker-pullable://' + IMAGE}]}})
+
+    def test_running_pinned_images_pass(self):
+        self.assertEqual(v.verify_running_pods(self.deployments, self.replica_sets, self.pods, IMAGE)['result'], 'pass')
+
+    def test_wrong_actual_image_fails_even_when_deployment_spec_matches(self):
+        self.pods[0]['status']['containerStatuses'][0]['imageID'] = 'sha256:' + 'b' * 64
+        with self.assertRaises(v.VerificationError):
+            v.verify_running_pods(self.deployments, self.replica_sets, self.pods, IMAGE)
+
+    def test_missing_or_unready_pod_fails(self):
+        with self.assertRaises(v.VerificationError):
+            v.verify_running_pods(self.deployments, self.replica_sets, self.pods[:1], IMAGE)
+        self.pods[1]['status']['containerStatuses'][0]['ready'] = False
+        with self.assertRaises(v.VerificationError):
+            v.verify_running_pods(self.deployments, self.replica_sets, self.pods, IMAGE)
+
+    def test_pod_from_unrelated_replicaset_cannot_supply_proof(self):
+        self.pods[0]['metadata']['ownerReferences'][0]['uid'] = 'unrelated'
+        with self.assertRaises(v.VerificationError):
+            v.verify_running_pods(self.deployments, self.replica_sets, self.pods, IMAGE)
+
+
 if __name__ == '__main__':
     unittest.main()

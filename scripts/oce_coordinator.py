@@ -253,7 +253,7 @@ def cleanup(state, run_id, worker_id, generation, cleaned, retry=False):
     return value
 
 
-def record_publication(state, run_id, pr_number, result_sha):
+def record_publication(state, run_id, pr_number, result_sha, action_run):
     """Record an authenticated PR head after its conditional branch update.
 
     Callers must reconcile an uncertain push before this transition. The
@@ -261,11 +261,12 @@ def record_publication(state, run_id, pr_number, result_sha):
     """
     value = _state(state)
     run = value['runs'].get(run_id)
-    if not isinstance(run, dict) or type(pr_number) is not int or pr_number < 1:
+    if (not isinstance(run, dict) or type(pr_number) is not int or pr_number < 1 or
+            type(action_run) is not int or action_run < 1):
         raise CoordinationError('invalid publication identity')
     if not isinstance(result_sha, str) or not oce_manifest.SHA.fullmatch(result_sha):
         raise CoordinationError('invalid publication commit')
-    record = {'pr_number': pr_number, 'result_sha': result_sha}
+    record = {'pr_number': pr_number, 'result_sha': result_sha, 'action_run': action_run}
     if run.get('state') == 'awaiting_merge' and run.get('publication') == record and run.get('interrupt') is None:
         return value
     if (run.get('state') != 'publishing' or run.get('interrupt') is not None or
@@ -283,10 +284,11 @@ def record_merge(state, run_id, pr_number, result_sha, merge_sha):
     run = value['runs'].get(run_id)
     if not isinstance(run, dict) or not isinstance(merge_sha, str) or not oce_manifest.SHA.fullmatch(merge_sha):
         raise CoordinationError('invalid merge observation')
-    record = {'pr_number': pr_number, 'result_sha': result_sha}
-    if run.get('state') == 'finalizing' and run.get('publication') == record and run.get('merge_sha') == merge_sha:
+    record = run.get('publication')
+    matches = isinstance(record, dict) and record.get('pr_number') == pr_number and record.get('result_sha') == result_sha
+    if run.get('state') == 'finalizing' and matches and run.get('merge_sha') == merge_sha:
         return value
-    if run.get('state') != 'awaiting_merge' or run.get('interrupt') is not None or run.get('publication') != record:
+    if run.get('state') != 'awaiting_merge' or run.get('interrupt') is not None or not matches:
         raise CoordinationError('merge observation does not match the publication')
     run['merge_sha'] = merge_sha
     run['state'] = 'finalizing'
