@@ -131,8 +131,11 @@ The read-only `HsctlReadClient` was validated against one healthy, existing
 `oce-tests` gateway. Its view is permission-filtered and it does not prove that
 the GitHub Actions identity can access that gateway, create one if absent, or
 fence another worker. The `oce-fixer` CI identity now has gateway-admin access after explicit user
-approval. GitHub OIDC login and the actual worker have not yet been exercised.
-The caller must establish the remaining properties separately.
+approval. An isolated GitHub Actions OIDC exchange was attempted against a temporary
+`openshell-user` trust restricted to the draft branch and workflow. The broker
+returned HTTP 502 on all five attempts; the trust was removed and its removal
+verified. The actual worker has not been exercised. The caller must establish
+the remaining properties separately.
 
 The `intake_probe` dispatch option on the draft `oce-test.yml` runs only a
 read-only check against an existing issue. It reconstructs a synthetic label
@@ -163,8 +166,9 @@ unknown result requires reconciliation. A live probe created, validated,
 revoked and confirmed absence of such an account on a disposable gateway,
 then deleted that gateway. The worker attempt lifecycle now requires this adapter to record an active
 credential before execution and a revoked credential before releasing its
-lock. The production resolver and GitHub Actions credential setup are not yet
-connected. Other long-lived credentials
+lock. The worker resolution adapter now connects the claimed run to a recorded runtime
+gateway and pinned registry inputs; production GitHub Actions credential setup
+and the remaining execution adapters are not yet connected. Other long-lived credentials
 must still be isolated from candidate-influenced cluster configuration.
 
 The draft includes a per-attempt inference relay in a separate, runner-owned
