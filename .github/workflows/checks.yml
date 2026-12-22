@@ -41,6 +41,7 @@ jobs:
           python3 -I tests/test_oce_branch.py
           python3 -I tests/test_oce_pending.py
           python3 -I tests/test_oce_intake.py
+          python3 -I tests/test_oce_intake_probe.py
           python3 -I tests/test_oce_admit.py
           python3 -I tests/test_oce_verifier.py
           python3 -I tests/test_oce_verify_runner.py

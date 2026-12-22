@@ -17,6 +17,10 @@ on:
       issue_number:
         description: "Issue number (the gate still applies)"
         required: true
+      intake_probe:
+        description: "Read-only intake probe; do not run the installation"
+        type: boolean
+        default: false
       silent_test:
         description: "Write the report to the Actions summary instead of the issue"
         type: boolean
@@ -29,9 +33,30 @@ permissions:
   issues: read
 
 jobs:
+  intake_probe:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.intake_probe == 'true' && github.repository == 'rh-amarin/oce-tests'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate existing issue with a synthetic label event
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OCE_PROBE_ISSUE: ${{ inputs.issue_number }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/oce_intake_probe.py > /dev/null
+          echo 'Read-only synthetic intake probe passed; no test was launched and no webhook was replayed.' >> "$GITHUB_STEP_SUMMARY"
+
   gate:
     if: >-
       vars.OCE_TEST_ENABLED != 'false' && github.event_name != 'schedule' &&
+      github.event.inputs.intake_probe != 'true' &&
       (github.event_name != 'issues' || (github.event.label.name == 'agent/oce-test' &&
        !contains(github.event.issue.labels.*.name, 'agent/oce-test-manual-only')))
     runs-on: ubuntu-latest
