@@ -129,15 +129,18 @@ done
 # made with the runner's own token. The sandbox never sees the key or the seeded Secrets.
 rm -f "$INSTALLER_TOKEN_FILE"
 export ENMAAS_API_KEY_FILE=$RUNNER_ENMAAS_KEY_FILE SA_FILE=$RUNNER_SA_FILE OCE_SANDBOX_MODE=no
-phase agent
+phase post-sandbox
 bash "$ROOT/install-oce.sh" post-sandbox
+phase model-source
 bash "$ROOT/install-oce.sh" model-source
+phase agent
 bash "$ROOT/install-oce.sh" agent
 # The agent result is not sufficient by itself: check the real deployment state.
+phase verify-deployments
 kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" rollout status deploy/openclaw-enterprise-api --timeout=60s >/dev/null
 kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" rollout status deploy/openclaw-enterprise-worker --timeout=60s >/dev/null
-phase verify
 python3 -I "$ROOT/scripts/oce_verify_deployments.py"
 # A second fresh turn runs only through the trusted runner's pinned helpers.
+phase verify-agent
 OCE_VERIFY_TOKEN="OCE_READY_$(openssl rand -hex 24)" bash "$ROOT/install-oce.sh" chat >/dev/null
 phase complete
