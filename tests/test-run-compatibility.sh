@@ -26,6 +26,14 @@ EOS
 printf 'upstream-key' > "$tmp/upstream"
 cat > "$repo/scripts/install-fullsend.sh" <<'EOS'
 #!/usr/bin/env bash
+if [ "${STUB_STOP_PHASE:-}" = model-source ]; then
+  printf 'model-source\n' > "$WORK_DIR/install-phase"
+  mkdir -p "$WORK_DIR/run-dir"
+  printf 'template-create\n' > "$WORK_DIR/run-dir/model-source-phase"
+  jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"PASS",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
+  : > "$WORK_DIR/owned-install"
+  exit 1
+fi
 if [ "${STUB_STOP_PHASE:-}" = agent ]; then
   printf 'agent\n' > "$WORK_DIR/install-phase"
   mkdir -p "$WORK_DIR/run-dir"
@@ -104,4 +112,7 @@ rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
 if STUB_STOP_PHASE=agent bash "$repo/scripts/run-compatibility.sh"; then echo 'failed agent accepted' >&2; exit 1; fi
 jq -e '.result == "INCONCLUSIVE" and .failed_step == "agent" and .agent_diagnostics.phase == "provision_status" and .agent_diagnostics.provision_code == "AGENT_GATEWAY_UNAVAILABLE"' "$WORK_DIR/state.json" >/dev/null
 ! grep -q 'secret-token' "$WORK_DIR/state.json"
+rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
+if STUB_STOP_PHASE=model-source bash "$repo/scripts/run-compatibility.sh"; then echo 'failed model source accepted' >&2; exit 1; fi
+jq -e '.result == "INCONCLUSIVE" and .reason == "test setup stopped at model-source/template-create"' "$WORK_DIR/state.json" >/dev/null
 echo 'Compatibility retry checks passed.'

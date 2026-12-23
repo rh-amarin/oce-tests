@@ -73,6 +73,12 @@ for round in 1 2 3; do
       preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|sandbox|sandbox-source|sandbox-create|sandbox-create-cli|sandbox-create-auth|sandbox-create-image|sandbox-create-policy|sandbox-create-timeout|sandbox-create-conflict|sandbox-create-provider|sandbox-create-unknown|sandbox-upload-source|sandbox-upload-input|sandbox-exec|sandbox-exec-credential|sandbox-exec-environment|sandbox-exec-entry|sandbox-exec-cli|sandbox-exec-auth|sandbox-exec-timeout|sandbox-exec-workspace|sandbox-exec-source|sandbox-exec-hash-tool|sandbox-exec-hash-mismatch|sandbox-exec-verify|sandbox-exec-setup|sandbox-exec-preflight|sandbox-exec-installer|post-sandbox|model-source|agent|verify|verify-deployments|verify-agent)
         reason="test setup or verification stopped at $phase" ;;
     esac
+    if [ "$phase" = model-source ]; then
+      subphase=$(cat "$WORK_DIR/run-dir/model-source-phase" 2>/dev/null || true)
+      case "$subphase" in preflight|operator-session|namespace|endpoint|template-helper|template-create|source-create|source-verify)
+        reason="test setup stopped at model-source/$subphase" ;;
+      esac
+    fi
     if [ "$phase" = agent ]; then
       step=agent
       agent_diag=$(python3 -I "$ROOT/scripts/agent-diagnostics.py" from-run "$WORK_DIR/run-dir" 2>/dev/null || echo null)

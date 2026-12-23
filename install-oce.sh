@@ -749,11 +749,15 @@ stage_model() {
 # Runner phase after a sandbox install: the Connection Template and the credential source with the
 # EnMaaS key, made with the runner's own token. The key is passed on stdin to OCE's API through a Job
 # that mounts nothing of the seeded Secrets.
+model_source_phase() { printf '%s\n' "$1" > "$RUN_DIR/model-source-phase"; }
 stage_model_source() {
+  model_source_phase preflight
   preflight
   : "${ENMAAS_API_KEY_FILE:?Set ENMAAS_API_KEY_FILE}"
   [ -s "$ENMAAS_API_KEY_FILE" ] || die "empty key file"
+  model_source_phase operator-session
   operator_session
+  model_source_phase namespace
   local namespace
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
   base="/namespaces/$namespace"
@@ -763,11 +767,13 @@ stage_model_source() {
 
 model_source_body() {
   local namespace modelSource model_host
+  model_source_phase endpoint
   model_host=$(model_provider_host) || die "invalid inference endpoint"
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
   base="/namespaces/$namespace"
   # OCE's request helper only allows /namespaces/... paths; Template creation is POST /connection-templates.
   # Use a copy of the same helper that also accepts that one path (same owner key, same API pod).
+  model_source_phase template-helper
   sed 's#const scopedNamespace = namespacePath.test(path) \&\& namespacePath.test(target.pathname);#const scopedNamespace = (namespacePath.test(path) \&\& namespacePath.test(target.pathname)) || path === "/connection-templates";#' \
     "$RUN_DIR/request.mts" > "$RUN_DIR/request-templates.mts"
   grep -q '"/connection-templates"' "$RUN_DIR/request-templates.mts" || die "could not build the template request helper"
@@ -790,15 +796,18 @@ model_source_body() {
   }
   # This OCE revision has no /secrets endpoint. A custom endpoint needs a Static Connection Template
   # that names the exact requests, then a static Source that points at it and carries the key.
+  model_source_phase template-create
   jq -n --arg ns "$namespace" --arg host "$model_host" '{displayName:"oce-test-enmaas",mode:"static",namespaceId:$ns,destinations:[
       {host:$host,port:443,path:"/v1/responses",method:"POST"},
       {host:$host,port:443,path:"/v1/chat/completions",method:"POST"}]}' |
     create_once model-template /connection-templates
   local template; template=$(jq -er '.data.id' "$RUN_DIR/model-template.json")
+  model_source_phase source-create
   jq -n --rawfile token "$ENMAAS_API_KEY_FILE" --arg tpl "$template" \
     '{name:"oce-test-enmaas",type:"static",connectionTemplateId:$tpl,secret:($token|gsub("^\\s+|\\s+$";""))}' |
     create_once model-source "$base/credential-sources"
   modelSource=$(jq -er '.data.id' "$RUN_DIR/model-source.json")
+  model_source_phase source-verify
   request GET "$base/credential-sources/$modelSource" | jq -e '.data.state=="ready"' >/dev/null
   say "model source ready: $modelSource (EnMaaS, openai-responses)"
 }
