@@ -85,6 +85,12 @@ case "$*" in
   *"config current-context"*) echo "${STUB_CONTEXT:-oce-test}";;
   *"version -o json"*) echo '{"serverVersion":{"major":"1","minor":"35"}}';;
   *"get nodes -o name"*) echo node/a; echo node/b;;
+  *"get gatewayclass eg"*) echo GatewayClassUID123;;
+  *"get serviceaccounts"*)
+    owner=GatewayClassUID123
+    [ "${STUB_BAD_OWNER:-no}" != yes ] || owner=wrong
+    jq -n --arg owner "$owner" '{items:[{metadata:{name:"envoy-fs7-proxy-123",namespace:"envoy-gateway-system",labels:{"app.kubernetes.io/component":"proxy","app.kubernetes.io/managed-by":"envoy-gateway","gateway.envoyproxy.io/owning-gateway-name":"oce-agent-gateways","gateway.envoyproxy.io/owning-gateway-namespace":"fs7-system"},ownerReferences:[{kind:"GatewayClass",name:"eg",uid:$owner}]}}]}' ;;
+  *"create -f -"*) cat > "$STUB_CAPTURE";;
   *"-o json"*"validatingadmissionpolicy"*|*"validatingadmissionpolicy"*"-o json"*) echo '{"status":{"observedGeneration":1,"typeChecking":{}}}';;
   *"create token"*) echo "stub-token-value";;
   *"create namespace"*"--dry-run=client"*) printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: x\n';;
@@ -95,7 +101,7 @@ esac
 exit 0
 STUB
 chmod +x "$S/bin/kubectl"
-export STUB_LOG=$S/log
+export STUB_LOG=$S/log STUB_CAPTURE=$S/captured.yaml
 run_id() { : > "$STUB_LOG"; PATH="$S/bin:$PATH" KUBECONFIG=/dev/null OCE_PREFIX=fs7 TOKEN_FILE=$S/token bash "$ID" "$@" > "$S/out" 2>&1; }
 run_id prepare; rc=$?
 check "prepare: succeeds with a stubbed cluster" [ "$rc" = 0 ]
@@ -105,7 +111,13 @@ check "prepare: mints a 2h token for fs7-installer" grep -q 'create token fs7-in
 check "prepare: writes the token file with mode 0600" [ "$(cat "$S/token")" = stub-token-value -a "$(stat -c %a "$S/token" 2>/dev/null || stat -f %Lp "$S/token")" = 600 ]
 check "prepare: does not modify node labels" sh -c "! grep -q 'label node/' '$STUB_LOG'"
 check "prepare: creates the three namespaces" sh -c "[ \$(grep -c 'create namespace fs7-' '$STUB_LOG') = 3 ]"
-check "prepare: SCC bindings made by the runner" sh -c "grep -q 'create rolebinding oce-nonroot-v2' '$STUB_LOG' && grep -q 'create rolebinding nonroot-v2-envoy-proxies' '$STUB_LOG'"
+check "prepare: SCC binding is limited to this run's namespaces" sh -c "grep -q 'create rolebinding oce-nonroot-v2' '$STUB_LOG' && ! grep -q 'system:serviceaccounts:envoy-gateway-system' '$STUB_LOG'"
+check "prepare: DNS policy selects only this run's proxy" grep -q 'gateway.envoyproxy.io/owning-gateway-namespace: fs7-system' "$STUB_CAPTURE"
+ENVOY_READY_FILE=$S/envoy-ready OCE_ENVOY_WATCH_ATTEMPTS=1 run_id watch-envoy; rc=$?
+check "watch: binds the exact controller-owned proxy account" sh -c "[ '$rc' = 0 ] && grep -q -- '--serviceaccount=envoy-gateway-system:envoy-fs7-proxy-123' '$STUB_LOG' && [ \"\$(cat '$S/envoy-ready')\" = envoy-fs7-proxy-123 ]"
+rm -f "$S/envoy-ready"
+STUB_BAD_OWNER=yes ENVOY_READY_FILE=$S/envoy-ready OCE_ENVOY_WATCH_ATTEMPTS=1 run_id watch-envoy; rc=$?
+check "watch: rejects a proxy without the trusted GatewayClass owner" sh -c "[ '$rc' != 0 ] && [ ! -e '$S/envoy-ready' ] && ! grep -q 'create rolebinding fs7-envoy-proxy' '$STUB_LOG'"
 check "prepare: never reads a Secret" sh -c "! grep -E 'get secrets?( |$)' '$STUB_LOG'"
 STUB_CONTEXT=prod run_id prepare; rc=$?
 check "prepare: refuses a context that is not oce-test" [ "$rc" != 0 ]
@@ -115,6 +127,7 @@ check "cleanup: succeeds" [ "$rc" = 0 ]
 check "cleanup: deletes the ServiceAccount first" [ "$(sed -n 1,3p "$STUB_LOG" | grep -c 'delete serviceaccount fs7-installer')" = 1 ] 
 check "cleanup: deletes by this prefix's label only" sh -c "grep -q 'delete clusterrolebinding,clusterrole -l oce-test-install=fs7' '$STUB_LOG' && ! grep -E -- '--all|-A( |\$)' '$STUB_LOG'"
 check "cleanup: removes the bindings it made in shared namespaces" sh -c "[ \$(grep -c 'delete rolebinding,role -l oce-test-install=fs7' '$STUB_LOG') = 4 ]"
+check "cleanup: removes only run-labelled Envoy network policies" grep -q 'delete networkpolicy -l oce-test-install=fs7' "$STUB_LOG"
 
 check "verify: names subresources with --subresource (pods/exec as one word matches the pods rule)" grep -q -- '--subresource=' "$ID"
 

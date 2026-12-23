@@ -18,6 +18,8 @@ case "$digits" in ''|*[!0-9]*) exit 2;; esac
 case "$OCE_TEST_API_URL" in https://c111-e.us-east.containers.cloud.ibm.com:31195) ;; *) echo 'unexpected Kubernetes API endpoint' >&2; exit 1;; esac
 [ -z "${OCE_TEST_CA:-}" ] || { echo 'proxy mode requires the public API certificate and no pinned CA' >&2; exit 1; }
 mkdir -p "$WORK_DIR" "$RUN_DIR" "$WORK_DIR/input"
+phase() { printf '%s\n' "$1" > "$WORK_DIR/install-phase"; }
+phase preflight
 # Refuse to overwrite a previously kept or partially installed run.
 for ns in "$OCE_PREFIX-system" "$OCE_PREFIX-db" "$OCE_PREFIX-bridge"; do
   existing=$(kubectl --kubeconfig "$KUBECONFIG" get ns "$ns" --ignore-not-found -o name) || { echo "could not check namespace $ns" >&2; exit 1; }
@@ -30,14 +32,18 @@ export SA_DESCRIPTOR="$WORK_DIR/input/gateway.json"
 # Runner-only copies: the agent's environment must not hold these.
 RUNNER_ENMAAS_KEY_FILE=$ENMAAS_API_KEY_FILE
 RUNNER_SA_FILE=$SA_FILE
+phase seed
 bash "$ROOT/scripts/seed-sandbox-secrets.sh"
 # Resolve the OCE source on the runner (the cluster-wide objects of the chart come from it).
+phase images
 OCE_SANDBOX_MODE=no OCE_SOURCE_FROM_GITHUB=yes OCE_SKIP_OCC_BUILD=yes bash "$ROOT/install-oce.sh" images
+cp "$RUN_DIR/versions.json" "$WORK_DIR/versions.json"
 # Resolve image tags once on the trusted runner; every attempt receives the same pins.
 export OCE_CONTROLLER_IMAGE OCE_RUNTIME_IMAGE
 OCE_CONTROLLER_IMAGE=$(jq -er .oce.controller "$RUN_DIR/versions.json")
 OCE_RUNTIME_IMAGE=$(jq -er .oce.runtime "$RUN_DIR/versions.json")
 # Privileged helper scripts are pinned independently of the OCE release under test.
+phase helpers
 helper_commit=ee08dc441b6924fcf7fed2b7364f4f3482e6bee7
 helper_git="$WORK_DIR/helper-git"
 mkdir -p "$helper_git" "$WORK_DIR/helpers"
@@ -50,10 +56,14 @@ export OCE_TRUSTED_CHART="$WORK_DIR/helpers/deploy/helm/openclaw-enterprise"
 # Narrow identity: namespaces, node labels, SCC access, the admission guard, the chart's
 # cluster-scoped objects, then a 2 hour token for the installer ServiceAccount only.
 INSTALLER_TOKEN_FILE="$WORK_DIR/installer-token"
+phase identity
 TOKEN_FILE="$INSTALLER_TOKEN_FILE" bash "$ROOT/scripts/sandbox-identity.sh" prepare
+phase chart-scope
 bash "$ROOT/scripts/sandbox-identity.sh" chart-scope
+phase identity-verify
 bash "$ROOT/scripts/sandbox-identity.sh" verify "$INSTALLER_TOKEN_FILE"
 # Keycloak credentials stay on the runner; only public OIDC settings cross over.
+phase keycloak
 OCE_SANDBOX_MODE=no OCE_NEW_KEYCLOAK_ONLY=yes bash "$ROOT/install-oce.sh" keycloak
 install -m 600 "$RUN_DIR/keycloak/oidc.json" "$WORK_DIR/input/oidc.json"
 gw_host=$(jq -er '.credential.gateway_endpoint | sub("^https://"; "") | split(":")[0]' "$SA_DESCRIPTOR")
@@ -65,13 +75,19 @@ while [ ! -e "$OCE_TEST_GW_DIR/ready" ]; do
   sleep 5
 done
 gw=$(cat "$OCE_TEST_GW_DIR/name")
+phase gateway-login
 python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" >/dev/null
 python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" --loop 120 >/dev/null &
 renew=$!
+watch_pid=''
 provider_created=no
 cleanup_provider() {
   rc=$?
   kill "$renew" 2>/dev/null || true
+  if [ -n "$watch_pid" ]; then
+    kill -TERM -- "-$watch_pid" 2>/dev/null || true
+    wait "$watch_pid" 2>/dev/null || true
+  fi
   rm -f "$INSTALLER_TOKEN_FILE"
   if [ "$provider_created" = yes ]; then
     openshell -g "$gw" provider delete oce-test-kube >/dev/null 2>&1 || rc=1
@@ -89,17 +105,32 @@ export OCE_INSTALL_INPUT="$WORK_DIR/input" OCE_INSTALL_OUTPUT="$WORK_DIR/agent-r
 export OCE_EXEC_GATEWAY="$gw" OCE_EXEC_NAME="oce-attempt-${GITHUB_RUN_ID:-local}-${OCE_ATTEMPT:-1}"
 # This fixed command, not the Fullsend model, chooses the installer and verifies its hash.
 unset KEYCLOAK_ADMIN_CLIENT_ID KEYCLOAK_ADMIN_CLIENT_SECRET ENMAAS_API_KEY_FILE SA_FILE
+phase sandbox
+export ENVOY_READY_FILE="$WORK_DIR/envoy-ready"
+rm -f "$ENVOY_READY_FILE"
+command -v setsid >/dev/null || { echo 'setsid is required for watcher cleanup' >&2; exit 1; }
+setsid bash "$ROOT/scripts/sandbox-identity.sh" watch-envoy > "$WORK_DIR/envoy-watch.log" 2>&1 &
+watch_pid=$!
 bash "$ROOT/scripts/sandbox-execute.sh"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ ! -s "$ENVOY_READY_FILE" ] || break
+  kill -0 "$watch_pid" 2>/dev/null || break
+  sleep 1
+done
+[ -s "$ENVOY_READY_FILE" ] || { echo 'test proxy identity was not established' >&2; exit 1; }
 # Runner phase after the sandbox: the credential source with the EnMaaS key and the Agent,
 # made with the runner's own token. The sandbox never sees the key or the seeded Secrets.
 rm -f "$INSTALLER_TOKEN_FILE"
 export ENMAAS_API_KEY_FILE=$RUNNER_ENMAAS_KEY_FILE SA_FILE=$RUNNER_SA_FILE OCE_SANDBOX_MODE=no
+phase agent
 bash "$ROOT/install-oce.sh" post-sandbox
 bash "$ROOT/install-oce.sh" model-source
 bash "$ROOT/install-oce.sh" agent
 # The agent result is not sufficient by itself: check the real deployment state.
 kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" rollout status deploy/openclaw-enterprise-api --timeout=60s >/dev/null
 kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" rollout status deploy/openclaw-enterprise-worker --timeout=60s >/dev/null
+phase verify
 python3 -I "$ROOT/scripts/oce_verify_deployments.py"
 # A second fresh turn runs only through the trusted runner's pinned helpers.
 OCE_VERIFY_TOKEN="OCE_READY_$(openssl rand -hex 24)" bash "$ROOT/install-oce.sh" chat >/dev/null
+phase complete

@@ -1217,7 +1217,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: oce-proxy-to-$suffix, labels: {oce-test-install: "$OCE_PREFIX"}}
 spec:
-  podSelector: {matchLabels: {app.kubernetes.io/component: proxy, gateway.envoyproxy.io/owning-gateway-name: oce-agent-gateways}}
+  podSelector: {matchLabels: {app.kubernetes.io/component: proxy, gateway.envoyproxy.io/owning-gateway-name: oce-agent-gateways, gateway.envoyproxy.io/owning-gateway-namespace: $NS}}
   policyTypes: [Egress]
   egress:
   - to: [{ipBlock: {cidr: $sip/32}}]

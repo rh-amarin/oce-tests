@@ -78,7 +78,7 @@ jobs:
           else
             msg="**OCE install test: starting** - the install begins in a moment."
           fi
-          bash scripts/status-comment.sh set "$msg"$'\n\n'"Started by the \`agent/oce-test\` label. Install prefix: \`fs$ISSUE\`."
+          bash scripts/status-comment.sh set "$msg"$'\n\n'"Started by the \`agent/oce-test\` label. Install prefix: \`fs$GITHUB_RUN_ID\`."
 
   run:
     needs: gate
@@ -99,7 +99,7 @@ jobs:
       ISSUE: ${{ needs.gate.outputs.issue }}
       OCE_RESULT_BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_mode == true && github.ref_name || 'main' }}
       OCE_SILENT_TEST: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.silent_test == 'true' && 'true' || 'false' }}
-      OCE_TEST_PREFIX: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.silent_test == 'true' && format('fs{0}', github.run_id) || format('fs{0}', needs.gate.outputs.issue) }}
+      OCE_TEST_PREFIX: ${{ format('fs{0}', github.run_id) }}
       REPOSITORY: ${{ github.repository }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       OCE_MAX_ROUNDS: "3"
@@ -310,6 +310,13 @@ jobs:
           KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
         run: |
           set -o pipefail
+          if [ ! -e "$WORK_DIR/owned-install" ]; then
+            if ! [ -s "$WORK_DIR/cleanup.json" ]; then
+              jq -n --arg prefix "$OCE_TEST_PREFIX" '{prefix:$prefix,gone:false,reason:"install ownership was not established"}' > "$WORK_DIR/cleanup.json"
+            fi
+            echo "No owned installation remains to clean."
+            exit 0
+          fi
           bash scripts/run-oce-test.sh cleanup 2>&1 | python3 -I scripts/redact.py
 
       - name: Delete the external gateway

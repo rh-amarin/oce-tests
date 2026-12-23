@@ -62,9 +62,9 @@ Main options:
 The revised workflow is disabled until `OCE_WORKFLOW_V2` is set to `true`.
 A maintainer opens the OCE test issue form, optionally chooses an image channel
 or commit, and adds `agent/oce-test`. GitHub Actions queues runs for the shared
-cluster. The workflow reuses the `oce-tests` Fullsend gateway, creates a separate
-OpenShell gateway for the OCE test, and runs a fixed installer command in its
-sandbox. A passing test also creates an OCE agent and sends a fresh challenge.
+cluster. Each run uses its own `fs<run-id>` resource prefix. The workflow reuses
+the `oce-tests` Fullsend gateway, creates a separate OpenShell gateway for the
+OCE test, and runs a fixed installer command in its sandbox. A passing test also creates an OCE agent and sends a fresh challenge.
 
 On an installer failure the Fullsend fixer may propose an `install-oce.sh` patch.
 The workflow creates a separate candidate commit and retests it, up to three
@@ -72,7 +72,9 @@ attempts. It records the latest result per issue in `results/index.json` through
 one draft PR. A passing fix is a parent of the result commit; a fix that did not
 pass is linked in the issue instead. The workflow reports only sanitized fields.
 The cluster and reusable Fullsend gateway are kept. Uncertain cleanup stops a
-retry; the shared cluster policy must already match the checked-in policy.
+retry; the shared admission policy must already match the checked-in policy.
+Envoy DNS access and SCC permissions are limited to the test's own proxy and
+are removed with the test resources.
 
 The queue uses GitHub Actions concurrency (`queue: max`), with up to 100 pending
 runs. Jobs that are interrupted or fail cleanup may need manual reconciliation.
