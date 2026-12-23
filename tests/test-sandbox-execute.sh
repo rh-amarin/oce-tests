@@ -26,6 +26,9 @@ export OCE_TEST_API_URL=https://example.invalid OCE_PREFIX=fs7 OCE_GATEWAY_IP=19
 bash "$repo/scripts/sandbox-execute.sh"
 jq -e '.result == "PASS" and (.candidate_sha | length == 40)' "$tmp/result.json" >/dev/null
 for op in create upload exec delete; do grep -q "sandbox $op" "$CALL_LOG"; done
+# OpenShell preserves each uploaded directory's basename beneath its destination.
+grep -Eq 'sandbox upload --no-git-ignore oce-a-51304676269-1 .*/oce-workspace /sandbox$' "$CALL_LOG"
+grep -Eq 'sandbox upload --no-git-ignore oce-a-51304676269-1 .*/oce-input /tmp$' "$CALL_LOG"
 ! grep -q 'client_secret\|KUBE_TOKEN=' "$CALL_LOG"
 # Reject names beyond the server's 25-character limit before calling OpenShell.
 export OCE_EXEC_NAME=oce-a-123456789012345678-1
