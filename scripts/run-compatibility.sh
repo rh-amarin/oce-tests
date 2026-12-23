@@ -38,6 +38,7 @@ for round in 1 2 3; do
     result=INCONCLUSIVE; reason='issue authorization was removed or cannot be verified'; break
   fi
   result=INCONCLUSIVE
+  agent_diag=null
   export OCE_CANDIDATE_SHA=$candidate OCE_ATTEMPT=$round
   if ! OCE_INFERENCE_PROXY_HOST=$(python3 -I "$ROOT/scripts/oce_relay.py" start "$WORK_DIR" "${GITHUB_RUN_ID:-local}-$round" "$upstream_key"); then
     reason='inference relay setup failed'; break
@@ -96,7 +97,17 @@ for round in 1 2 3; do
     result=INCONCLUSIVE; reason='test cleanup is uncertain'; break
   fi
   rm -f "$WORK_DIR/owned-install"
-  [ "$result" = FAIL ] && [ "$round" -lt 3 ] && [ -n "$step" ] && [ "$step" != unknown ] || break
+  # A confirmed agent deployment error is actionable evidence even when the
+  # overall test remains inconclusive. The fixer must classify it and may only
+  # propose an installer patch; an uncertain setup failure never reaches it.
+  actionable=no
+  if [ "$result" = FAIL ]; then actionable=yes
+  elif [ "$step" = agent ] && printf '%s' "$agent_diag" | jq -e '
+      (.deployment_status == "failed" and .deployment_code != "unknown") or
+      (.provision_status == "failed" and .provision_code != "unknown")' >/dev/null; then
+    actionable=yes
+  fi
+  [ "$actionable" = yes ] && [ "$round" -lt 3 ] && [ -n "$step" ] && [ "$step" != unknown ] || break
   if ! python3 -I "$ROOT/scripts/gate.py" --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null; then
     result=INCONCLUSIVE; reason='issue authorization was removed or cannot be verified'; break
   fi
@@ -106,6 +117,9 @@ for round in 1 2 3; do
   git -C "$ROOT" show "$base:keycloak.sh" > "$dir/input/repo/keycloak.sh"
   cp -R "$ROOT/knowledge" "$dir/input/repo/knowledge"
   printf 'Installer failed at the %s stage. Failure category: %s. No raw logs are provided.\n' "$step" "${category:-unknown}" > "$dir/input/log.txt"
+  if [ "$step" = agent ] && [ "$agent_diag" != null ]; then
+    printf 'Sanitized agent diagnostics: %s\n' "$agent_diag" >> "$dir/input/log.txt"
+  fi
   jq -n --arg step "$step" --argjson round "$round" '{failed_step:$step,round:$round,max_rounds:3}' > "$dir/input/meta.json"
   cp "$ROOT/skills/oce-install-test/SKILL.md" "$dir/input/SKILL.md"
   if ! env -i PATH="$PATH" HOME="$HOME" GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \

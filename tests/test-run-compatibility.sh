@@ -34,11 +34,17 @@ if [ "${STUB_STOP_PHASE:-}" = model-source ]; then
   : > "$WORK_DIR/owned-install"
   exit 1
 fi
-if [ "${STUB_STOP_PHASE:-}" = agent ]; then
+if [ "${STUB_STOP_PHASE:-}" = agent ] && [ "${STUB_AGENT_FIX:-no}" = yes ] && [ "$OCE_ATTEMPT" -gt 1 ]; then
+  jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"PASS",exit_code:0,candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
+  exit 0
+fi
+if [ "${STUB_STOP_PHASE:-}" = agent ] || [ "${STUB_STOP_PHASE:-}" = agent-unknown ]; then
   printf 'agent\n' > "$WORK_DIR/install-phase"
   mkdir -p "$WORK_DIR/run-dir"
   printf 'provision_status\n' > "$WORK_DIR/run-dir/agent-diagnostic-phase"
-  printf '{"data":{"status":"failed","error":{"code":"AGENT_GATEWAY_UNAVAILABLE","message":"secret-token"}}}\n' > "$WORK_DIR/run-dir/agent-provision-status.json"
+  code=AGENT_GATEWAY_UNAVAILABLE
+  [ "${STUB_STOP_PHASE:-}" != agent-unknown ] || code=UNRECOGNIZED
+  jq -n --arg code "$code" '{data:{status:"failed",error:{code:$code,message:"secret-token"}}}' > "$WORK_DIR/run-dir/agent-provision-status.json"
   jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"PASS",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
   : > "$WORK_DIR/owned-install"
   exit 1
@@ -73,7 +79,10 @@ EOS
 cat > "$repo/scripts/fixer-fullsend.sh" <<'EOS'
 #!/usr/bin/env bash
 set -e
-grep -q 'Failure category: permission' "$1/input/log.txt"
+if grep -q 'stage. Failure category: permission' "$1/input/log.txt"; then :
+elif grep -q 'Sanitized agent diagnostics:' "$1/input/log.txt" && grep -q 'AGENT_GATEWAY_UNAVAILABLE' "$1/input/log.txt"; then
+  ! grep -q 'secret-token' "$1/input/log.txt"
+else exit 1; fi
 if [ -e "$OCE_GW_DIR/fixer-fail" ]; then
   printf 'Failed to enable providers v2: secret-token\n' > "$1/fullsend.out"
   printf '{"stage":"sandbox","reason":"secret-token"}\n' > "$1/out/error.json"
@@ -108,10 +117,15 @@ bash "$ROOT/scripts/render-report.sh" "$WORK_DIR" https://example.invalid/run ""
 grep -q 'Failure category.*permission' "$tmp/report"
 grep -q 'fixer did not return a validated result' "$tmp/report"
 ! grep -q 'secret-token' "$tmp/report"
+rm -f "$OCE_GW_DIR/fixer-fail"
 rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
-if STUB_STOP_PHASE=agent bash "$repo/scripts/run-compatibility.sh"; then echo 'failed agent accepted' >&2; exit 1; fi
-jq -e '.result == "INCONCLUSIVE" and .failed_step == "agent" and .agent_diagnostics.phase == "provision_status" and .agent_diagnostics.provision_code == "AGENT_GATEWAY_UNAVAILABLE"' "$WORK_DIR/state.json" >/dev/null
-! grep -q 'secret-token' "$WORK_DIR/state.json"
+STUB_STOP_PHASE=agent STUB_AGENT_FIX=yes bash "$repo/scripts/run-compatibility.sh"
+jq -e '.result == "PASS" and .rounds == 2 and .candidate_sha != .base_sha and (has("agent_diagnostics")|not)' "$WORK_DIR/state.json" >/dev/null
+! grep -q 'secret-token' "$WORK_DIR/fix/round-1/input/log.txt" "$WORK_DIR/state.json"
+rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
+if STUB_STOP_PHASE=agent-unknown bash "$repo/scripts/run-compatibility.sh"; then echo 'unverified agent accepted' >&2; exit 1; fi
+jq -e '.result == "INCONCLUSIVE" and .agent_diagnostics.provision_code == "unknown"' "$WORK_DIR/state.json" >/dev/null
+[ ! -d "$WORK_DIR/fix" ]
 rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
 if STUB_STOP_PHASE=model-source bash "$repo/scripts/run-compatibility.sh"; then echo 'failed model source accepted' >&2; exit 1; fi
 jq -e '.result == "INCONCLUSIVE" and .reason == "test setup stopped at model-source/template-create"' "$WORK_DIR/state.json" >/dev/null
