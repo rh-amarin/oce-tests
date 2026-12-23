@@ -23,7 +23,7 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     [ "${OCE_PLANT_BUG:-no}" != yes ] || echo "| Planted test bug | yes (tests/fixtures/planted-bug.patch); no learning pull request |"
     echo "| Install prefix | \`$(j .prefix)\` |"
     echo "| Rounds | $(j .rounds) of $(j .max_rounds) |"
-    echo "| Time | $(( $(j .seconds) / 60 )) min of $(( $(j .deadline_seconds) / 60 )) min |"
+    echo "| Time | $(( $(j .seconds) / 60 )) min |"
     [ -z "$(j '.failed_step // empty')" ] || echo "| Last failed step | \`$(j .failed_step)\` |"
   else
     echo "## OCE install test: ERROR"
@@ -103,7 +103,6 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     echo "### Fixes tried by the agent"
     echo
     jq -r '"- Round \(.round): \(if .applied then "applied" elif .rejected then "REJECTED by the patch guard" else "not applied" end) (cause: \(.cause)). \(.summary) Fix: \(.fix)"' "$W/fixes.jsonl" | cut -c1-600
-    [ -z "$PR_URL" ] || { echo; echo "Learning pull request: $PR_URL"; }
   fi
   if [ -s "$W/fixer-runs.jsonl" ] || [ -s "${OCE_GW_DIR:-/nonexistent}/name" ]; then
     echo
@@ -112,7 +111,7 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     if [ -s "${OCE_GW_DIR:-/nonexistent}/name" ]; then
       gwn=$(head -n1 "$OCE_GW_DIR/name")
       if [ -s "$OCE_GW_DIR/ready" ]; then
-        echo "Fullsend gateway \`$gwn\` on hyp0 was ready after $(head -n1 "$OCE_GW_DIR/ready") s (started with the install, deleted at the end)."
+        echo "Fullsend gateway \`$gwn\` on hyp0 was ready and is retained for reuse."
       else
         echo "Fullsend gateway \`$gwn\` on hyp0 did not become ready: $(head -c 200 "$OCE_GW_DIR/failed" 2>/dev/null || echo unknown)."
       fi
@@ -170,7 +169,15 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     fi
   fi
   echo
+  if [ -s "$W/proposed-url" ]; then
+    echo "### Unverified proposed fix"
+    echo "$(cat "$W/proposed-url")"
+    echo
+  fi
   echo "### Cleanup"
+  if [ -s "$W/relay.json" ]; then
+    jq -r 'select((.namespace | test("^oce-relay-[0-9a-f]{16}$")) and (.uid | test("^[A-Za-z0-9-]{10,64}$"))) | "- Relay cleanup is uncertain: namespace `\(.namespace)`, UID `\(.uid)`. Reconcile by UID."' "$W/relay.json"
+  fi
   if [ -s "$W/cleanup.json" ]; then
     if jq -e .kept "$W/cleanup.json" >/dev/null; then
       echo "- **Install \`$(jq -r .prefix "$W/cleanup.json")\` kept on oce-test**, as the issue asked."
@@ -181,14 +188,20 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     elif jq -e .gone "$W/cleanup.json" >/dev/null; then
       echo "- Install \`$(jq -r .prefix "$W/cleanup.json")\` deleted."
       if [ -s "${OCE_TEST_GW_DIR:-}/name" ]; then
-        if [ -e "$OCE_TEST_GW_DIR/deleted" ]; then echo "- hyp0 gateway \`$(cat "$OCE_TEST_GW_DIR/name")\` deleted."
+        if [ -e "$OCE_TEST_GW_DIR/deleted" ]; then echo "- Deletion was requested for hyp0 gateway \`$(cat "$OCE_TEST_GW_DIR/name")\`; infrastructure reconciliation may continue."
         else echo "- **hyp0 gateway \`$(cat "$OCE_TEST_GW_DIR/name")\` may be left over.** The nightly sweep will retry."; fi
       fi
+    elif jq -e '.reason == "install ownership was not established"' "$W/cleanup.json" >/dev/null; then
+      echo "- This run did not establish ownership of an install; no install was deleted."
     else
-      echo "- **LEFTOVER: \`$(jq -r .prefix "$W/cleanup.json")\` is still on oce-test.** The nightly sweep will retry."
+      echo "- **Cleanup is uncertain:** inspect this run's owned resources before retrying."
     fi
   else
     echo "- Cleanup did not run."
   fi
+  if [ -s "$S" ] && [ -n "$(j '.tested_sha // empty')" ]; then
+    echo "Tested installer commit: \`$(j .tested_sha)\`"
+  fi
+  [ -z "$PR_URL" ] || { echo; echo "Result pull request: $PR_URL"; }
   [ -z "$RUN_URL" ] || { echo; echo "Run: $RUN_URL"; }
 } | python3 -I "$ROOT/scripts/redact.py"

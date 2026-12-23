@@ -21,10 +21,20 @@ jobs:
         run: |
           bash tests/run.sh
           bash tests/test-sandbox-install.sh
+          bash tests/test-sandbox-execute.sh
+          bash tests/test-run-compatibility.sh
+          bash tests/test-result-pr.sh
+          bash tests/test-callback-cert.sh
+          bash tests/test-seed-sandbox.sh
           bash tests/test-sandbox-identity.sh
           bash tests/test-oce-helper-job.sh
           python3 -I tests/test-sandbox-policy.py
           python3 -I tests/test-agent-diagnostics.py
+          python3 -I tests/test_oce_verify_deployments.py
+          python3 -I tests/test_oce_inference_proxy.py
+          python3 -I tests/test_oce_relay_resources.py
+          python3 -I tests/test_oce_relay.py
+          python3 -I tests/test_oce_model_config.py
       - name: shellcheck
         run: shellcheck -S error scripts/*.sh scripts/hosted/*.sh .fullsend/scripts/*.sh install-oce.sh keycloak.sh tests/*.sh
       - name: Secret scan of the change

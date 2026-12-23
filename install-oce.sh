@@ -202,7 +202,11 @@ stage_images() {
   preflight
   local c r crev rrev ctag rtag cref rref envoy="" envoy_ref=""
   if [ -n "$OCE_COMMIT" ]; then
-    OCE_COMMIT=$(git -C "$OCE_REPO" rev-parse "$OCE_COMMIT^{commit}" 2>/dev/null) || die "unknown OCE commit $OCE_COMMIT in $OCE_REPO"
+    if sandbox || [ "${OCE_SOURCE_FROM_GITHUB:-}" = yes ]; then
+      [[ "$OCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "OCE commit must be resolved to a full SHA"
+    else
+      OCE_COMMIT=$(git -C "$OCE_REPO" rev-parse "$OCE_COMMIT^{commit}" 2>/dev/null) || die "unknown OCE commit $OCE_COMMIT in $OCE_REPO"
+    fi
     ctag="sha-$OCE_COMMIT"
   else
     ctag=$OCE_CHANNEL
@@ -441,6 +445,11 @@ stage_render() {
   jq -n --arg cluster "$CLUSTER_NAME" --arg controller "$controller" --arg email "$ADMIN_EMAIL" \
     --arg hostname "$route_host" --argjson databaseCidrs "$database_cidrs" \
     --argjson apiCidrs "$api_cidrs" -f "$assets/values.jq" > "$RUN_DIR/values.base.json"
+  if sandbox; then
+    # Use Kubernetes' standard node label instead of mutating shared nodes.
+    jq '.controlPlane.nodeSelector = {"kubernetes.io/os":"linux"}' "$RUN_DIR/values.base.json" > "$RUN_DIR/values.nodes.json"
+    mv "$RUN_DIR/values.nodes.json" "$RUN_DIR/values.base.json"
+  fi
 
   # Patch for an EXTERNAL gateway reached over OIDC (see external-openshell-gateway.md).
   # Every patched field below is UNVERIFIED against a live run.
@@ -455,7 +464,9 @@ stage_render() {
     gw_ip="$(dig +short "x--y.$gw_host" | grep -E '^[0-9.]+$' | head -1)"
   fi
   [ -n "$gw_ip" ] || die "cannot resolve x--y.$gw_host"
-  jq --arg gwip "$gw_ip" --arg ep "$endpoint" --arg tok "$token_url" --arg cid "$client_id" --arg aud "$audience" --arg scope "$scope" '
+  local node_key=oce-role node_value=control
+  if sandbox; then node_key=kubernetes.io/os; node_value=linux; fi
+  jq --arg gwip "$gw_ip" --arg ep "$endpoint" --arg tok "$token_url" --arg cid "$client_id" --arg aud "$audience" --arg scope "$scope" --arg node_key "$node_key" --arg node_value "$node_value" '
       .backend[0].configuration |= (
         .endpoint = $ep
         | del(.rootCertificatePath)
@@ -465,8 +476,8 @@ stage_render() {
       | .drivers.compute.configuration.network.providerHarness =
           {namespace:"oce-system", podLabels:{"app.kubernetes.io/name":"openshell"},
            address:$gwip, port:443}
-      | .drivers.compute.configuration.runtime.nodeSelector = {"oce-role":"control"}
-      | .drivers.compute.configuration.runtime.gatewayNodeSelector = {"oce-role":"control"}
+      | .drivers.compute.configuration.runtime.nodeSelector = {($node_key):$node_value}
+      | .drivers.compute.configuration.runtime.gatewayNodeSelector = {($node_key):$node_value}
     ' "$RUN_DIR/installation.base.json" > "$RUN_DIR/installation.json"
   # Older OCE charts do not accept gatewayRouting.envoyImage: say so instead of failing the install.
   local envoy_value; envoy_value=$(jq -r '.envoy // ""' "$RUN_DIR/versions.json")
@@ -593,8 +604,12 @@ operator_session() {
   else cred=$(ls -dt "$HOME"/.local/state/occ/installation-credentials/*/ | head -1); fi
   export OCC_SERVICE_KEY_FILE="${cred}bootstrap-client-key.json"
   [ -s "$OCC_SERVICE_KEY_FILE" ] || die "no bootstrap client key in $cred"
-  ( cd "$src" && source docs/snippets/openshell-quickstart/stage-session.sh )
-  rm -rf "$RUN_DIR/kubernetes"; cp -R "$src/docs/snippets/openshell-quickstart/kubernetes" "$RUN_DIR/kubernetes"
+  if ! sandbox && [ -n "${OCE_TRUSTED_HELPERS_DIR:-}" ]; then
+    bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/stage-oce-helpers.sh"
+  else
+    ( cd "$src" && source docs/snippets/openshell-quickstart/stage-session.sh )
+    rm -rf "$RUN_DIR/kubernetes"; cp -R "$src/docs/snippets/openshell-quickstart/kubernetes" "$RUN_DIR/kubernetes"
+  fi
   # Same substitutions for the helpers run later (trusted peers, request helpers); the Envoy Service
   # name carries a per-install hash.
   local envoy_svc
@@ -605,7 +620,9 @@ operator_session() {
     perl -pi -e "s/oce-system/$NS/g" "$f"
     [ -z "$envoy_svc" ] || perl -pi -e "s/occ-gateway-362888b35fce/$envoy_svc/g" "$f"
   done
-  install -m 600 "$src/docs/snippets/openshell-quickstart/platform-kubernetes.sh" "$RUN_DIR/platform.sh"
+  if sandbox || [ -z "${OCE_TRUSTED_HELPERS_DIR:-}" ]; then
+    install -m 600 "$src/docs/snippets/openshell-quickstart/platform-kubernetes.sh" "$RUN_DIR/platform.sh"
+  fi
   perl -pi -e "s/oce-system/$NS/g" "$RUN_DIR/platform.sh"
   set +u
   # shellcheck disable=SC1091
@@ -671,6 +688,14 @@ stage_tenant() {
   done
 }
 
+model_provider_host() {
+  if [ -z "${OCE_INFERENCE_PROXY_HOST:-}" ]; then printf '%s' api.enmaas.devshift.net; return; fi
+  local domain helper
+  domain=$(k get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}')
+  helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/oce_model_config.py"
+  python3 -I "$helper" "$OCE_INFERENCE_PROXY_HOST" "$domain"
+}
+
 # ---- model: EnMaaS as the model provider (OpenAI-compatible, Responses API) ----------------
 # Adapted from HyperShell deploy/oce-kind/seed-agent.sh. Touches only oce-test.
 # ENMAAS_API_KEY_FILE: one EnMaaS key. Never printed.
@@ -684,7 +709,9 @@ stage_model() {
     [ -s "$ENMAAS_API_KEY_FILE" ] || die "empty key file"
   fi
   operator_session
-  local url=https://api.enmaas.devshift.net/v1 namespace modelSource
+  local url namespace modelSource model_host
+  model_host=$(model_provider_host) || die "invalid inference endpoint"
+  url="https://$model_host/v1"
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
   base="/namespaces/$namespace"
   request GET "$base" | jq -e '.data.status=="ready"' >/dev/null || die "namespace not ready (run the tenant stage)"
@@ -716,7 +743,8 @@ stage_model_source() {
 }
 
 model_source_body() {
-  local namespace modelSource
+  local namespace modelSource model_host
+  model_host=$(model_provider_host) || die "invalid inference endpoint"
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
   base="/namespaces/$namespace"
   # OCE's request helper only allows /namespaces/... paths; Template creation is POST /connection-templates.
@@ -743,9 +771,9 @@ model_source_body() {
   }
   # This OCE revision has no /secrets endpoint. A custom endpoint needs a Static Connection Template
   # that names the exact requests, then a static Source that points at it and carries the key.
-  jq -n --arg ns "$namespace" '{displayName:"oce-test-enmaas",mode:"static",namespaceId:$ns,destinations:[
-      {host:"api.enmaas.devshift.net",port:443,path:"/v1/responses",method:"POST"},
-      {host:"api.enmaas.devshift.net",port:443,path:"/v1/chat/completions",method:"POST"}]}' |
+  jq -n --arg ns "$namespace" --arg host "$model_host" '{displayName:"oce-test-enmaas",mode:"static",namespaceId:$ns,destinations:[
+      {host:$host,port:443,path:"/v1/responses",method:"POST"},
+      {host:$host,port:443,path:"/v1/chat/completions",method:"POST"}]}' |
     create_once model-template /connection-templates
   local template; template=$(jq -er '.data.id' "$RUN_DIR/model-template.json")
   jq -n --rawfile token "$ENMAAS_API_KEY_FILE" --arg tpl "$template" \
@@ -894,7 +922,9 @@ callback_prepare() {
   [ "$OCE_PREFIX" = oce ] || label=$OCE_PREFIX-occ
   host=${OCE_CALLBACK_HOST:-$label.$sub}
   case "$host" in *".$sub") ;; *) die "host must end in .$sub";; esac
-  if ! sandbox; then   # sandbox: the runner copies the ingress certificate (scripts/seed-sandbox-secrets.sh)
+  if sandbox; then
+    [ -s "${OCE_CALLBACK_CA_FILE:-}" ] || die "runner callback CA is missing"
+  else   # host-only legacy path uses the ingress certificate
     cert=$(k -n openshift-ingress-operator get ingresscontroller default -o jsonpath='{.spec.defaultCertificate.name}')
     [ -n "$cert" ] || die "the default ingress controller has no custom (IBM) certificate"
     k -n openshift-ingress get secret "$cert" -o json |
@@ -940,11 +970,20 @@ spec:
     ports: [{protocol: TCP, port: 443}]
 YAML
   upgrade_installation
-  jq -n --arg host "$host" --arg svc "$svc" --arg rel "$RELEASE" '{
-    apiVersion:"route.openshift.io/v1",kind:"Route",
-    metadata:{name:($rel+"-callback"),namespace:"envoy-gateway-system"},
-    spec:{host:$host,to:{kind:"Service",name:$svc,weight:100},port:{targetPort:10443},
-      tls:{termination:"passthrough",insecureEdgeTerminationPolicy:"Redirect"},wildcardPolicy:"None"}}' | k apply -f - >/dev/null
+  if sandbox; then
+    # Public TLS terminates at the router; it re-encrypts using only the per-run CA.
+    jq -n --arg host "$host" --arg svc "$svc" --arg rel "$RELEASE" --rawfile ca "$OCE_CALLBACK_CA_FILE" '{
+      apiVersion:"route.openshift.io/v1",kind:"Route",
+      metadata:{name:($rel+"-callback"),namespace:"envoy-gateway-system"},
+      spec:{host:$host,to:{kind:"Service",name:$svc,weight:100},port:{targetPort:10443},
+        tls:{termination:"reencrypt",destinationCACertificate:$ca,insecureEdgeTerminationPolicy:"Redirect"},wildcardPolicy:"None"}}' | k apply -f - >/dev/null
+  else
+    jq -n --arg host "$host" --arg svc "$svc" --arg rel "$RELEASE" '{
+      apiVersion:"route.openshift.io/v1",kind:"Route",
+      metadata:{name:($rel+"-callback"),namespace:"envoy-gateway-system"},
+      spec:{host:$host,to:{kind:"Service",name:$svc,weight:100},port:{targetPort:10443},
+        tls:{termination:"passthrough",insecureEdgeTerminationPolicy:"Redirect"},wildcardPolicy:"None"}}' | k apply -f - >/dev/null
+  fi
   say "callback host: https://$host"
 }
 
@@ -1205,6 +1244,7 @@ stage_agent() {
   agent_phase namespace
   local namespace modelSource request_id work status revision network_revision=""
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
+  printf '%s\n' "$namespace" > "$RUN_DIR/agent-namespace-id"
   export namespace base="/namespaces/$namespace" TENANT_NAMESPACE
   TENANT_NAMESPACE=$(k get ns -l "openclaw.dev/namespace=$namespace" -o json | jq -er '.items|select(length==1)|first.metadata.name')
   modelSource=$(jq -er .data.id "$RUN_DIR/model-source.json")
@@ -1227,7 +1267,7 @@ stage_agent() {
       auth: {password: {source: "env", provider: "default", id: "OPENCLAW_GATEWAY_PASSWORD"}}},
     agents: {defaults: {model: ("openai/" + $model),
       models: {("openai/" + $model): {agentRuntime: {id: "openclaw"}}}}},
-    models: {providers: {openai: {baseUrl: "https://api.enmaas.devshift.net/v1",
+    models: {providers: {openai: {baseUrl: $model_base,
       api: "openai-responses", models: [{id: $model, name: $model, contextWindow: 128000, maxTokens: 8192, cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}}]}}},
     browser: {enabled: false},
     tools: {elevated: {enabled: false}}
@@ -1238,7 +1278,10 @@ JQ
     else
       cfg="$RUN_DIR/codex-configuration.jq"
     fi
-    jq -n --arg model "$AGENT_MODEL" -f "$cfg" |
+    local model_host model_base
+    model_host=$(model_provider_host) || die "invalid inference endpoint"
+    model_base="https://$model_host/v1"
+    jq -n --arg model "$AGENT_MODEL" --arg model_base "$model_base" -f "$cfg" |
       jq --arg request "$request_id" --arg source "$modelSource" --arg name "$AGENT_NAME" \
         '{requestId:$request,name:$name,configuration:.,executionMode:"dedicated",
           gatewayManagedMode:true,nativeAdmin:true,harnessAuth:{method:"credential_source",sourceId:$source}}' \
@@ -1315,11 +1358,16 @@ stage_chat() {
   export namespace agent
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
   agent=$(cat "$RUN_DIR/agent-id" 2>/dev/null || jq -er '.data.agentId' "$RUN_DIR/agent-provision-status.json")
-  printf '%s\n' 'Reply with OCE_READY.' > "$RUN_DIR/agent-prompt"
+  local expected=${OCE_VERIFY_TOKEN:-OCE_READY}
+  if [ -n "${OCE_VERIFY_TOKEN:-}" ]; then
+    [[ "$OCE_VERIFY_TOKEN" =~ ^OCE_READY_[0-9a-f]{48}$ ]] || die "invalid challenge"
+    [ "$namespace" = "$(cat "$RUN_DIR/agent-namespace-id")" ] || die "agent namespace changed"
+  fi
+  printf 'Reply with exactly this token: %s\n' "$expected" > "$RUN_DIR/agent-prompt"
   export OCC_TEST=1
   turn "$RUN_DIR/agent-prompt" > "$RUN_DIR/agent-result.json"
-  jq -e '.outcome.status=="ok" and (.outcome.terminalReply.text|contains("OCE_READY"))' "$RUN_DIR/agent-result.json" >/dev/null &&
-    say "agent answered OCE_READY" || { jq -c . "$RUN_DIR/agent-result.json" | cut -c1-800; die "agent did not answer OCE_READY"; }
+  jq -e --arg expected "$expected" '.outcome.status=="ok" and (.outcome.terminalReply.text|contains($expected))' "$RUN_DIR/agent-result.json" >/dev/null &&
+    say "agent answered the challenge" || die "agent did not answer the challenge; see structured agent diagnostics"
 }
 
 # ---- route (public callback host via OpenShift Route) --------------------------
@@ -1385,7 +1433,7 @@ stage_uninstall() {
         k delete namespace "$t" --ignore-not-found --wait=false >/dev/null
       done
       # Shared pieces go only with the last install.
-      if [ "$(helm --kubeconfig "$KUBECONFIG" list -A -q 2>/dev/null | wc -l | tr -d ' ')" = 0 ]; then
+      if [ "${OCE_SAFE_CLEANUP:-}" != yes ] && [ "$(helm --kubeconfig "$KUBECONFIG" list -A -q 2>/dev/null | wc -l | tr -d ' ')" = 0 ]; then
         k -n envoy-gateway-system delete networkpolicy oce-dns-openshift --ignore-not-found >/dev/null 2>&1 || true
         for rb in $(k -n envoy-gateway-system get rolebinding -o name 2>/dev/null | grep 'nonroot-v2-' || true); do
           k -n envoy-gateway-system delete "$rb" --ignore-not-found >/dev/null

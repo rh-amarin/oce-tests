@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Three attempts at most. Only the sandbox runs a candidate installer.
+set -euo pipefail
+umask 077
+set +x
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+: "${WORK_DIR:?}" "${ISSUE:?}" "${OCE_GW_DIR:?}" "${REPOSITORY:?}" "${GH_TOKEN:?}" "${ENMAAS_API_KEY_FILE:?}"
+base=$(git -C "$ROOT" rev-parse --verify 'HEAD^{commit}')
+candidate=$base
+tested_sha=
+mkdir -p "$WORK_DIR"; chmod 700 "$WORK_DIR"
+upstream_key=$ENMAAS_API_KEY_FILE
+relay_cleanup() {
+  rc=$?
+  if [ -e "$WORK_DIR/relay.json" ] || [ -e "$WORK_DIR/relay.token" ]; then
+    python3 -I "$ROOT/scripts/oce_relay.py" stop "$WORK_DIR" || rc=1
+  fi
+  exit "$rc"
+}
+trap relay_cleanup EXIT
+: > "$WORK_DIR/fixes.jsonl"
+: > "$WORK_DIR/rounds.tsv"
+started=$(date +%s)
+if [ -n "${OCE_COMMIT:-}" ]; then
+  [[ "$OCE_COMMIT" =~ ^[0-9a-f]{7,40}$ ]] || { echo 'invalid OCE commit' >&2; exit 1; }
+  requested=$OCE_COMMIT
+  OCE_COMMIT=$(curl -fsS --max-time 30 "https://api.github.com/repos/openclaw/openclaw-enterprise/commits/$requested" | jq -er .sha)
+  [[ "$OCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] && [[ "$OCE_COMMIT" == "$requested"* ]] || { echo 'OCE commit did not resolve' >&2; exit 1; }
+  export OCE_COMMIT
+fi
+result=INCONCLUSIVE
+reason='test did not complete'
+step=''
+for round in 1 2 3; do
+  if ! python3 -I "$ROOT/scripts/gate.py" --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null; then
+    result=INCONCLUSIVE; reason='issue authorization was removed or cannot be verified'; break
+  fi
+  result=INCONCLUSIVE
+  export OCE_CANDIDATE_SHA=$candidate OCE_ATTEMPT=$round
+  if ! OCE_INFERENCE_PROXY_HOST=$(python3 -I "$ROOT/scripts/oce_relay.py" start "$WORK_DIR" "${GITHUB_RUN_ID:-local}-$round" "$upstream_key"); then
+    reason='inference relay setup failed'; break
+  fi
+  export OCE_INFERENCE_PROXY_HOST ENMAAS_API_KEY_FILE="$WORK_DIR/relay.token"
+  export OCE_REDACT_FILES="${OCE_REDACT_FILES:-}:$WORK_DIR/relay.token"
+  rm -f "$WORK_DIR/agent-result.json" "$WORK_DIR/owned-install" "$WORK_DIR/cleanup.json"
+  rc=0
+  round_started=$(date +%s)
+  bash "$ROOT/scripts/install-fullsend.sh" > "$WORK_DIR/attempt-$round.log" 2>&1 || rc=$?
+  if jq -e --arg sha "$candidate" '.candidate_sha == $sha' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
+    tested_sha=$candidate
+  fi
+  if ! python3 -I "$ROOT/scripts/oce_relay.py" stop "$WORK_DIR"; then
+    reason='inference relay cleanup is uncertain'; break
+  fi
+  unset OCE_INFERENCE_PROXY_HOST
+  export ENMAAS_API_KEY_FILE=$upstream_key
+  step=$(jq -r '.failed_step // ""' "$WORK_DIR/agent-result.json" 2>/dev/null || true)
+  case "$step" in ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;; *) step=unknown ;; esac
+  printf '%s\t%s\t%s\t%s\n' "$round" "$rc" "${step:--}" "$(($(date +%s)-round_started))" >> "$WORK_DIR/rounds.tsv"
+  if [ "$rc" = 0 ] && jq -e --arg sha "$candidate" '.result == "PASS" and .exit_code == 0 and .candidate_sha == $sha' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
+    result=PASS; reason="installation and agent challenge passed in attempt $round"; break
+  fi
+  if jq -e --arg sha "$candidate" '.result == "FAIL" and .candidate_sha == $sha' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
+    result=FAIL; reason='installer failed'
+  else
+    reason='test outcome could not be verified'
+  fi
+  # Preserve the resolved pair across repair attempts even if latest moves.
+  if [ -s "$WORK_DIR/run-dir/versions.json" ]; then
+    OCE_CONTROLLER_IMAGE=$(jq -er '.oce.controller | select(test("@sha256:[0-9a-f]{64}$"))' "$WORK_DIR/run-dir/versions.json")
+    OCE_RUNTIME_IMAGE=$(jq -er '.oce.runtime | select(test("@sha256:[0-9a-f]{64}$"))' "$WORK_DIR/run-dir/versions.json")
+    export OCE_CONTROLLER_IMAGE OCE_RUNTIME_IMAGE
+  fi
+  # Remove only the installation this attempt created. An uncertain cleanup
+  # prevents a retry and preserves the candidate for the issue report.
+  if ! bash "$ROOT/scripts/run-oce-test.sh" cleanup >/dev/null 2>&1 || ! jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null; then
+    result=INCONCLUSIVE; reason='test cleanup is uncertain'; break
+  fi
+  rm -f "$WORK_DIR/owned-install"
+  [ "$result" = FAIL ] && [ "$round" -lt 3 ] && [ -n "$step" ] && [ "$step" != unknown ] || break
+  if ! python3 -I "$ROOT/scripts/gate.py" --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null; then
+    result=INCONCLUSIVE; reason='issue authorization was removed or cannot be verified'; break
+  fi
+  dir="$WORK_DIR/fix/round-$round"
+  mkdir -p "$dir/input/repo" "$dir/out"
+  git -C "$ROOT" show "$candidate:install-oce.sh" > "$dir/input/repo/install-oce.sh"
+  git -C "$ROOT" show "$base:keycloak.sh" > "$dir/input/repo/keycloak.sh"
+  cp -R "$ROOT/knowledge" "$dir/input/repo/knowledge"
+  printf 'Installer failed at the %s stage. No raw logs are provided.\n' "$step" > "$dir/input/log.txt"
+  jq -n --arg step "$step" --argjson round "$round" '{failed_step:$step,round:$round,max_rounds:3}' > "$dir/input/meta.json"
+  cp "$ROOT/skills/oce-install-test/SKILL.md" "$dir/input/SKILL.md"
+  if ! env -i PATH="$PATH" HOME="$HOME" GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
+      ACTIONS_ID_TOKEN_REQUEST_URL="${ACTIONS_ID_TOKEN_REQUEST_URL:-}" \
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN="${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" \
+      OCE_GW_DIR="$OCE_GW_DIR" HYPERSHELL_API_URL="${HYPERSHELL_API_URL:-}" \
+      CI_PROVIDER="${CI_PROVIDER:-}" FLEET_AUD="${FLEET_AUD:-}" BROKER_SERVICE_ACCOUNT="${BROKER_SERVICE_ACCOUNT:-}" \
+      ANTHROPIC_VERTEX_PROJECT_ID="${ANTHROPIC_VERTEX_PROJECT_ID:-}" CLOUD_ML_REGION="${CLOUD_ML_REGION:-}" \
+      bash "$ROOT/scripts/fixer-fullsend.sh" "$dir" > "$dir/fixer.log" 2>&1; then
+    reason='Fullsend fixer did not complete'; break
+  fi
+  if ! jq -e '.cause == "script" and .fresh != true' "$dir/out/result.json" >/dev/null || [ ! -s "$dir/out/patch.diff" ]; then
+    reason='Fullsend did not propose a script fix'; break
+  fi
+  patch="$dir/out/patch.diff"
+  if [ "$(wc -c < "$patch")" -gt 60000 ] ||
+      ! bash "$ROOT/scripts/guard-patch.sh" "$patch" >/dev/null 2>&1 ||
+      ! python3 -I "$ROOT/scripts/redact.py" < "$patch" > "$dir/redacted.patch" ||
+      ! cmp -s "$patch" "$dir/redacted.patch"; then
+    reason='Fullsend patch was rejected'; break
+  fi
+  # Keep the protected checkout unchanged. A commit exists before it is tested.
+  worktree="$WORK_DIR/candidate-$round"
+  git -C "$ROOT" worktree add -q --detach "$worktree" "$candidate"
+  if ! git -C "$worktree" apply --check "$patch" || ! git -C "$worktree" apply "$patch" ||
+      [ "$(git -C "$worktree" diff --name-only)" != install-oce.sh ] || ! bash -n "$worktree/install-oce.sh"; then
+    git -C "$ROOT" worktree remove -f "$worktree" >/dev/null 2>&1 || true
+    reason='Fullsend patch did not apply safely'; break
+  fi
+  git -C "$worktree" add -- install-oce.sh
+  git -C "$worktree" -c user.name='OCE test' -c user.email='oce-test@invalid' commit -qm "Fix OCE installer for issue #$ISSUE"
+  candidate=$(git -C "$worktree" rev-parse HEAD)
+  git -C "$ROOT" worktree remove -f "$worktree"
+  jq -n --argjson round "$round" --arg sha "$candidate" '{round:$round,candidate_sha:$sha,applied:true,cause:"script",summary:"Candidate prepared for retesting",fix:"See candidate commit"}' >> "$WORK_DIR/fixes.jsonl"
+  rm -rf "$WORK_DIR/run-dir"
+done
+jq -n --arg result "$result" --arg reason "$reason" --arg issue "$ISSUE" --arg prefix "${OCE_TEST_PREFIX:-fs$ISSUE}" \
+  --arg base "$base" --arg candidate "$candidate" --arg tested "$tested_sha" --arg failed "$step" --argjson rounds "$round" --argjson seconds "$(($(date +%s)-started))" \
+  '{result:$result,reason:$reason,issue:$issue,prefix:$prefix,base_sha:$base,candidate_sha:$candidate,tested_sha:$tested,failed_step:$failed,rounds:$rounds,max_rounds:3,seconds:$seconds}' > "$WORK_DIR/state.json"
+[ "$result" = PASS ]

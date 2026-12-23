@@ -8,7 +8,7 @@ set -euo pipefail
 set +x
 umask 077
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-: "${ISSUE:?}" "${WORK_DIR:?}" "${OCE_GW_DIR:?}" "${OCE_TEST_API_URL:?}" "${KUBECONFIG:?}" "${SA_FILE:?}" "${ENMAAS_API_KEY_FILE:?}"
+: "${ISSUE:?}" "${WORK_DIR:?}" "${OCE_TEST_GW_DIR:?}" "${OCE_TEST_API_URL:?}" "${KUBECONFIG:?}" "${SA_FILE:?}" "${ENMAAS_API_KEY_FILE:?}"
 case "$ISSUE" in *[!0-9]*|'') exit 2;; esac
 export OCE_PREFIX="${OCE_TEST_PREFIX:-fs$ISSUE}" RUN_DIR="$WORK_DIR/run-dir"
 case "$OCE_PREFIX" in fs*) digits=${OCE_PREFIX#fs} ;; *) exit 2;; esac
@@ -33,6 +33,20 @@ RUNNER_SA_FILE=$SA_FILE
 bash "$ROOT/scripts/seed-sandbox-secrets.sh"
 # Resolve the OCE source on the runner (the cluster-wide objects of the chart come from it).
 OCE_SANDBOX_MODE=no OCE_SOURCE_FROM_GITHUB=yes OCE_SKIP_OCC_BUILD=yes bash "$ROOT/install-oce.sh" images
+# Resolve image tags once on the trusted runner; every attempt receives the same pins.
+export OCE_CONTROLLER_IMAGE OCE_RUNTIME_IMAGE
+OCE_CONTROLLER_IMAGE=$(jq -er .oce.controller "$RUN_DIR/versions.json")
+OCE_RUNTIME_IMAGE=$(jq -er .oce.runtime "$RUN_DIR/versions.json")
+# Privileged helper scripts are pinned independently of the OCE release under test.
+helper_commit=ee08dc441b6924fcf7fed2b7364f4f3482e6bee7
+helper_git="$WORK_DIR/helper-git"
+mkdir -p "$helper_git" "$WORK_DIR/helpers"
+git -C "$helper_git" init -q
+git -C "$helper_git" fetch -q --depth=1 https://github.com/openclaw/openclaw-enterprise.git "$helper_commit"
+[ "$(git -C "$helper_git" rev-parse 'FETCH_HEAD^{commit}')" = "$helper_commit" ] || { echo 'trusted helper revision mismatch' >&2; exit 1; }
+git -C "$helper_git" archive "$helper_commit" docs/snippets/openshell-quickstart deploy/helm/openclaw-enterprise | tar -xf - -C "$WORK_DIR/helpers"
+export OCE_TRUSTED_HELPERS_DIR="$WORK_DIR/helpers/docs/snippets/openshell-quickstart"
+export OCE_TRUSTED_CHART="$WORK_DIR/helpers/deploy/helm/openclaw-enterprise"
 # Narrow identity: namespaces, node labels, SCC access, the admission guard, the chart's
 # cluster-scoped objects, then a 2 hour token for the installer ServiceAccount only.
 INSTALLER_TOKEN_FILE="$WORK_DIR/installer-token"
@@ -46,30 +60,36 @@ gw_host=$(jq -er '.credential.gateway_endpoint | sub("^https://"; "") | split(":
 export OCE_GATEWAY_IP
 OCE_GATEWAY_IP=$(getent ahostsv4 "x--y.$gw_host" | awk 'NR==1 {print $1}')
 [ -n "$OCE_GATEWAY_IP" ] || { echo 'gateway wildcard DNS did not resolve' >&2; exit 1; }
-while [ ! -e "$OCE_GW_DIR/ready" ]; do
-  [ ! -e "$OCE_GW_DIR/failed" ] || { echo 'fullsend gateway failed' >&2; exit 1; }
+while [ ! -e "$OCE_TEST_GW_DIR/ready" ]; do
+  [ ! -e "$OCE_TEST_GW_DIR/failed" ] || { echo 'test gateway failed' >&2; exit 1; }
   sleep 5
 done
-gw=$(cat "$OCE_GW_DIR/name")
-python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_GW_DIR/gateway.json" >/dev/null
-python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_GW_DIR/gateway.json" --loop 120 >/dev/null &
+gw=$(cat "$OCE_TEST_GW_DIR/name")
+python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" >/dev/null
+python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" --loop 120 >/dev/null &
 renew=$!
-trap 'kill "$renew" 2>/dev/null || true; rm -f "$INSTALLER_TOKEN_FILE"' EXIT
+provider_created=no
+cleanup_provider() {
+  rc=$?
+  kill "$renew" 2>/dev/null || true
+  rm -f "$INSTALLER_TOKEN_FILE"
+  if [ "$provider_created" = yes ]; then
+    openshell -g "$gw" provider delete oce-test-kube >/dev/null 2>&1 || rc=1
+  fi
+  exit "$rc"
+}
+trap cleanup_provider EXIT
 openshell -g "$gw" provider profile import --file "$ROOT/.fullsend/profiles/oce-test-kube.yaml"
 KUBE_TOKEN=$(cat "$INSTALLER_TOKEN_FILE")
 export KUBE_TOKEN
+provider_created=yes
 openshell -g "$gw" provider create --name oce-test-kube --type oce-test-kube --credential KUBE_TOKEN
 unset KUBE_TOKEN
 export OCE_INSTALL_INPUT="$WORK_DIR/input" OCE_INSTALL_OUTPUT="$WORK_DIR/agent-result.json"
-# Fullsend requires a credential file in CI; the real Vertex key is on the gateway.
-printf '{"type":"service_account","note":"gateway provider"}\n' > "$WORK_DIR/vertex-placeholder.json"
-export GOOGLE_APPLICATION_CREDENTIALS="$WORK_DIR/vertex-placeholder.json"
-export OPENSHELL_GATEWAY="$gw" FULLSEND_GATEWAY_NAME="$gw"
+export OCE_EXEC_GATEWAY="$gw" OCE_EXEC_NAME="oce-attempt-${GITHUB_RUN_ID:-local}-${OCE_ATTEMPT:-1}"
+# This fixed command, not the Fullsend model, chooses the installer and verifies its hash.
 unset KEYCLOAK_ADMIN_CLIENT_ID KEYCLOAK_ADMIN_CLIENT_SECRET ENMAAS_API_KEY_FILE SA_FILE
-rc=0
-fullsend run oce-install --fullsend-dir "$ROOT/.fullsend" --target-repo "$ROOT" || rc=$?
-rm -f "$WORK_DIR/vertex-placeholder.json"
-[ "$rc" -eq 0 ] && [ -s "$OCE_INSTALL_OUTPUT" ] && jq -e '.result == "PASS" and .exit_code == 0' "$OCE_INSTALL_OUTPUT" >/dev/null || exit 1
+bash "$ROOT/scripts/sandbox-execute.sh"
 # Runner phase after the sandbox: the credential source with the EnMaaS key and the Agent,
 # made with the runner's own token. The sandbox never sees the key or the seeded Secrets.
 rm -f "$INSTALLER_TOKEN_FILE"
@@ -80,3 +100,6 @@ bash "$ROOT/install-oce.sh" agent
 # The agent result is not sufficient by itself: check the real deployment state.
 kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" rollout status deploy/openclaw-enterprise-api --timeout=60s >/dev/null
 kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" rollout status deploy/openclaw-enterprise-worker --timeout=60s >/dev/null
+python3 -I "$ROOT/scripts/oce_verify_deployments.py"
+# A second fresh turn runs only through the trusted runner's pinned helpers.
+OCE_VERIFY_TOKEN="OCE_READY_$(openssl rand -hex 24)" bash "$ROOT/install-oce.sh" chat >/dev/null

@@ -6,3 +6,10 @@ agents:
       source: harness/oce-fixer.yaml
     - name: oce-install
       source: harness/oce-install.yaml
+# Keep all agent-created issues in this repository. Do not inherit any
+# cross-repository targets from installation defaults.
+tracker:
+    github:
+        allowed_targets:
+            orgs: []
+            repos: []

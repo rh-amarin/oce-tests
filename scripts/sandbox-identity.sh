@@ -131,15 +131,16 @@ cmd_prepare() {
   v=$(k version -o json | jq -r '.serverVersion.minor' | tr -dc 0-9)
   minor=${v:-0}
   [ "$minor" -ge 30 ] || die "ValidatingAdmissionPolicy needs Kubernetes 1.30 or newer (server minor $minor)"
-  say "admission guard (cluster-wide, idempotent)"
-  apply < "$POLICY_DIR/oce-installer-guard.yaml"
+  say "verifying the pre-provisioned admission guard"
+  # This is shared cluster policy. A test must not replace or create it.
+  k diff -f "$POLICY_DIR/oce-installer-guard.yaml" >/dev/null ||
+    die "shared admission guard is absent or differs; reconcile it before running tests"
   cmd_guard_ready
-  say "namespaces and node labels"
+  say "namespaces"
   local n
   for n in "$NS" "$DB_NS" "$BRIDGE_NS"; do
     k create namespace "$n" --dry-run=client -o yaml | k label --local -f - "oce-test-install=$P" -o yaml | apply
   done
-  for n in $(k get nodes -o name); do k label "$n" oce-role=control --overwrite >/dev/null; done
   say "SCC access (nonroot-v2) for the OCE, database, bridge and Envoy pods"
   k -n "$NS" create rolebinding oce-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
     --group="system:serviceaccounts:$NS" --dry-run=client -o yaml | apply
@@ -150,8 +151,9 @@ cmd_prepare() {
   # Envoy proxy ServiceAccounts are created by Envoy Gateway after the install, so
   # their names are unknown here: grant the SCC to the namespace's group once.
   k -n envoy-gateway-system create rolebinding nonroot-v2-envoy-proxies --clusterrole=system:openshift:scc:nonroot-v2 \
-    --group="system:serviceaccounts:envoy-gateway-system" --dry-run=client -o yaml | apply
-  k -n envoy-gateway-system apply --server-side --force-conflicts -f - >/dev/null <<'YAML'
+    --group="system:serviceaccounts:envoy-gateway-system" --dry-run=client -o yaml | k diff -f - >/dev/null ||
+    die "shared Envoy SCC binding is absent or differs"
+  k diff -f - >/dev/null <<'YAML' || die "shared Envoy DNS policy is absent or differs"
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: oce-dns-openshift}
@@ -227,12 +229,41 @@ cmd_verify() {
 cmd_chart_scope() {
   require_admin
   : "${RUN_DIR:?}"
-  local chart="$RUN_DIR/oce-src/deploy/helm/openclaw-enterprise"
+  local chart="${OCE_TRUSTED_CHART:-$RUN_DIR/oce-src/deploy/helm/openclaw-enterprise}"
   [ -d "$chart" ] && [ -s "$RUN_DIR/versions.json" ] || die "run the images stage first ($RUN_DIR)"
   local rendered; rendered=$(mktemp "${TMPDIR:-/tmp}/chart-scope.XXXXXXXX")
   trap 'rm -f "$rendered"' RETURN
   chart_render | bash "$ROOT/scripts/chart-split.sh" outside "$NS" "$P" "$P" > "$rendered"
   [ "$(jq '.items | length' "$rendered")" -gt 0 ] || die "chart render produced no cluster-scoped objects"
+  # Refuse unexpected cluster-wide or shared-namespace resources, even from
+  # the pinned chart. Never grant permissions rendered by an unreviewed release.
+  jq -e --arg p "$P" --arg isn "$(installation_secret_namespace)" '
+    all(.items[];
+      if .kind == "Namespace" then .metadata.name == $isn
+      elif .kind == "ClusterRole" then
+        .metadata.name as $name | ($name | startswith($p + "-")) and
+        (["openclaw-namespace-observer","openclaw-namespace-worker","openclaw-tenant-worker",
+          "openclaw-tenant-api","openclaw-tenant-configuration","openclaw-gateway-observer"] | index($name | ltrimstr($p + "-"))) != null
+      elif .kind == "ClusterRoleBinding" then
+        .metadata.name as $name | ($name | startswith($p + "-")) and
+        (["openclaw-worker-namespaces","openclaw-api-namespaces"] | index($name | ltrimstr($p + "-"))) != null
+      elif .kind == "NetworkPolicy" then
+        .metadata.namespace == "envoy-gateway-system" and (.metadata.name | test("^" + $p + "-[0-9a-f]{12}-envoy-dataplane$"))
+      elif .kind == "Role" or .kind == "RoleBinding" then
+        .metadata.namespace == $isn and (.metadata.name == "occ-api-installation-secrets" or .metadata.name == "occ-worker-installation-secrets")
+      else false end)' "$rendered" >/dev/null || die "chart contains unexpected privileged objects"
+  # Apart from the namespace this run just prepared, pre-existing objects
+  # need human reconciliation; never force-adopt another installation's RBAC.
+  local object_kind object_name object_ns existing
+  while IFS=$'\t' read -r object_kind object_name object_ns; do
+    [ "$object_kind" != Namespace ] || continue
+    if [ "$object_ns" = - ]; then
+      existing=$(k get "$object_kind" "$object_name" --ignore-not-found -o name) || die "could not inspect $object_kind"
+    else
+      existing=$(k -n "$object_ns" get "$object_kind" "$object_name" --ignore-not-found -o name) || die "could not inspect $object_kind"
+    fi
+    [ -z "$existing" ] || die "chart object already exists; reconcile before running"
+  done < <(jq -r '.items[] | [.kind,.metadata.name,(.metadata.namespace // "-")] | @tsv' "$rendered")
   apply < "$rendered"
   say "chart cluster-scoped objects ready: $(jq '.items | length' "$rendered") objects"
 }
@@ -240,14 +271,15 @@ cmd_chart_scope() {
 # Render the chart with the same values template install-oce.sh uses. Only the
 # release name and namespace shape the cluster-scoped objects; other inputs are placeholders.
 chart_render() {
-  local src="$RUN_DIR/oce-src" d controller
+  local src="$RUN_DIR/oce-src" d controller chart
+  chart=${OCE_TRUSTED_CHART:-$src/deploy/helm/openclaw-enterprise}
   d=$(mktemp -d "${TMPDIR:-/tmp}/chart-values.XXXXXXXX")
   controller=$(jq -er .oce.controller "$RUN_DIR/versions.json")
-  sed "s/oce-system/$NS/g" "$src/docs/snippets/openshell-quickstart/kubernetes/values.jq" > "$d/values.jq"
+  sed "s/oce-system/$NS/g" "${OCE_TRUSTED_HELPERS_DIR:-$src/docs/snippets/openshell-quickstart}/kubernetes/values.jq" > "$d/values.jq"
   jq -n --arg cluster oce-test --arg controller "$controller" --arg email chart-scope@example.com \
     --arg hostname chart-scope.example.com --argjson databaseCidrs '["10.0.0.1/32"]' --argjson apiCidrs '["10.0.0.2/32"]' \
     -f "$d/values.jq" > "$d/values.json"
-  helm template "$P" "$src/deploy/helm/openclaw-enterprise" --namespace "$NS" -f "$d/values.json" \
+  helm template "$P" "$chart" --namespace "$NS" -f "$d/values.json" \
     --set-string installation.attemptId=chart-scope || { rm -rf "$d"; return 1; }
   rm -rf "$d"
 }

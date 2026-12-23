@@ -37,6 +37,7 @@ host_files:
     optional: true
 # The agent writes only a result; the trusted post-script turns it into the
 # files the controller reads.
+preflight_check: python3 -I -c "import jsonschema"
 validation_loop:
   script: scripts/validate-output-schema.sh
   schema: schemas/oce-fixer-result.schema.json
