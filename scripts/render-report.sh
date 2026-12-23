@@ -26,6 +26,7 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     echo "| Rounds | $(j .rounds) of $(j .max_rounds) |"
     echo "| Time | $(( $(j .seconds) / 60 )) min |"
     [ -z "$(j '.failed_step // empty')" ] || echo "| Last failed step | \`$(j .failed_step)\` |"
+    case "$(j '.failure_category // empty')" in permission|missing-resource|template|timeout|network|unknown) echo "| Failure category | \`$(j .failure_category)\` |" ;; esac
   else
     echo "## OCE install test: ERROR"
     echo
@@ -141,8 +142,7 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
     echo "### The fixer could not run"
     echo
     echo "Round $(jq -r .round "$F") failed, so the controller called the fixer to repair the script."
-    echo "The fixer did not get to look at the failure. **The test result above is about the install;"
-    echo "this section is about the test machinery.** Nothing in the script was changed."
+    echo "The fixer did not return a validated result. Nothing in the installer was changed."
     echo
     case $(jq -r .stage "$F") in
       gateway) echo "- What broke: the throwaway hyp0 fullsend gateway was not ready."
