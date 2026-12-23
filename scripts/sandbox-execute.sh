@@ -51,11 +51,14 @@ cleanup() {
   exit "$rc"
 }
 trap cleanup EXIT
-mkdir "$tmp/source"
-git -C "$ROOT" archive "$candidate" | tar -xf - -C "$tmp/source"
+mkdir "$tmp/oce-workspace" "$tmp/oce-input"
+git -C "$ROOT" archive "$candidate" | tar -xf - -C "$tmp/oce-workspace"
+# Directory uploads preserve the source basename. Stage only the three
+# approved inputs so their destination is exactly /tmp/oce-input.
+for f in gateway.json oidc.json callback-ca.pem; do cp "$OCE_INSTALL_INPUT/$f" "$tmp/oce-input/$f"; done
 # Reject any symlink, including ones hidden in the baseline checkout.
-[ -z "$(find "$tmp/source" -type l -print -quit)" ] || { echo 'source contains a symlink' >&2; exit 1; }
-installer_sha=$(shasum -a 256 "$tmp/source/install-oce.sh" | cut -d ' ' -f 1)
+[ -z "$(find "$tmp/oce-workspace" -type l -print -quit)" ] || { echo 'source contains a symlink' >&2; exit 1; }
+installer_sha=$(shasum -a 256 "$tmp/oce-workspace/install-oce.sh" | cut -d ' ' -f 1)
 image=quay.io/amarin/hypershell-oce@sha256:d860fd1d5818925db0c80f9d95156fd25c0e2bd2622b332dd36af155ee250121
 # A failed or interrupted create may have reached the server; attempt cleanup.
 created=yes
@@ -75,9 +78,9 @@ if ! openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox create --name 
   exit 1
 fi
 phase sandbox-upload-source
-openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox upload --no-git-ignore "$OCE_EXEC_NAME" "$tmp/source" /sandbox/oce-workspace >/dev/null
+openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox upload --no-git-ignore "$OCE_EXEC_NAME" "$tmp/oce-workspace" /sandbox >/dev/null
 phase sandbox-upload-input
-openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox upload --no-git-ignore "$OCE_EXEC_NAME" "$OCE_INSTALL_INPUT" /tmp/oce-input >/dev/null
+openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox upload --no-git-ignore "$OCE_EXEC_NAME" "$tmp/oce-input" /tmp >/dev/null
 args=()
 for key in OCE_TEST_API_URL OCE_PREFIX OCE_GATEWAY_IP OCE_CHANNEL OCE_COMMIT OCE_CONTROLLER_IMAGE OCE_RUNTIME_IMAGE OCE_INFERENCE_PROXY_HOST ENVOY_VERSION KEYCLOAK_URL KEYCLOAK_REALM; do
   value=${!key:-}
