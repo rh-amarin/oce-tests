@@ -102,7 +102,7 @@ provider_created=yes
 openshell -g "$gw" provider create --name oce-test-kube --type oce-test-kube --credential KUBE_TOKEN
 unset KUBE_TOKEN
 export OCE_INSTALL_INPUT="$WORK_DIR/input" OCE_INSTALL_OUTPUT="$WORK_DIR/agent-result.json"
-export OCE_EXEC_GATEWAY="$gw" OCE_EXEC_NAME="oce-attempt-${GITHUB_RUN_ID:-local}-${OCE_ATTEMPT:-1}"
+export OCE_EXEC_GATEWAY="$gw" OCE_EXEC_NAME="oce-a-${GITHUB_RUN_ID:-local}-${OCE_ATTEMPT:-1}"
 # This fixed command, not the Fullsend model, chooses the installer and verifies its hash.
 unset KEYCLOAK_ADMIN_CLIENT_ID KEYCLOAK_ADMIN_CLIENT_SECRET ENMAAS_API_KEY_FILE SA_FILE
 phase sandbox
