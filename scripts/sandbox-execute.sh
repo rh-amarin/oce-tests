@@ -113,6 +113,7 @@ if [ "$rc" != 0 ]; then
 fi
 step=$(sed -nE 's/^OCE installation: FAIL \(failed step: ([a-z0-9-]+)\)$/\1/p' "$tmp/output" | tail -n 1)
 case "$step" in ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;; *) step=unknown ;; esac
+category=$(sed -nE 's/^OCE_DIAGNOSTIC: (permission|missing-resource|template|timeout|network|unknown)$/\1/p' "$tmp/output" | tail -n 1)
 result=INCONCLUSIVE
 if [ "$rc" = 0 ]; then
   result=PASS
@@ -120,6 +121,6 @@ elif [ -n "$step" ] && [ "$step" != unknown ]; then
   # The fixed entrypoint emitted its final failure marker.
   result=FAIL
 fi
-jq -n --arg result "$result" --arg step "$step" --arg candidate "$candidate" --argjson rc "$rc" \
-  '{result:$result,exit_code:$rc,failed_step:$step,candidate_sha:$candidate}' > "$OCE_INSTALL_OUTPUT"
+jq -n --arg result "$result" --arg step "$step" --arg candidate "$candidate" --argjson rc "$rc" --arg category "$category" \
+  '{result:$result,exit_code:$rc,failed_step:$step,candidate_sha:$candidate,failure_category:$category}' > "$OCE_INSTALL_OUTPUT"
 [ "$result" = PASS ]

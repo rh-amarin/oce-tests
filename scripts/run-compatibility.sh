@@ -91,7 +91,9 @@ for round in 1 2 3; do
   git -C "$ROOT" show "$candidate:install-oce.sh" > "$dir/input/repo/install-oce.sh"
   git -C "$ROOT" show "$base:keycloak.sh" > "$dir/input/repo/keycloak.sh"
   cp -R "$ROOT/knowledge" "$dir/input/repo/knowledge"
-  printf 'Installer failed at the %s stage. No raw logs are provided.\n' "$step" > "$dir/input/log.txt"
+  category=$(jq -r '.failure_category // "unknown"' "$WORK_DIR/agent-result.json" 2>/dev/null || echo unknown)
+  case "$category" in permission|missing-resource|template|timeout|network|unknown) ;; *) category=unknown ;; esac
+  printf 'Installer failed at the %s stage. Failure category: %s. No raw logs are provided.\n' "$step" "$category" > "$dir/input/log.txt"
   jq -n --arg step "$step" --argjson round "$round" '{failed_step:$step,round:$round,max_rounds:3}' > "$dir/input/meta.json"
   cp "$ROOT/skills/oce-install-test/SKILL.md" "$dir/input/SKILL.md"
   if ! env -i PATH="$PATH" HOME="$HOME" GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
@@ -101,7 +103,16 @@ for round in 1 2 3; do
       CI_PROVIDER="${CI_PROVIDER:-}" FLEET_AUD="${FLEET_AUD:-}" BROKER_SERVICE_ACCOUNT="${BROKER_SERVICE_ACCOUNT:-}" \
       ANTHROPIC_VERTEX_PROJECT_ID="${ANTHROPIC_VERTEX_PROJECT_ID:-}" CLOUD_ML_REGION="${CLOUD_ML_REGION:-}" \
       bash "$ROOT/scripts/fixer-fullsend.sh" "$dir" > "$dir/fixer.log" 2>&1; then
-    reason='Fullsend fixer did not complete'; break
+    stage=$(jq -r '.stage // "unknown"' "$dir/out/error.json" 2>/dev/null || echo unknown)
+    case "$stage" in gateway|sandbox|result) ;; *) stage=unknown ;; esac
+    detail='Fullsend fixer did not complete'
+    if grep -Fq 'Preflight dependency check failed' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend preflight dependency check failed'
+    elif grep -Fq 'Failed to enable providers v2' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend could not enable gateway providers'
+    elif grep -Eiq 'unknown gateway|gateway.*not found' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend could not find its gateway'
+    elif grep -Eiq 'unauthenticated|unauthorized|permission denied|forbidden' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend gateway or model authorization failed'
+    elif grep -Eiq 'validation.*fail|schema.*invalid' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend output validation failed'; fi
+    jq -n --arg stage "$stage" --arg reason "$detail" --argjson round "$round" '{stage:$stage,reason:$reason,round:$round}' > "$WORK_DIR/fixer-error.json"
+    reason=$detail; break
   fi
   if ! jq -e '.cause == "script" and .fresh != true' "$dir/out/result.json" >/dev/null || [ ! -s "$dir/out/patch.diff" ]; then
     reason='Fullsend did not propose a script fix'; break
