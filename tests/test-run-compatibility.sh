@@ -39,7 +39,7 @@ if [ "${STUB_STOP_PHASE:-}" = identity ]; then
   exit 1
 fi
 if [ "$OCE_ATTEMPT" = 1 ]; then
-  jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"FAIL",failed_step:"render",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
+  jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"FAIL",failed_step:"render",failure_category:"permission",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
   : > "$WORK_DIR/owned-install"
   exit 1
 fi
@@ -56,6 +56,12 @@ EOS
 cat > "$repo/scripts/fixer-fullsend.sh" <<'EOS'
 #!/usr/bin/env bash
 set -e
+grep -q 'Failure category: permission' "$1/input/log.txt"
+if [ -e "$OCE_GW_DIR/fixer-fail" ]; then
+  printf 'Failed to enable providers v2: secret-token\n' > "$1/fullsend.out"
+  printf '{"stage":"sandbox","reason":"secret-token"}\n' > "$1/out/error.json"
+  exit 1
+fi
 printf '{"cause":"script","fresh":false}\n' > "$1/out/result.json"
 { printf '%s\n' '--- a/install-oce.sh' '+++ b/install-oce.sh' '@@ -1,2 +1,2 @@' ' #!/usr/bin/env bash' '-echo baseline' '+echo fixed'; } > "$1/out/patch.diff"
 EOS
@@ -76,4 +82,9 @@ jq -e '.oce.revision == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' "$WORK_DIR/v
 rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
 if STUB_STOP_PHASE=exec bash "$repo/scripts/run-compatibility.sh"; then echo 'incomplete exec was accepted' >&2; exit 1; fi
 jq -e '.result == "INCONCLUSIVE" and .reason == "test setup or verification stopped at sandbox-exec-entry" and .tested_sha == ""' "$WORK_DIR/state.json" >/dev/null
+rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"; touch "$OCE_GW_DIR/fixer-fail"
+if bash "$repo/scripts/run-compatibility.sh"; then echo 'failed fixer accepted' >&2; exit 1; fi
+jq -e '.result == "FAIL" and .reason == "Fullsend could not enable gateway providers"' "$WORK_DIR/state.json" >/dev/null
+jq -e '.stage == "sandbox" and .reason == "Fullsend could not enable gateway providers" and .round == 1' "$WORK_DIR/fixer-error.json" >/dev/null
+! grep -q 'secret-token' "$WORK_DIR/fixer-error.json" "$WORK_DIR/state.json"
 echo 'Compatibility retry checks passed.'

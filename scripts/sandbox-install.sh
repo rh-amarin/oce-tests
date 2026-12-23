@@ -50,5 +50,16 @@ if [ "$result" = FAIL ] && [ "$step" = agent ]; then
 fi
 jq -n --arg result "$result" --argjson rc "$rc" --arg step "$step" --argjson sec "$(($(date +%s)-started))" --argjson diag "$diag" \
   '{result:$result,exit_code:$rc,failed_step:$step,seconds:$sec} + (if $diag == null then {} else {agent_diagnostics:$diag} end)' > "$FULLSEND_OUTPUT_DIR/agent-result.json"
+# Share only a fixed failure category; raw installation logs remain private.
+if [ "$result" = FAIL ] && [ -n "$step" ] && [ "$step" != unknown ] && [ -f "$RUN_DIR/run/$step.log" ]; then
+  log="$RUN_DIR/run/$step.log"
+  if grep -Eiq 'forbidden|permission denied|unauthorized' "$log"; then category=permission
+  elif grep -Eiq 'no such file|not found|cannot stat' "$log"; then category=missing-resource
+  elif grep -Eiq 'jq: (error|compile error)|invalid json|parse error' "$log"; then category=template
+  elif grep -Eiq 'timed? out|deadline exceeded|timeout' "$log"; then category=timeout
+  elif grep -Eiq 'connection refused|connection reset|no such host|network is unreachable' "$log"; then category=network
+  else category=unknown; fi
+  printf 'OCE_DIAGNOSTIC: %s\n' "$category"
+fi
 printf 'OCE installation: %s%s\n' "$result" "${step:+ (failed step: $step)}"
 [ "$rc" -eq 0 ]
