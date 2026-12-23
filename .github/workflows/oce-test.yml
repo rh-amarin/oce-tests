@@ -143,7 +143,7 @@ jobs:
           chmod 700 "$WORK_DIR"
           base=$(git rev-parse HEAD)
           jq -n --arg issue "$ISSUE" --arg prefix "$OCE_TEST_PREFIX" --arg base "$base" \
-            '{result:"FAIL",reason:"run did not complete",issue:$issue,prefix:$prefix,base_sha:$base,candidate_sha:$base,tested_sha:"",rounds:0,max_rounds:3,seconds:0}' > "$WORK_DIR/state.json"
+            '{result:"INCONCLUSIVE",reason:"run did not complete",issue:$issue,prefix:$prefix,base_sha:$base,candidate_sha:$base,tested_sha:"",rounds:0,max_rounds:3,seconds:0}' > "$WORK_DIR/state.json"
 
       - name: Status comment (running, updated every minute)
         if: env.OCE_SILENT_TEST != 'true'
@@ -258,7 +258,13 @@ jobs:
           done
           python3 -I scripts/redact.py < "$OCE_TEST_GW_DIR/up.log" | tail -n 30
           if [ ! -e "$OCE_TEST_GW_DIR/ready" ]; then
-            echo "::error::the external gateway on hyp0 is not ready: $(cat "$OCE_TEST_GW_DIR/failed" 2>/dev/null || echo 'timed out')"
+            reason='external gateway was not ready'
+            if grep -q 'CI token broker refused (403)' "$OCE_TEST_GW_DIR/failed" 2>/dev/null; then
+              reason='HyperShell CI identity was rejected by the broker'
+            fi
+            jq --arg reason "$reason" '.result="INCONCLUSIVE" | .reason=$reason' "$WORK_DIR/state.json" > "$WORK_DIR/state.tmp"
+            mv "$WORK_DIR/state.tmp" "$WORK_DIR/state.json"
+            echo "::error::$reason"
             exit 1
           fi
           [ -s "$SECRETS_DIR/sa.json" ] || { echo "::error::no service-account bundle for the external gateway"; exit 1; }

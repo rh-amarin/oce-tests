@@ -28,12 +28,14 @@ if [ -n "${OCE_COMMIT:-}" ]; then
   [[ "$OCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] && [[ "$OCE_COMMIT" == "$requested"* ]] || { echo 'OCE commit did not resolve' >&2; exit 1; }
   export OCE_COMMIT
 fi
-result=FAIL
+result=INCONCLUSIVE
 reason='test did not complete'
+step=''
 for round in 1 2 3; do
   if ! python3 -I "$ROOT/scripts/gate.py" --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null; then
-    reason='issue authorization was removed or cannot be verified'; break
+    result=INCONCLUSIVE; reason='issue authorization was removed or cannot be verified'; break
   fi
+  result=INCONCLUSIVE
   export OCE_CANDIDATE_SHA=$candidate OCE_ATTEMPT=$round
   if ! OCE_INFERENCE_PROXY_HOST=$(python3 -I "$ROOT/scripts/oce_relay.py" start "$WORK_DIR" "${GITHUB_RUN_ID:-local}-$round" "$upstream_key"); then
     reason='inference relay setup failed'; break
@@ -58,7 +60,11 @@ for round in 1 2 3; do
   if [ "$rc" = 0 ] && jq -e --arg sha "$candidate" '.result == "PASS" and .exit_code == 0 and .candidate_sha == $sha' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
     result=PASS; reason="installation and agent challenge passed in attempt $round"; break
   fi
-  reason='test failed or could not be verified'
+  if jq -e --arg sha "$candidate" '.result == "FAIL" and .candidate_sha == $sha' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
+    result=FAIL; reason='installer failed'
+  else
+    reason='test outcome could not be verified'
+  fi
   # Preserve the resolved pair across repair attempts even if latest moves.
   if [ -s "$WORK_DIR/run-dir/versions.json" ]; then
     OCE_CONTROLLER_IMAGE=$(jq -er '.oce.controller | select(test("@sha256:[0-9a-f]{64}$"))' "$WORK_DIR/run-dir/versions.json")
@@ -68,12 +74,12 @@ for round in 1 2 3; do
   # Remove only the installation this attempt created. An uncertain cleanup
   # prevents a retry and preserves the candidate for the issue report.
   if ! bash "$ROOT/scripts/run-oce-test.sh" cleanup >/dev/null 2>&1 || ! jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null; then
-    reason='test cleanup is uncertain'; break
+    result=INCONCLUSIVE; reason='test cleanup is uncertain'; break
   fi
   rm -f "$WORK_DIR/owned-install"
-  [ "$round" -lt 3 ] && [ -n "$step" ] && [ "$step" != unknown ] || break
+  [ "$result" = FAIL ] && [ "$round" -lt 3 ] && [ -n "$step" ] && [ "$step" != unknown ] || break
   if ! python3 -I "$ROOT/scripts/gate.py" --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null; then
-    reason='issue authorization was removed or cannot be verified'; break
+    result=INCONCLUSIVE; reason='issue authorization was removed or cannot be verified'; break
   fi
   dir="$WORK_DIR/fix/round-$round"
   mkdir -p "$dir/input/repo" "$dir/out"
@@ -118,6 +124,6 @@ for round in 1 2 3; do
   rm -rf "$WORK_DIR/run-dir"
 done
 jq -n --arg result "$result" --arg reason "$reason" --arg issue "$ISSUE" --arg prefix "${OCE_TEST_PREFIX:-fs$ISSUE}" \
-  --arg base "$base" --arg candidate "$candidate" --arg tested "$tested_sha" --argjson rounds "$round" --argjson seconds "$(($(date +%s)-started))" \
-  '{result:$result,reason:$reason,issue:$issue,prefix:$prefix,base_sha:$base,candidate_sha:$candidate,tested_sha:$tested,rounds:$rounds,max_rounds:3,seconds:$seconds}' > "$WORK_DIR/state.json"
+  --arg base "$base" --arg candidate "$candidate" --arg tested "$tested_sha" --arg failed "$step" --argjson rounds "$round" --argjson seconds "$(($(date +%s)-started))" \
+  '{result:$result,reason:$reason,issue:$issue,prefix:$prefix,base_sha:$base,candidate_sha:$candidate,tested_sha:$tested,failed_step:$failed,rounds:$rounds,max_rounds:3,seconds:$seconds}' > "$WORK_DIR/state.json"
 [ "$result" = PASS ]

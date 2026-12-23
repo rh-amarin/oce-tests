@@ -12,15 +12,15 @@ W=${1:?usage: open-learning-pr.sh WORK_DIR}
 base=$(jq -er '.base_sha | select(test("^[0-9a-f]{40}$"))' "$W/state.json")
 candidate=$(jq -er '.candidate_sha | select(test("^[0-9a-f]{40}$"))' "$W/state.json")
 tested=$(jq -r '.tested_sha // ""' "$W/state.json")
-result=$(jq -er '.result | select(. == "PASS" or . == "FAIL")' "$W/state.json")
+result=$(jq -er '.result | select(. == "PASS" or . == "FAIL" or . == "INCONCLUSIVE")' "$W/state.json")
 [ "$(git -C "$ROOT" rev-parse HEAD)" = "$base" ] || { echo 'protected baseline changed' >&2; exit 1; }
 git -C "$ROOT" merge-base --is-ancestor "$base" "$candidate"
 if [ "$candidate" != "$base" ]; then
   [ "$(git -C "$ROOT" diff --no-renames --name-only "$base" "$candidate")" = install-oce.sh ] || { echo 'invalid candidate' >&2; exit 1; }
 fi
 if [ "$result" = PASS ] && { [ "$tested" != "$candidate" ] || ! jq -e '.gone == true' "$W/cleanup.json" >/dev/null 2>&1; }; then
-  result=FAIL
-  jq '.result = "FAIL" | .reason = "test verification or cleanup was uncertain"' "$W/state.json" > "$W/state.tmp"
+  result=INCONCLUSIVE
+  jq '.result = "INCONCLUSIVE" | .reason = "test verification or cleanup was uncertain"' "$W/state.json" > "$W/state.tmp"
   mv "$W/state.tmp" "$W/state.json"
 fi
 if [ "$result" = PASS ]; then parent=$candidate; else parent=$base; fi
@@ -43,7 +43,7 @@ pr_url=''
 if [ -n "$existing" ]; then
   [[ "$existing" =~ ^[0-9a-f]{40}$ ]] || exit 1
   pr_url=$(gh pr list --repo "$REPOSITORY" --head "$branch" --state open --json url,author,baseRefName \
-    --jq '.[] | select(.author.login == "rh-amarin-oce-agent[bot]" and .baseRefName == "'"$base_branch"'") | .url')
+    --jq '.[] | select(.author.is_bot == true and .author.login == "app/rh-amarin-oce-agent" and .baseRefName == "'"$base_branch"'") | .url')
   [ -n "$pr_url" ] && [ "$(printf '%s\n' "$pr_url" | wc -l | tr -d ' ')" = 1 ] || { echo 'existing branch is not the expected bot PR' >&2; exit 1; }
   git -C "$ROOT" fetch -q --no-tags "$remote" "$existing"
   [ "$(git -C "$ROOT" show -s --format=%ae "$existing")" = '370275005+rh-amarin-oce-agent[bot]@users.noreply.github.com' ] || { echo 'existing PR has human changes; refusing to replace them' >&2; exit 1; }

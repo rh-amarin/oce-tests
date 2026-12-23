@@ -27,7 +27,7 @@ printf 'upstream-key' > "$tmp/upstream"
 cat > "$repo/scripts/install-fullsend.sh" <<'EOS'
 #!/usr/bin/env bash
 if [ "$OCE_ATTEMPT" = 1 ]; then
-  jq -n '{result:"FAIL",failed_step:"render"}' > "$WORK_DIR/agent-result.json"
+  jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"FAIL",failed_step:"render",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
   : > "$WORK_DIR/owned-install"
   exit 1
 fi
