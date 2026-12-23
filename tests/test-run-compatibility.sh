@@ -5,7 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 repo=$tmp/repo
 mkdir -p "$repo/scripts" "$repo/skills/oce-install-test" "$repo/knowledge" "$tmp/work" "$tmp/gateway"
-cp "$ROOT/scripts/run-compatibility.sh" "$ROOT/scripts/redact.py" "$repo/scripts/"
+cp "$ROOT/scripts/run-compatibility.sh" "$ROOT/scripts/redact.py" "$ROOT/scripts/agent-diagnostics.py" "$repo/scripts/"
 printf '#!/usr/bin/env bash\necho baseline\n' > "$repo/install-oce.sh"
 printf '#!/usr/bin/env bash\n' > "$repo/keycloak.sh"
 chmod +x "$repo/install-oce.sh"
@@ -26,6 +26,15 @@ EOS
 printf 'upstream-key' > "$tmp/upstream"
 cat > "$repo/scripts/install-fullsend.sh" <<'EOS'
 #!/usr/bin/env bash
+if [ "${STUB_STOP_PHASE:-}" = agent ]; then
+  printf 'agent\n' > "$WORK_DIR/install-phase"
+  mkdir -p "$WORK_DIR/run-dir"
+  printf 'provision_status\n' > "$WORK_DIR/run-dir/agent-diagnostic-phase"
+  printf '{"data":{"status":"failed","error":{"code":"AGENT_GATEWAY_UNAVAILABLE","message":"secret-token"}}}\n' > "$WORK_DIR/run-dir/agent-provision-status.json"
+  jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"PASS",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
+  : > "$WORK_DIR/owned-install"
+  exit 1
+fi
 if [ "${STUB_STOP_PHASE:-}" = exec ]; then
   printf 'sandbox-exec-entry\n' > "$WORK_DIR/install-phase"
   jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"INCONCLUSIVE",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
@@ -91,4 +100,8 @@ bash "$ROOT/scripts/render-report.sh" "$WORK_DIR" https://example.invalid/run ""
 grep -q 'Failure category.*permission' "$tmp/report"
 grep -q 'fixer did not return a validated result' "$tmp/report"
 ! grep -q 'secret-token' "$tmp/report"
+rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
+if STUB_STOP_PHASE=agent bash "$repo/scripts/run-compatibility.sh"; then echo 'failed agent accepted' >&2; exit 1; fi
+jq -e '.result == "INCONCLUSIVE" and .failed_step == "agent" and .agent_diagnostics.phase == "provision_status" and .agent_diagnostics.provision_code == "AGENT_GATEWAY_UNAVAILABLE"' "$WORK_DIR/state.json" >/dev/null
+! grep -q 'secret-token' "$WORK_DIR/state.json"
 echo 'Compatibility retry checks passed.'
