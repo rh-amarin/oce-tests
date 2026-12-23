@@ -62,6 +62,13 @@ phase sandbox-create
 if ! openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox create --name "$OCE_EXEC_NAME" --from "$image" \
   --policy "$ROOT/.fullsend/policies/oce-install.yaml" --provider oce-test-kube --no-auto-providers \
   --no-tty --detach -- /bin/sleep 3600 >"$tmp/create.log" 2>&1; then
+  # Opt-in validation diagnostics: only encrypted output may leave this runner.
+  if [ -n "${OCE_DIAGNOSTIC_CERT:-}" ] && [ -n "${WORK_DIR:-}" ]; then
+    if printf '%s' "$OCE_DIAGNOSTIC_CERT" | base64 -d > "$tmp/diagnostic-cert.pem" 2>/dev/null &&
+       openssl cms -encrypt -binary -aes256 -in "$tmp/create.log" -out "$tmp/create-error.p7m" -outform DER "$tmp/diagnostic-cert.pem" 2>/dev/null; then
+      mv "$tmp/create-error.p7m" "$WORK_DIR/create-error.p7m"
+    fi
+  fi
   # Only fixed categories leave this private file; never expose raw CLI output.
   if grep -Eiq 'unexpected argument|unknown (flag|option)|unrecognized (argument|option)' "$tmp/create.log"; then phase sandbox-create-cli
   elif grep -Eiq 'permission denied|unauthorized|forbidden|unauthenticated' "$tmp/create.log"; then phase sandbox-create-auth
