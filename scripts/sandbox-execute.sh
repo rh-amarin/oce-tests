@@ -19,7 +19,8 @@ if [ "$candidate" != "$base" ]; then
   new=$(git -C "$ROOT" ls-tree "$candidate" -- install-oce.sh | cut -d ' ' -f 1)
   [ "$old" = "$new" ] && [ "$new" = 100755 ] || { echo 'candidate changed installer file mode' >&2; exit 1; }
 fi
-case "$OCE_EXEC_NAME" in oce-attempt-[a-z0-9-]*) ;; *) echo 'invalid sandbox name' >&2; exit 1;; esac
+case "$OCE_EXEC_NAME" in oce-a-[a-z0-9-]*) ;; *) echo 'invalid sandbox name' >&2; exit 1;; esac
+[ "${#OCE_EXEC_NAME}" -le 25 ] || { echo 'sandbox name exceeds OpenShell limit' >&2; exit 1; }
 case "$OCE_PREFIX" in fs[0-9]*) ;; *) echo 'invalid install prefix' >&2; exit 1;; esac
 for f in gateway.json oidc.json callback-ca.pem; do
   [ -f "$OCE_INSTALL_INPUT/$f" ] && [ ! -L "$OCE_INSTALL_INPUT/$f" ] || { echo 'missing sandbox input' >&2; exit 1; }
@@ -62,13 +63,6 @@ phase sandbox-create
 if ! openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox create --name "$OCE_EXEC_NAME" --from "$image" \
   --policy "$ROOT/.fullsend/policies/oce-install.yaml" --provider oce-test-kube --no-auto-providers \
   --no-tty --detach -- /bin/sleep 3600 >"$tmp/create.log" 2>&1; then
-  # Opt-in validation diagnostics: only encrypted output may leave this runner.
-  if [ -n "${OCE_DIAGNOSTIC_CERT:-}" ] && [ -n "${WORK_DIR:-}" ]; then
-    if printf '%s' "$OCE_DIAGNOSTIC_CERT" | base64 -d > "$tmp/diagnostic-cert.pem" 2>/dev/null &&
-       openssl cms -encrypt -binary -aes256 -in "$tmp/create.log" -out "$tmp/create-error.p7m" -outform DER "$tmp/diagnostic-cert.pem" 2>/dev/null; then
-      mv "$tmp/create-error.p7m" "$WORK_DIR/create-error.p7m"
-    fi
-  fi
   # Only fixed categories leave this private file; never expose raw CLI output.
   if grep -Eiq 'unexpected argument|unknown (flag|option)|unrecognized (argument|option)' "$tmp/create.log"; then phase sandbox-create-cli
   elif grep -Eiq 'permission denied|unauthorized|forbidden|unauthenticated' "$tmp/create.log"; then phase sandbox-create-auth

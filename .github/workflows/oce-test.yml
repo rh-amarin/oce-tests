@@ -291,7 +291,6 @@ jobs:
           KEYCLOAK_ADMIN_CLIENT_ID: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_ID }}
           KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
           GH_TOKEN: ${{ github.token }}
-          OCE_DIAGNOSTIC_CERT: ${{ inputs.validation_mode && vars.OCE_DIAGNOSTIC_CERT || '' }}
         run: |
           set -uo pipefail
           export PATH="$HOME/.local/bin:$PATH"
@@ -302,15 +301,6 @@ jobs:
           result=$(jq -r '.result // "FAIL"' "$WORK_DIR/state.json" 2>/dev/null || echo FAIL)
           echo "result=$result" >> "$GITHUB_OUTPUT"
           [ "$rc" = 0 ] && [ "$result" = PASS ]
-
-      - name: Upload encrypted validation diagnostic
-        if: always() && inputs.validation_mode == true && vars.OCE_DIAGNOSTIC_CERT != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: oce-encrypted-diagnostic-${{ github.run_id }}
-          path: ${{ env.WORK_DIR }}/create-error.p7m
-          if-no-files-found: ignore
-          retention-days: 1
 
       - name: Delete the install
         if: always()
