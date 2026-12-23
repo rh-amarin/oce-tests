@@ -78,4 +78,16 @@ printf '{"items":[{"status":{"addresses":[]}}]}\n' > "$D/nodes.json"
 if python3 -I "$ROOT/scripts/cluster-exclusions.py" "$D/network.json" "$D/nodes.json" > /dev/null 2>&1; then
   echo 'incomplete cluster inventory accepted' >&2; exit 1
 fi
+# OCE releases use either a singular method or the newer methods array.
+eval "$(sed -n '/^model_template_request() {/,/^}/p' "$ROOT/install-oce.sh")"
+printf 'const StaticKeyDestinationsSchema = {};\n' > "$D/contract"
+model_template_request "$D/contract" test-ns model.example.invalid > "$D/template.json"
+jq -e 'all(.destinations[]; .method == "POST" and (has("methods")|not))' "$D/template.json" >/dev/null
+printf 'const ExplicitDestinationsSchema = {};\n' > "$D/contract"
+model_template_request "$D/contract" test-ns model.example.invalid > "$D/template.json"
+jq -e 'all(.destinations[]; .methods == ["POST"] and (has("method")|not))' "$D/template.json" >/dev/null
+printf 'unknown contract\n' > "$D/contract"
+if model_template_request "$D/contract" test-ns model.example.invalid > /dev/null 2>&1; then
+  echo 'unknown connection template contract accepted' >&2; exit 1
+fi
 echo 'sandbox credential, endpoint and cleanup checks passed'
