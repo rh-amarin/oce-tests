@@ -54,6 +54,9 @@ for fixture in 'OCE_SANDBOX: missing-KUBE_TOKEN|credential' 'OCE_SANDBOX: missin
   jq -e '.result == "INCONCLUSIVE"' "$OCE_INSTALL_OUTPUT" >/dev/null
   ! grep -q 'secret-token' "$tmp/out" "$WORK_DIR/install-phase"
 done
+export EXEC_FAILURE='OCE_SANDBOX: entered\nOCE_SANDBOX: verified\nOCE_SANDBOX: ready\nOCE_DIAGNOSTIC: permission\nOCE installation: FAIL (failed step: render)'
+if bash "$repo/scripts/sandbox-execute.sh" > "$tmp/out" 2>&1; then echo 'failed installer accepted' >&2; exit 1; fi
+jq -e '.result == "FAIL" and .failed_step == "render" and .failure_category == "permission"' "$OCE_INSTALL_OUTPUT" >/dev/null
 unset EXEC_FAILURE WORK_DIR
 # Changes outside the installer must not reach a sandbox.
 printf 'changed\n' >> "$repo/scripts/sandbox-install.sh"
