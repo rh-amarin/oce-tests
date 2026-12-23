@@ -43,7 +43,7 @@ pr_url=''
 if [ -n "$existing" ]; then
   [[ "$existing" =~ ^[0-9a-f]{40}$ ]] || exit 1
   pr_url=$(gh pr list --repo "$REPOSITORY" --head "$branch" --state open --json url,author,baseRefName \
-    --jq '.[] | select(.author.login == "rh-amarin-oce-agent[bot]" and .baseRefName == "'"$base_branch"'") | .url')
+    --jq '.[] | select(.author.is_bot == true and .author.login == "app/rh-amarin-oce-agent" and .baseRefName == "'"$base_branch"'") | .url')
   [ -n "$pr_url" ] && [ "$(printf '%s\n' "$pr_url" | wc -l | tr -d ' ')" = 1 ] || { echo 'existing branch is not the expected bot PR' >&2; exit 1; }
   git -C "$ROOT" fetch -q --no-tags "$remote" "$existing"
   [ "$(git -C "$ROOT" show -s --format=%ae "$existing")" = '370275005+rh-amarin-oce-agent[bot]@users.noreply.github.com' ] || { echo 'existing PR has human changes; refusing to replace them' >&2; exit 1; }

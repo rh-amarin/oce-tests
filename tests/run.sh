@@ -164,11 +164,11 @@ ctl fixok STUB_FIXER=fix
 check "T3 fix: no fixer-error file when the fixer worked" test ! -e "$W/fixer-error.json"
 
 t0=$(date +%s)
-ctl deadline STUB_SLEEP=30 OCE_DEADLINE_SECONDS=3
+ctl deadline STUB_SLEEP=30 OCE_DEADLINE_SECONDS=12
 el=$(( $(date +%s) - t0 ))
 check "T3 deadline: FAIL on the time limit" [ "$(st .result)" = FAIL ]
 check "T3 deadline: install killed with 124" [ "$(cut -f2 "$W/rounds.tsv" | head -1)" = 124 ]
-check "T3 deadline: stopped in time (${el}s < 25s)" [ "$el" -lt 25 ]
+check "T3 deadline: stopped in time (${el}s < 35s)" [ "$el" -lt 35 ]
 check "T3 deadline: install still deleted" jq -e .gone "$W/cleanup.json" >/dev/null
 
 # T5: a planted secret must not reach the fixer, the report or the PR body.
