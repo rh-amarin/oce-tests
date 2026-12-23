@@ -49,6 +49,12 @@ if [ "${STUB_STOP_PHASE:-}" = agent ] || [ "${STUB_STOP_PHASE:-}" = agent-unknow
   : > "$WORK_DIR/owned-install"
   exit 1
 fi
+if [ "${STUB_STOP_PHASE:-}" = envoy ]; then
+  printf 'sandbox-envoy-ready\n' > "$WORK_DIR/install-phase"
+  jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"PASS",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
+  : > "$WORK_DIR/owned-install"
+  exit 1
+fi
 if [ "${STUB_STOP_PHASE:-}" = exec ]; then
   printf 'sandbox-exec-entry\n' > "$WORK_DIR/install-phase"
   jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"INCONCLUSIVE",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
@@ -108,6 +114,9 @@ jq -e '.oce.revision == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' "$WORK_DIR/v
 rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
 if STUB_STOP_PHASE=exec bash "$repo/scripts/run-compatibility.sh"; then echo 'incomplete exec was accepted' >&2; exit 1; fi
 jq -e '.result == "INCONCLUSIVE" and .reason == "test setup or verification stopped at sandbox-exec-entry" and .tested_sha == ""' "$WORK_DIR/state.json" >/dev/null
+rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
+if STUB_STOP_PHASE=envoy bash "$repo/scripts/run-compatibility.sh"; then echo 'unverified envoy accepted' >&2; exit 1; fi
+jq -e '.result == "INCONCLUSIVE" and .reason == "test setup or verification stopped at sandbox-envoy-ready"' "$WORK_DIR/state.json" >/dev/null
 rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"; touch "$OCE_GW_DIR/fixer-fail"
 if bash "$repo/scripts/run-compatibility.sh"; then echo 'failed fixer accepted' >&2; exit 1; fi
 jq -e '.result == "FAIL" and .failure_category == "permission" and .reason == "Fullsend could not enable gateway providers"' "$WORK_DIR/state.json" >/dev/null

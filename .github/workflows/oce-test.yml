@@ -39,6 +39,7 @@ jobs:
       contents: read
       actions: read # count the runs ahead of this one for the status comment
       issues: write # the status comment (scripts/status-comment.sh)
+      pull-requests: read # refuse a second result PR for a completed issue
     outputs:
       issue: ${{ steps.gate.outputs.issue }}
       authorized: ${{ steps.gate.outputs.authorized }}

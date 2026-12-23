@@ -31,6 +31,13 @@ t1 missing-label 3 '{"state":"open","labels":[]}' "$human" "$write"
 t1 pull-request 3 '{"state":"open","pull_request":{},"labels":[{"name":"agent/oce-test"}]}' "$human" "$write"
 t1 latest-grant-wins 3 "$open" '[{"id":1,"event":"labeled","label":{"name":"agent/oce-test"},"actor":{"login":"alice","type":"User"}},{"id":2,"event":"labeled","label":{"name":"agent/oce-test"},"actor":{"login":"mallory","type":"User"}}]' "$write"
 
+# A merged result PR is final for this issue; a new test needs a new issue.
+printf '[{"merged_at":"2026-01-01T00:00:00Z"}]\n' > "$TMP/t1-valid/pulls.json"
+rc=0
+python3 -I "$ROOT/scripts/gate.py" --issue-json "$TMP/t1-valid/i.json" --events-json "$TMP/t1-valid/e.json" --permission-json "$TMP/t1-valid/p.json" --pulls-json "$TMP/t1-valid/pulls.json" > "$TMP/t1-valid/merged.out" || rc=$?
+check "T1 gate: merged result refuses another run" [ "$rc" = 3 ]
+check "T1 gate: directs user to a new issue" grep -q 'open a new issue' "$TMP/t1-valid/merged.out"
+
 # ---------------------------------------------------------------- T2 issue form
 t2() { # t2 NAME EXPECTED_RC BODY [EXPECTED_LINE]
   printf '%s\n' "$3" > "$TMP/body"
