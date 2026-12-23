@@ -66,7 +66,7 @@ for round in 1 2 3; do
     reason='test outcome could not be verified'
     phase=$(cat "$WORK_DIR/install-phase" 2>/dev/null || true)
     case "$phase" in
-      preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|sandbox|sandbox-source|sandbox-create|sandbox-upload-source|sandbox-upload-input|sandbox-exec|agent|verify)
+      preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|sandbox|sandbox-source|sandbox-create|sandbox-create-cli|sandbox-create-auth|sandbox-create-image|sandbox-create-policy|sandbox-create-timeout|sandbox-create-conflict|sandbox-create-provider|sandbox-create-unknown|sandbox-upload-source|sandbox-upload-input|sandbox-exec|agent|verify)
         reason="test setup or verification stopped at $phase" ;;
     esac
   fi
