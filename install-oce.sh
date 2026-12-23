@@ -445,7 +445,18 @@ stage_render() {
   local excluded_cidrs=${OCE_EXCLUDED_CIDRS:-}
   if grep -Fq '$excludedCidrs' "$assets/installation.jq"; then
     [ -n "$excluded_cidrs" ] || die "set OCE_EXCLUDED_CIDRS to the complete pod, service and node CIDR inventory"
-    printf '%s' "$excluded_cidrs" | jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' >/dev/null || die "invalid OCE_EXCLUDED_CIDRS"
+    printf '%s' "$excluded_cidrs" | python3 -I -c '
+import ipaddress, json, sys
+try:
+    values = json.load(sys.stdin)
+    if not isinstance(values, list) or not values or len(values) > 1024:
+        raise ValueError()
+    networks = [ipaddress.ip_network(value, strict=True) for value in values]
+    if any(network.prefixlen == 0 for network in networks):
+        raise ValueError()
+except (ValueError, TypeError):
+    sys.exit(1)
+' || die "invalid OCE_EXCLUDED_CIDRS"
   else excluded_cidrs=${excluded_cidrs:-'[]'}; fi
   jq -n --arg cluster "$CLUSTER_NAME" --arg runtime "$runtime" --arg storageClass "$STORAGE_CLASS" \
     --arg openshellIP "$os_ip_placeholder" --argjson proxyCidrs '["127.0.0.1/32"]' --argjson excludedCidrs "$excluded_cidrs" \
