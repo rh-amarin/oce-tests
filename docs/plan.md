@@ -203,7 +203,7 @@ Step 7 came from the kind recipe, where OCE and the gateway share one cluster. I
 - Real traffic with the split topology:
   1. OCE API and worker -> hyp1 gateway: public gRPC on 443 (works today).
   2. Per-Agent OCE gateway pod (on `oce-test`) -> hyp1 gateway: public 443. Needs an egress rule on `oce-test`.
-  3. Sandbox on hyp1 -> OCE callback: public 443 to the callback Route. The sandbox's own egress is OpenShell's sandbox policy (OCE writes it), not a Kubernetes policy. Source address is hyp1's NAT address `150.239.82.47` (public gateway `hypc-ibm-01-pgw`); it goes into `gatewayRouting.private.remoteNodeCidrs`.
+  3. Sandbox on hyp1 -> OCE callback: public 443 to the callback Route. The sandbox's own egress is OpenShell's sandbox policy (OCE writes it), not a Kubernetes policy. Source address is hyp1's NAT address `[redacted network address]` (public gateway `hypc-ibm-01-pgw`); it goes into `gatewayRouting.private.remoteNodeCidrs`.
   4. OCE -> agent through the gateway: public 443 to `<sandbox>--<svc>.gw-<ns>...`.
 - Next: callback Route on the IBM ingress domain (setup step 5; no DNS request needed), `remoteNodeCidrs`, our own local policy set, then the Agent.
 

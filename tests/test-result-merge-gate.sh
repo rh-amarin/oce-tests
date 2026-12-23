@@ -35,18 +35,35 @@ case "$*" in
   *'branches/main/protection'*) [ "$GH_TOKEN" = protection ] && printf '{"enforce_admins":{"enabled":%s},"required_status_checks":{"strict":%s,"checks":[{"context":"checks","app_id":%s}]}}\n' "${PROTECTION_ENABLED:-true}" "${STRICT_ENABLED:-true}" "${CHECK_APP:-15368}" ;;
   *'branches/main --jq'*) printf '%s\n' "${REMOTE_BASE:-$BASE}" ;;
   *'pulls/42'*) if [ -e "$CHANGED_HEAD" ]; then REMOTE_HEAD=0000000000000000000000000000000000000000; fi; jq -n --arg repo "$REPOSITORY" --arg head "${REMOTE_HEAD:-$HEAD_SHA}" --arg base "$BASE" '{state:"open",user:{login:"rh-amarin-oce-agent[bot]"},head:{repo:{full_name:$repo},ref:"oce-agent/issue-7",sha:$head},base:{ref:"main",sha:$base}}' ;;
+  *'/check-runs?per_page=100'*)
+    [ "$GH_TOKEN" = reader ] || exit 1
+    count=0; [ ! -s "$CHECK_COUNT" ] || count=$(cat "$CHECK_COUNT")
+    count=$((count+1)); printf '%s' "$count" > "$CHECK_COUNT"
+    if [ "$count" -le "${CHECK_DELAY:-0}" ]; then printf '{"check_runs":[]}\n'
+    else printf '{"check_runs":[{"name":"checks","app":{"id":15368}}]}\n'; fi ;;
   *'pr checks'*) [ "${CHANGE_AFTER_CHECK:-no}" != yes ] || touch "$CHANGED_HEAD"; [ "${FAIL_CHECK:-no}" != yes ] ;;
   *'pr ready'*|*'pr merge'*) : ;;
   *) exit 1 ;;
 esac
 EOS
 chmod +x "$D/bin/gh"
-export PATH="$D/bin:$PATH" CALLS="$D/calls" BASE="$base" HEAD_SHA="$head" CHANGED_HEAD="$D/changed-head"
+export PATH="$D/bin:$PATH" CALLS="$D/calls" BASE="$base" HEAD_SHA="$head" CHANGED_HEAD="$D/changed-head" CHECK_COUNT="$D/check-count"
 export GH_TOKEN=reporter GH_READ_TOKEN=reader GH_PROTECTION_TOKEN=protection REPOSITORY=example/test ISSUE=7 GITHUB_RUN_ID=99 GITHUB_SHA="$base" GITHUB_REF=refs/heads/main
 export GITHUB_WORKFLOW_REF=example/test/.github/workflows/oce-test.yml@refs/heads/main OCE_GW_DIR="$D/gw" OCE_TEST_GW_DIR="$D/test-gw"
 PR=https://github.com/example/test/pull/42
 bash "$repo/scripts/merge-passing-result.sh" "$D/work" "$PR" >/dev/null
 grep -q 'pr merge .*--match-head-commit' "$CALLS"
+# A required check can appear after the result PR is pushed.
+printf '#!/usr/bin/env bash\nexit 0\n' > "$D/bin/sleep"; chmod +x "$D/bin/sleep"
+rm -f "$CHECK_COUNT"; : > "$CALLS"
+CHECK_DELAY=2 bash "$repo/scripts/merge-passing-result.sh" "$D/work" "$PR" >/dev/null
+[ "$(cat "$CHECK_COUNT")" = 3 ]
+grep -q 'pr merge .*--match-head-commit' "$CALLS"
+rm -f "$CHECK_COUNT"; : > "$CALLS"
+if CHECK_DELAY=100 bash "$repo/scripts/merge-passing-result.sh" "$D/work" "$PR" >/dev/null 2> "$D/missing-check.err"; then echo 'missing required check accepted' >&2; exit 1; fi
+grep -q 'merge gate stopped at required-check-not-started' "$D/missing-check.err"
+! grep -q 'pr merge ' "$CALLS"
+rm -f "$CHECK_COUNT" "$D/bin/sleep"
 for scenario in protection strict app head base checks race authorization; do
   : > "$CALLS"
   case "$scenario" in

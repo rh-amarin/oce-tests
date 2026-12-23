@@ -1,16 +1,15 @@
 # OCE installation in Fullsend
 
-The trusted runner creates two disposable hyp0 gateways, provisions the OCE
-Keycloak client and seeds the Kubernetes Secrets. It gives the fullsend gateway
-a narrow Kubernetes bearer credential as an OpenShell provider (see "The
-sandbox's Kubernetes identity"). The Fullsend agent receives a placeholder, a
-non-secret external gateway descriptor and public OIDC settings. The agent runs
-`install-oce.sh` in the sandbox. Its API helper calls and database
-initialization use short-lived Kubernetes Jobs. The sandbox fetches the public
-OCE source at the revision in the image label. It installs the chart with
-`helm install` (release store: ConfigMaps) instead of `occ installation
-install`, because `occ` insists on reading Secrets. The runner deletes the
-installation and gateways independently of the agent.
+The trusted runner reuses the configured `oce-tests` Fullsend gateway, creates a
+separate OpenShell gateway for the OCE test, provisions the OCE Keycloak client,
+and seeds the Kubernetes Secrets. A fixed command runs `install-oce.sh` in a
+disposable sandbox on the test gateway. The sandbox receives a token placeholder,
+a non-secret gateway descriptor, public OIDC settings, and approved network
+exclusions. It does not receive the runner's credentials. The installer uses
+short-lived Kubernetes Jobs for API helpers and database initialization, and
+Helm's ConfigMap release store instead of reading Secrets. The runner deletes
+the test installation and requests deletion of the test gateway; the shared
+Fullsend gateway and cluster remain.
 
 Helper Jobs create their egress policy before their input Secret, so the Pod
 cannot start before the policy exists. Read-only API calls retry a failed helper
@@ -20,7 +19,7 @@ private Job output.
 
 ## The sandbox's Kubernetes identity
 
-The agent can not read the seeded Secrets (`occ-openshell-oidc`,
+The installer cannot read the seeded Secrets (`occ-openshell-oidc`,
 `oce-enmaas-seed`, `occ-oidc-login`, `occ-private-listener-tls`). Three layers
 enforce that:
 
@@ -58,25 +57,22 @@ After the sandbox finishes, the runner (admin token) runs `post-sandbox`,
 `model-source` and `agent`. The EnMaaS key is only used there, so the sandbox
 never needs `oce-enmaas-seed`.
 
-The fullsend gateway is placed on hyp0-spoke2, which has outbound IBM VPC rules
-for the oce-test API port. The external gateway uses the regular non-Kata placement.
-The external gateway must accept OCE's sandbox pod labels and provide its workspace.
-The protected Fullsend workflow created the workspace and completed the agent turn,
-agent routes, and OIDC in run 50325808988.
-
-The initial Fullsend path runs one attempt and does not apply model-generated
-patches. SSO user pre-authorization is rejected in sandbox mode until the runner
-can resolve those identities without passing Keycloak credentials to the agent.
-The `agent-routes` step is not supported in sandbox mode.
-The pinned public sandbox image must remain available, and changes to the
-fixed oce-test API endpoint require a reviewed provider profile update.
+The protected runner performs the post-sandbox model-source setup and agent
+challenge. Confirmed installer or agent deployment failures can be sent as
+sanitized diagnostics to the separate Fullsend fixer. A guarded installer patch
+is committed independently and tested in a fresh attempt, up to three attempts.
+The protected runner's verification code remains pinned to the base commit.
+SSO user pre-authorization and the `agent-routes` step are not supported in
+sandbox mode. The pinned sandbox image and fixed test API provider profile must
+remain available.
 
 ## Known limits of the narrow identity
 
 - OCE's own pods can read the seeded Secrets they are given. The installer can
   start OCE's pinned images only; it can not start anything else with them.
-- The agent controls OCE's `installation.yaml`. OCE could be told to send the
-  OIDC secret to a host the agent chooses (for example a token URL).
+- The sandboxed installer controls OCE's `installation.yaml`. A malicious
+  candidate could direct OCE to send an OIDC secret to another host (for example,
+  through a token URL).
 - Pod logs are readable. Anything OCE writes to its logs is visible.
 - The installer can list ClusterRoles, ClusterRoleBindings, Namespaces and
   Services (names and metadata, no Secret data).
@@ -87,13 +83,12 @@ fixed oce-test API endpoint require a reviewed provider profile update.
   start without them.
 - Helm 4 applies server-side by default; the sandbox install uses
   `--server-side=false` so it only reads the adopted objects.
-- The runner phase (`post-sandbox`, `model-source`, `agent`) has unit-test and
-  review coverage only. A live run needs a valid OpenShell service account for
-  the external gateway.
+- The runner phase requires a valid OpenShell service account for the external
+  gateway; a passing run must complete the agent challenge and cleanup.
 
 ## Agent failure diagnostics
 
-When the agent stage fails, the sandbox returns a bounded `agent_diagnostics`
+When the agent stage fails, the runner extracts a bounded `agent_diagnostics`
 object with the installer phase, recognized provisioning and deployment codes,
 model-probe category, turn status, and helper Job failure and termination
 categories. Unknown or malformed fields become `unknown` (or `-1` for an
