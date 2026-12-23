@@ -59,9 +59,20 @@ image=quay.io/amarin/hypershell-oce@sha256:d860fd1d5818925db0c80f9d95156fd25c0e2
 # A failed or interrupted create may have reached the server; attempt cleanup.
 created=yes
 phase sandbox-create
-openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox create --name "$OCE_EXEC_NAME" --from "$image" \
+if ! openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox create --name "$OCE_EXEC_NAME" --from "$image" \
   --policy "$ROOT/.fullsend/policies/oce-install.yaml" --provider oce-test-kube --no-auto-providers \
-  --no-tty --detach -- /bin/sleep 3600 >/dev/null
+  --no-tty --detach -- /bin/sleep 3600 >"$tmp/create.log" 2>&1; then
+  # Only fixed categories leave this private file; never expose raw CLI output.
+  if grep -Eiq 'unexpected argument|unknown (flag|option)|unrecognized (argument|option)' "$tmp/create.log"; then phase sandbox-create-cli
+  elif grep -Eiq 'permission denied|unauthorized|forbidden|unauthenticated' "$tmp/create.log"; then phase sandbox-create-auth
+  elif grep -Eiq 'imagepullbackoff|errimagepull|failed to pull image|manifest unknown|image.*not found' "$tmp/create.log"; then phase sandbox-create-image
+  elif grep -Eiq 'invalid.*policy|policy.*(invalid|parse|denied)|failed to (parse|load).*policy' "$tmp/create.log"; then phase sandbox-create-policy
+  elif grep -Eiq 'timed? out|deadline exceeded|timeout' "$tmp/create.log"; then phase sandbox-create-timeout
+  elif grep -Eiq 'already exists|already in use' "$tmp/create.log"; then phase sandbox-create-conflict
+  elif grep -Eiq 'provider.*(missing|not found|unknown)|no provider' "$tmp/create.log"; then phase sandbox-create-provider
+  else phase sandbox-create-unknown; fi
+  exit 1
+fi
 phase sandbox-upload-source
 openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox upload --no-git-ignore "$OCE_EXEC_NAME" "$tmp/source" /sandbox/oce-workspace >/dev/null
 phase sandbox-upload-input
