@@ -69,6 +69,7 @@ Environment (the main ones)
   OCE_PREFIX               which install (default oce); namespaces <prefix>-system, <prefix>-db, state ~/.local/state/oce/oce-test.<prefix>
   ENMAAS_API_KEY_FILE      file with the EnMaaS key (run)
   OCE_COMMIT, OCE_CHANNEL, OCE_CONTROLLER_IMAGE, OCE_RUNTIME_IMAGE, ENVOY_VERSION, ENVOY_IMAGE   what to test
+  OCE_EXCLUDED_CIDRS       JSON array covering cluster Pod, Service, and node addresses (required by newer OCE templates)
   KEYCLOAK_URL, KEYCLOAK_REALM, KEYCLOAK_ADMIN_CLIENT_ID, KEYCLOAK_ADMIN_CLIENT_SECRET   SSO (see keycloak.sh help)
   OCE_SSO_USERS            emails to pre-authorize after install
   CONFIRM=yes              needed by uninstall and delete;  FRESH=yes: run starts by uninstalling;  FROM=<step>: resume a run
@@ -439,8 +440,15 @@ stage_render() {
   local route_host=${OCE_CALLBACK_HOST:-occ-gateway-362888b35fce.envoy-gateway-system.svc.$cluster_domain}
   [ ! -s "$RUN_DIR/callback.json" ] || route_host=$(jq -er .host "$RUN_DIR/callback.json")
 
+  # Recent OCE templates require the complete cluster exclusion inventory.
+  # Older templates ignore the extra jq argument.
+  local excluded_cidrs=${OCE_EXCLUDED_CIDRS:-}
+  if grep -Fq '$excludedCidrs' "$assets/installation.jq"; then
+    [ -n "$excluded_cidrs" ] || die "set OCE_EXCLUDED_CIDRS to the complete pod, service and node CIDR inventory"
+    printf '%s' "$excluded_cidrs" | jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' >/dev/null || die "invalid OCE_EXCLUDED_CIDRS"
+  else excluded_cidrs=${excluded_cidrs:-'[]'}; fi
   jq -n --arg cluster "$CLUSTER_NAME" --arg runtime "$runtime" --arg storageClass "$STORAGE_CLASS" \
-    --arg openshellIP "$os_ip_placeholder" --argjson proxyCidrs '["127.0.0.1/32"]' \
+    --arg openshellIP "$os_ip_placeholder" --argjson proxyCidrs '["127.0.0.1/32"]' --argjson excludedCidrs "$excluded_cidrs" \
     -f "$assets/installation.jq" > "$RUN_DIR/installation.base.json"
   jq -n --arg cluster "$CLUSTER_NAME" --arg controller "$controller" --arg email "$ADMIN_EMAIL" \
     --arg hostname "$route_host" --argjson databaseCidrs "$database_cidrs" \
