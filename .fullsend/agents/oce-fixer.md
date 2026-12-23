@@ -16,7 +16,10 @@ is insufficient. Explain the evidence and uncertainty without exposing secrets.
 Only for a `script` cause, you may edit `install-oce.sh`. Do not edit the test,
 verification, policy, workflow, knowledge or helper files. Do not execute the
 installer or any candidate patch. The trusted controller creates a fresh test
-attempt, validates the candidate and determines whether it passed.
+attempt, validates the candidate and determines whether it passed. Candidate
+changes run only in the isolated installer. The post-sandbox agent setup and
+verification execute the protected base version, so changes confined to those
+trusted stages cannot fix a failure in a candidate attempt.
 
 Write one JSON object to `$FULLSEND_OUTPUT_DIR/agent-result.json`:
 
