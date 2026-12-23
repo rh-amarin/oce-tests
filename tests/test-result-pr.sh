@@ -49,7 +49,7 @@ after_human=$(git --git-dir "$bare" rev-parse refs/heads/oce-agent/issue-7)
 if bash "$repo/scripts/open-learning-pr.sh" "$tmp/work" >/dev/null 2>&1; then echo 'human branch change was overwritten' >&2; exit 1; fi
 [ "$(git --git-dir "$bare" rev-parse refs/heads/oce-agent/issue-7)" = "$after_human" ]
 export ISSUE=8 GITHUB_RUN_ID=100
-jq -n --arg base "$base" --arg candidate "$candidate" '{result:"FAIL",base_sha:$base,candidate_sha:$candidate,tested_sha:$candidate}' > "$tmp/work/state.json"
+jq -n --arg base "$base" --arg candidate "$candidate" '{result:"INCONCLUSIVE",base_sha:$base,candidate_sha:$candidate,tested_sha:$candidate}' > "$tmp/work/state.json"
 bash "$repo/scripts/open-learning-pr.sh" "$tmp/work" > /dev/null
 head=$(git --git-dir "$bare" rev-parse refs/heads/oce-agent/issue-8)
 [ "$(git --git-dir "$bare" rev-parse "$head^")" = "$base" ]

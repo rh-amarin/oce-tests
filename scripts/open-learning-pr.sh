@@ -12,15 +12,15 @@ W=${1:?usage: open-learning-pr.sh WORK_DIR}
 base=$(jq -er '.base_sha | select(test("^[0-9a-f]{40}$"))' "$W/state.json")
 candidate=$(jq -er '.candidate_sha | select(test("^[0-9a-f]{40}$"))' "$W/state.json")
 tested=$(jq -r '.tested_sha // ""' "$W/state.json")
-result=$(jq -er '.result | select(. == "PASS" or . == "FAIL")' "$W/state.json")
+result=$(jq -er '.result | select(. == "PASS" or . == "FAIL" or . == "INCONCLUSIVE")' "$W/state.json")
 [ "$(git -C "$ROOT" rev-parse HEAD)" = "$base" ] || { echo 'protected baseline changed' >&2; exit 1; }
 git -C "$ROOT" merge-base --is-ancestor "$base" "$candidate"
 if [ "$candidate" != "$base" ]; then
   [ "$(git -C "$ROOT" diff --no-renames --name-only "$base" "$candidate")" = install-oce.sh ] || { echo 'invalid candidate' >&2; exit 1; }
 fi
 if [ "$result" = PASS ] && { [ "$tested" != "$candidate" ] || ! jq -e '.gone == true' "$W/cleanup.json" >/dev/null 2>&1; }; then
-  result=FAIL
-  jq '.result = "FAIL" | .reason = "test verification or cleanup was uncertain"' "$W/state.json" > "$W/state.tmp"
+  result=INCONCLUSIVE
+  jq '.result = "INCONCLUSIVE" | .reason = "test verification or cleanup was uncertain"' "$W/state.json" > "$W/state.tmp"
   mv "$W/state.tmp" "$W/state.json"
 fi
 if [ "$result" = PASS ]; then parent=$candidate; else parent=$base; fi

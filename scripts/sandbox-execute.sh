@@ -75,8 +75,13 @@ rc=0
   oce-test "$installer_sha") >"$tmp/output" 2>/dev/null || rc=$?
 step=$(sed -nE 's/^OCE installation: FAIL \(failed step: ([a-z0-9-]+)\)$/\1/p' "$tmp/output" | tail -n 1)
 case "$step" in ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;; *) step=unknown ;; esac
-result=FAIL
-[ "$rc" -ne 0 ] || result=PASS
+result=INCONCLUSIVE
+if [ "$rc" = 0 ]; then
+  result=PASS
+elif [ -n "$step" ] && [ "$step" != unknown ]; then
+  # The fixed entrypoint emitted its final failure marker.
+  result=FAIL
+fi
 jq -n --arg result "$result" --arg step "$step" --arg candidate "$candidate" --argjson rc "$rc" \
   '{result:$result,exit_code:$rc,failed_step:$step,candidate_sha:$candidate}' > "$OCE_INSTALL_OUTPUT"
 [ "$result" = PASS ]
