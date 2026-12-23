@@ -36,6 +36,14 @@ for fixture in 'unexpected argument:secret-token|cli' 'permission denied secret-
   [ "$(cat "$WORK_DIR/install-phase")" = "sandbox-create-${fixture#*|}" ]
   ! grep -q 'secret-token' "$tmp/out" "$WORK_DIR/install-phase"
 done
+# The optional validation capture is encrypted before it leaves the runner.
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/key.pem" -out "$tmp/cert.pem" -days 1 -subj '/CN=test' >/dev/null 2>&1
+export OCE_DIAGNOSTIC_CERT=$(base64 < "$tmp/cert.pem" | tr -d '\n') CREATE_FAILURE='opaque secret-token'
+if bash "$repo/scripts/sandbox-execute.sh" > "$tmp/out" 2>&1; then echo 'failed create accepted' >&2; exit 1; fi
+openssl cms -decrypt -inform DER -in "$WORK_DIR/create-error.p7m" -recip "$tmp/cert.pem" -inkey "$tmp/key.pem" > "$tmp/decrypted"
+grep -q 'opaque secret-token' "$tmp/decrypted"
+! grep -aq 'secret-token' "$WORK_DIR/create-error.p7m" "$tmp/out"
+unset OCE_DIAGNOSTIC_CERT
 unset CREATE_FAILURE WORK_DIR
 # Changes outside the installer must not reach a sandbox.
 printf 'changed\n' >> "$repo/scripts/sandbox-install.sh"
