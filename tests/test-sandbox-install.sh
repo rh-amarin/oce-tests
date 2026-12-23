@@ -24,4 +24,41 @@ if ISSUE=1 WORK_DIR="$D/work" OCE_TEST_PREFIX=fs1-other bash "$ROOT/scripts/run-
   echo 'cleanup accepted an invalid prefix override' >&2; exit 1
 fi
 grep -q 'bad prefix' "$D/out"
+# Cleanup must revoke access before uninstalling, and only then delete identity resources.
+mkdir -p "$D/bin"
+cat > "$D/identity" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >> "$CLEANUP_CALLS"
+[ "$1" != revoke ] || [ "${FAIL_REVOKE:-no}" != yes ]
+EOS
+cat > "$D/install" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$CLEANUP_CALLS"
+[ "${FAIL_UNINSTALL:-no}" != yes ]
+EOS
+cat > "$D/bin/kubectl" <<'EOS'
+#!/usr/bin/env bash
+printf 'kubectl %s\n' "$*" >> "$CLEANUP_CALLS"
+EOS
+chmod +x "$D/identity" "$D/install" "$D/bin/kubectl"
+export PATH="$D/bin:$PATH" CLEANUP_CALLS="$D/calls" KUBECONFIG="$D/kubeconfig"
+export ISSUE=1 WORK_DIR="$D/work" OCE_SANDBOX_MODE=yes OCE_IDENTITY_SCRIPT="$D/identity" OCE_INSTALL_SCRIPT="$D/install"
+touch "$WORK_DIR/owned-install" "$WORK_DIR/installer-token"
+bash "$ROOT/scripts/run-oce-test.sh" cleanup > "$D/out" 2>&1
+[ "$(sed -n '1,3p' "$CLEANUP_CALLS")" = "$(printf 'revoke\nuninstall all\ncleanup')" ]
+grep -q 'get namespace fs1-system fs1-db fs1-bridge' "$CLEANUP_CALLS"
+jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null
+[ ! -e "$WORK_DIR/installer-token" ]
+: > "$CLEANUP_CALLS"
+if FAIL_REVOKE=yes bash "$ROOT/scripts/run-oce-test.sh" cleanup > "$D/out" 2>&1; then
+  echo 'cleanup proceeded after uncertain revocation' >&2; exit 1
+fi
+[ "$(cat "$CLEANUP_CALLS")" = revoke ]
+jq -e '.gone == false and .reason == "installer identity revocation is uncertain"' "$WORK_DIR/cleanup.json" >/dev/null
+: > "$CLEANUP_CALLS"
+if FAIL_UNINSTALL=yes bash "$ROOT/scripts/run-oce-test.sh" cleanup > "$D/out" 2>&1; then
+  echo 'cleanup proceeded after uninstall failure' >&2; exit 1
+fi
+[ "$(cat "$CLEANUP_CALLS")" = "$(printf 'revoke\nuninstall all')" ]
+jq -e '.gone == false' "$WORK_DIR/cleanup.json" >/dev/null
 echo 'sandbox credential, endpoint and cleanup checks passed'
