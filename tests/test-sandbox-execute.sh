@@ -44,7 +44,7 @@ for fixture in 'unexpected argument:secret-token|cli' 'permission denied secret-
   ! grep -q 'secret-token' "$tmp/out" "$WORK_DIR/install-phase"
 done
 unset CREATE_FAILURE
-for fixture in 'OCE_SANDBOX: missing-KUBE_TOKEN|credential' 'OCE_SANDBOX: missing-OCE_PREFIX|environment' 'opaque secret-token|entry' 'OCE_SANDBOX: verified|setup' 'OCE_SANDBOX: verified\nOCE_SANDBOX: ready\nOCE installation: FAIL|preflight'; do
+for fixture in 'OCE_SANDBOX: missing-KUBE_TOKEN|credential' 'OCE_SANDBOX: missing-OCE_PREFIX|environment' 'opaque secret-token|entry' 'OCE_SANDBOX: entered\nOCE_SANDBOX: missing-workspace|workspace' 'OCE_SANDBOX: entered\nOCE_SANDBOX: missing-installer|source' 'OCE_SANDBOX: entered\nOCE_SANDBOX: hash-mismatch|hash-mismatch' 'OCE_SANDBOX: entered\nOCE_SANDBOX: verified|setup' 'OCE_SANDBOX: entered\nOCE_SANDBOX: verified\nOCE_SANDBOX: ready\nOCE installation: FAIL|preflight'; do
   export EXEC_FAILURE=${fixture%|*}
   if bash "$repo/scripts/sandbox-execute.sh" > "$tmp/out" 2>&1; then echo 'failed exec accepted' >&2; exit 1; fi
   [ "$(cat "$WORK_DIR/install-phase")" = "sandbox-exec-${fixture#*|}" ]
