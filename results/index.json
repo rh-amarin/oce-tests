@@ -5,10 +5,10 @@
       "result": "INCONCLUSIVE",
       "oce_channel": "latest",
       "oce_revision": "",
-      "openshell_version": "",
-      "base_commit": "fba17ae346deed1fc0eec1240eb91da58ee0efbb",
+      "openshell_version": "0.1.13-rhaiv.3",
+      "base_commit": "597e49142b9826414fe47ef3333fafdf62618628",
       "tested_commit": "",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/51288095193"
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/51296990331"
     }
   }
 }
