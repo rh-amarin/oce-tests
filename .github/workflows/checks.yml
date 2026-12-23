@@ -17,16 +17,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Probe read-only merge protection metadata
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh api graphql -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){ref(qualifiedName:"refs/heads/main"){branchProtectionRule{isAdminEnforced requiresStrictStatusChecks requiredStatusChecks{context app{databaseId}}}}}}' \
-            -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" | jq -e '.data.repository.ref.branchProtectionRule != null' >/dev/null; then
-            echo 'Protection metadata is readable by the workflow token.'
-          else
-            echo '::notice::Protection metadata is not readable by the workflow token.'
-          fi
       - name: Tests (T1-T5, no cluster)
         run: |
           bash tests/run.sh

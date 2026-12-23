@@ -5,7 +5,7 @@ set +x
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 W=${1:?usage: merge-passing-result.sh WORK_DIR PR_URL}
 PR=${2:?usage: merge-passing-result.sh WORK_DIR PR_URL}
-: "${GH_TOKEN:?}" "${GH_READ_TOKEN:?}" "${REPOSITORY:?}" "${ISSUE:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_SHA:?}" "${GITHUB_REF:?}" "${GITHUB_WORKFLOW_REF:?}" "${OCE_TEST_GW_DIR:?}" "${OCE_GW_DIR:?}"
+: "${GH_TOKEN:?}" "${GH_READ_TOKEN:?}" "${GH_PROTECTION_TOKEN:?}" "${REPOSITORY:?}" "${ISSUE:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_SHA:?}" "${GITHUB_REF:?}" "${GITHUB_WORKFLOW_REF:?}" "${OCE_TEST_GW_DIR:?}" "${OCE_GW_DIR:?}"
 [[ "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$ISSUE" =~ ^[0-9]+$ && "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]] || exit 1
 case "$PR" in "https://github.com/$REPOSITORY/pull/"*) number=${PR##*/} ;; *) exit 1 ;; esac
 [[ "$number" =~ ^[0-9]+$ ]] || exit 1
@@ -35,12 +35,9 @@ check_remote() {
   # The user-approved label must still be present, and GitHub must enforce
   # current-base checks from the GitHub Actions app even for administrators.
   GH_TOKEN=$GH_READ_TOKEN python3 -I "$ROOT/scripts/gate.py" --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null
-  GH_TOKEN=$GH_READ_TOKEN gh api graphql \
-    -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){ref(qualifiedName:"refs/heads/main"){branchProtectionRule{isAdminEnforced requiresStrictStatusChecks requiredStatusChecks{context app{databaseId}}}}}}' \
-    -f owner="${REPOSITORY%/*}" -f name="${REPOSITORY#*/}" | jq -e '
-    .data.repository.ref.branchProtectionRule |
-    .isAdminEnforced == true and .requiresStrictStatusChecks == true and
-    any(.requiredStatusChecks[]?; .context == "checks" and .app.databaseId == 15368)' >/dev/null
+  GH_TOKEN=$GH_PROTECTION_TOKEN gh api "repos/$REPOSITORY/branches/main/protection" | jq -e '
+    .enforce_admins.enabled == true and .required_status_checks.strict == true and
+    any(.required_status_checks.checks[]?; .context == "checks" and .app_id == 15368)' >/dev/null
   [ "$(GH_TOKEN=$GH_READ_TOKEN gh api "repos/$REPOSITORY/branches/main" --jq .commit.sha)" = "$base" ]
   GH_TOKEN=$GH_READ_TOKEN gh api "repos/$REPOSITORY/pulls/$number" | jq -e \
     --arg repo "$REPOSITORY" --arg branch "oce-agent/issue-$ISSUE" --arg head "$head" --arg base "$base" '

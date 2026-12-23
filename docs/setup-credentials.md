@@ -128,8 +128,9 @@ validation can use `workflow_dispatch` with an already authorized issue.
 Automatic result merging is separately disabled until `OCE_AUTO_MERGE=true`.
 Before enabling it, configure the `main` branch to require up-to-date branches,
 enforce protection for administrators, and require the `checks` status from the
-GitHub Actions app. The run's read token must be able to inspect those protection
-settings. The merge gate checks these settings and fails closed if they are
+GitHub Actions app. The reporting app also needs **Administration: read** so the workflow can mint a
+separate, repository-scoped read-only token for protection settings. The normal
+reporting token does not request that permission. The merge gate checks these settings and fails closed if they are
 missing or cannot be read. It also checks the authorized issue, exact tested
 candidate and result head, required checks, and cleanup evidence.
 

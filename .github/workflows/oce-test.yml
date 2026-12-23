@@ -369,6 +369,17 @@ jobs:
           GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") bash scripts/open-learning-pr.sh "$WORK_DIR" > "$RUNNER_TEMP/pr-url" || echo "::warning::learning PR failed"
           echo "url=$(head -n1 "$RUNNER_TEMP/pr-url" 2>/dev/null)" >> "$GITHUB_OUTPUT"
 
+      - name: Mint read-only protection token
+        if: >-
+          always() && vars.OCE_AUTO_MERGE == 'true' && steps.pr.outputs.url != '' &&
+          steps.install.outcome == 'success' && steps.cleanup.outcome == 'success' &&
+          steps.external_gateway.outcome == 'success'
+        continue-on-error: true
+        env:
+          OCE_AGENT_APP_ID: ${{ secrets.OCE_AGENT_APP_ID }}
+          OCE_AGENT_APP_KEY: ${{ secrets.OCE_AGENT_APP_KEY }}
+        run: OCE_APP_PROTECTION_READ=yes bash scripts/app-token.sh "$SECRETS_DIR/protection-token"
+
       - name: Merge a verified passing result
         if: >-
           always() && vars.OCE_AUTO_MERGE == 'true' && steps.pr.outputs.url != '' &&
@@ -380,7 +391,8 @@ jobs:
           PR_URL: ${{ steps.pr.outputs.url }}
         run: |
           set -euo pipefail
-          GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") bash scripts/merge-passing-result.sh "$WORK_DIR" "$PR_URL" ||
+          GH_PROTECTION_TOKEN=$(cat "$SECRETS_DIR/protection-token" 2>/dev/null || true) \
+            GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") bash scripts/merge-passing-result.sh "$WORK_DIR" "$PR_URL" ||
             echo '::warning::Result was not merged: the verification or branch-protection gate did not pass.'
 
       - name: Report on the issue

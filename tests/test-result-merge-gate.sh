@@ -32,7 +32,7 @@ cat > "$D/bin/gh" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CALLS"
 case "$*" in
-  *'api graphql'*) printf '{"data":{"repository":{"ref":{"branchProtectionRule":{"isAdminEnforced":%s,"requiresStrictStatusChecks":%s,"requiredStatusChecks":[{"context":"checks","app":{"databaseId":%s}}]}}}}}\n' "${PROTECTION_ENABLED:-true}" "${STRICT_ENABLED:-true}" "${CHECK_APP:-15368}" ;;
+  *'branches/main/protection'*) [ "$GH_TOKEN" = protection ] && printf '{"enforce_admins":{"enabled":%s},"required_status_checks":{"strict":%s,"checks":[{"context":"checks","app_id":%s}]}}\n' "${PROTECTION_ENABLED:-true}" "${STRICT_ENABLED:-true}" "${CHECK_APP:-15368}" ;;
   *'branches/main --jq'*) printf '%s\n' "${REMOTE_BASE:-$BASE}" ;;
   *'pulls/42'*) if [ -e "$CHANGED_HEAD" ]; then REMOTE_HEAD=0000000000000000000000000000000000000000; fi; jq -n --arg repo "$REPOSITORY" --arg head "${REMOTE_HEAD:-$HEAD_SHA}" --arg base "$BASE" '{state:"open",user:{login:"rh-amarin-oce-agent[bot]"},head:{repo:{full_name:$repo},ref:"oce-agent/issue-7",sha:$head},base:{ref:"main",sha:$base}}' ;;
   *'pr checks'*) [ "${CHANGE_AFTER_CHECK:-no}" != yes ] || touch "$CHANGED_HEAD"; [ "${FAIL_CHECK:-no}" != yes ] ;;
@@ -42,7 +42,7 @@ esac
 EOS
 chmod +x "$D/bin/gh"
 export PATH="$D/bin:$PATH" CALLS="$D/calls" BASE="$base" HEAD_SHA="$head" CHANGED_HEAD="$D/changed-head"
-export GH_TOKEN=reporter GH_READ_TOKEN=reader REPOSITORY=example/test ISSUE=7 GITHUB_RUN_ID=99 GITHUB_SHA="$base" GITHUB_REF=refs/heads/main
+export GH_TOKEN=reporter GH_READ_TOKEN=reader GH_PROTECTION_TOKEN=protection REPOSITORY=example/test ISSUE=7 GITHUB_RUN_ID=99 GITHUB_SHA="$base" GITHUB_REF=refs/heads/main
 export GITHUB_WORKFLOW_REF=example/test/.github/workflows/oce-test.yml@refs/heads/main OCE_GW_DIR="$D/gw" OCE_TEST_GW_DIR="$D/test-gw"
 PR=https://github.com/example/test/pull/42
 bash "$repo/scripts/merge-passing-result.sh" "$D/work" "$PR" >/dev/null
@@ -81,4 +81,22 @@ jq '.result="FAIL"' "$D/work/state.json" > "$D/work/state.tmp"; mv "$D/work/stat
 : > "$CALLS"
 if bash "$repo/scripts/merge-passing-result.sh" "$D/work" "$PR" >/dev/null 2>&1; then echo 'failed test allowed to merge' >&2; exit 1; fi
 [ ! -s "$CALLS" ]
+# Reporting and protection tokens request disjoint least-privilege scopes.
+cat > "$D/bin/curl" <<'EOS'
+#!/usr/bin/env bash
+body=''
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = -d ]; then shift; body=$1; fi
+  shift
+done
+if [ -n "$body" ]; then printf '%s\n' "$body" > "$TOKEN_BODY"; printf '{"token":"fake-token"}\n'
+else printf '{"id":123}\n'; fi
+EOS
+chmod +x "$D/bin/curl"
+openssl genrsa -out "$D/app-key.pem" 2048 >/dev/null 2>&1
+export OCE_AGENT_APP_ID=123 OCE_AGENT_APP_KEY="$(cat "$D/app-key.pem")" TOKEN_BODY="$D/token-body"
+bash "$ROOT/scripts/app-token.sh" "$D/token" >/dev/null
+jq -e '.permissions == {issues:"write",pull_requests:"write",contents:"write",metadata:"read"}' "$TOKEN_BODY" >/dev/null
+OCE_APP_PROTECTION_READ=yes bash "$ROOT/scripts/app-token.sh" "$D/token" >/dev/null
+jq -e '.permissions == {administration:"read",metadata:"read"}' "$TOKEN_BODY" >/dev/null
 echo 'Protected result merge checks passed.'
