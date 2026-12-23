@@ -39,6 +39,10 @@ EOS
 cat > "$D/bin/kubectl" <<'EOS'
 #!/usr/bin/env bash
 printf 'kubectl %s\n' "$*" >> "$CLEANUP_CALLS"
+case "$*" in
+  *'openclaw-enterprise.io/gateway='*) [ "${STUB_TENANT_PRESENT:-no}" != yes ] || printf '%s\n' 'namespace/oce-test-tenant' ;;
+esac
+exit 0
 EOS
 chmod +x "$D/identity" "$D/install" "$D/bin/kubectl"
 export PATH="$D/bin:$PATH" CLEANUP_CALLS="$D/calls" KUBECONFIG="$D/kubeconfig"
@@ -49,6 +53,14 @@ bash "$ROOT/scripts/run-oce-test.sh" cleanup > "$D/out" 2>&1
 grep -q 'get namespace fs1-system fs1-db fs1-bridge' "$CLEANUP_CALLS"
 jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null
 [ ! -e "$WORK_DIR/installer-token" ]
+# A tenant that remains after uninstall prevents a clean result.
+printf '#!/usr/bin/env bash\nexit 0\n' > "$D/bin/sleep"; chmod +x "$D/bin/sleep"
+: > "$CLEANUP_CALLS"
+if STUB_TENANT_PRESENT=yes bash "$ROOT/scripts/run-oce-test.sh" cleanup > "$D/out" 2>&1; then
+  echo 'cleanup accepted a remaining OCE tenant namespace' >&2; exit 1
+fi
+jq -e '.gone == false' "$WORK_DIR/cleanup.json" >/dev/null
+rm "$D/bin/sleep"
 : > "$CLEANUP_CALLS"
 if FAIL_REVOKE=yes bash "$ROOT/scripts/run-oce-test.sh" cleanup > "$D/out" 2>&1; then
   echo 'cleanup proceeded after uncertain revocation' >&2; exit 1

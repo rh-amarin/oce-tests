@@ -228,15 +228,22 @@ cmd_cleanup() {
       with_timeout "$CLEANUP_TIMEOUT" bash "$IDENTITY" cleanup >> "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
     fi
     if [ "$rc" = 0 ]; then
-      local remaining named shared cluster tries=0
+      local remaining named shared cluster tenants route_label tries=0
+      # OCE labels each tenant namespace with a stable identifier derived from
+      # this installation's private Gateway. The uninstaller deletes tenants
+      # asynchronously, so their absence is part of the clean-result gate.
+      route_label=$(printf '%s' "$PREFIX-system/oce-agent-gateways" | shasum -a 256 | cut -c1-12) || rc=1
+      case "$route_label" in ''|*[!0-9a-f]*) rc=1 ;; esac
+      [ "${#route_label}" = 12 ] || rc=1
       # Namespace deletion is asynchronous. Do not retry or publish a clean
       # result until the namespaces and labelled cluster/shared RBAC are gone.
-      while [ "$tries" -lt 40 ]; do
+      while [ "$rc" = 0 ] && [ "$tries" -lt 40 ]; do
         remaining=$(kubectl --kubeconfig "$KUBECONFIG" --request-timeout=15s get namespace -l "oce-test-install=$PREFIX" -o name) || break
         named=$(kubectl --kubeconfig "$KUBECONFIG" --request-timeout=15s get namespace "$PREFIX-system" "$PREFIX-db" "$PREFIX-bridge" --ignore-not-found -o name) || break
+        tenants=$(kubectl --kubeconfig "$KUBECONFIG" --request-timeout=15s get namespace -l "openclaw-enterprise.io/gateway=$route_label" -o name) || break
         shared=$(kubectl --kubeconfig "$KUBECONFIG" --request-timeout=15s -n envoy-gateway-system get role,rolebinding,networkpolicy -l "oce-test-install=$PREFIX" -o name) || break
         cluster=$(kubectl --kubeconfig "$KUBECONFIG" --request-timeout=15s get clusterrole,clusterrolebinding -l "oce-test-install=$PREFIX" -o name) || break
-        if [ -z "$remaining$named$shared$cluster" ]; then gone=yes; break; fi
+        if [ -z "$remaining$named$tenants$shared$cluster" ]; then gone=yes; break; fi
         tries=$((tries + 1)); sleep 3
       done
     fi
