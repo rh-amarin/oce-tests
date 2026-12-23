@@ -32,6 +32,7 @@ result=INCONCLUSIVE
 reason='test did not complete'
 step=''
 category=''
+agent_diag=null
 for round in 1 2 3; do
   if ! python3 -I "$ROOT/scripts/gate.py" --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null; then
     result=INCONCLUSIVE; reason='issue authorization was removed or cannot be verified'; break
@@ -69,9 +70,13 @@ for round in 1 2 3; do
     reason='test outcome could not be verified'
     phase=$(cat "$WORK_DIR/install-phase" 2>/dev/null || true)
     case "$phase" in
-      preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|sandbox|sandbox-source|sandbox-create|sandbox-create-cli|sandbox-create-auth|sandbox-create-image|sandbox-create-policy|sandbox-create-timeout|sandbox-create-conflict|sandbox-create-provider|sandbox-create-unknown|sandbox-upload-source|sandbox-upload-input|sandbox-exec|sandbox-exec-credential|sandbox-exec-environment|sandbox-exec-entry|sandbox-exec-cli|sandbox-exec-auth|sandbox-exec-timeout|sandbox-exec-workspace|sandbox-exec-source|sandbox-exec-hash-tool|sandbox-exec-hash-mismatch|sandbox-exec-verify|sandbox-exec-setup|sandbox-exec-preflight|sandbox-exec-installer|agent|verify)
+      preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|sandbox|sandbox-source|sandbox-create|sandbox-create-cli|sandbox-create-auth|sandbox-create-image|sandbox-create-policy|sandbox-create-timeout|sandbox-create-conflict|sandbox-create-provider|sandbox-create-unknown|sandbox-upload-source|sandbox-upload-input|sandbox-exec|sandbox-exec-credential|sandbox-exec-environment|sandbox-exec-entry|sandbox-exec-cli|sandbox-exec-auth|sandbox-exec-timeout|sandbox-exec-workspace|sandbox-exec-source|sandbox-exec-hash-tool|sandbox-exec-hash-mismatch|sandbox-exec-verify|sandbox-exec-setup|sandbox-exec-preflight|sandbox-exec-installer|post-sandbox|model-source|agent|verify|verify-deployments|verify-agent)
         reason="test setup or verification stopped at $phase" ;;
     esac
+    if [ "$phase" = agent ]; then
+      step=agent
+      agent_diag=$(python3 -I "$ROOT/scripts/agent-diagnostics.py" from-run "$WORK_DIR/run-dir" 2>/dev/null || echo null)
+    fi
   fi
   # Preserve the resolved pair across repair attempts even if latest moves.
   if [ -s "$WORK_DIR/run-dir/versions.json" ]; then
@@ -141,6 +146,6 @@ for round in 1 2 3; do
   rm -rf "$WORK_DIR/run-dir"
 done
 jq -n --arg result "$result" --arg reason "$reason" --arg issue "$ISSUE" --arg prefix "${OCE_TEST_PREFIX:-fs$ISSUE}" \
-  --arg base "$base" --arg candidate "$candidate" --arg tested "$tested_sha" --arg failed "$step" --arg category "$category" --argjson rounds "$round" --argjson seconds "$(($(date +%s)-started))" \
-  '{result:$result,reason:$reason,issue:$issue,prefix:$prefix,base_sha:$base,candidate_sha:$candidate,tested_sha:$tested,failed_step:$failed,failure_category:$category,rounds:$rounds,max_rounds:3,seconds:$seconds}' > "$WORK_DIR/state.json"
+  --arg base "$base" --arg candidate "$candidate" --arg tested "$tested_sha" --arg failed "$step" --arg category "$category" --argjson diag "$agent_diag" --argjson rounds "$round" --argjson seconds "$(($(date +%s)-started))" \
+  '{result:$result,reason:$reason,issue:$issue,prefix:$prefix,base_sha:$base,candidate_sha:$candidate,tested_sha:$tested,failed_step:$failed,failure_category:$category,rounds:$rounds,max_rounds:3,seconds:$seconds} + (if $diag == null then {} else {agent_diagnostics:$diag} end)' > "$WORK_DIR/state.json"
 [ "$result" = PASS ]
