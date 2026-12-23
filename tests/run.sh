@@ -244,7 +244,7 @@ printf '1\t1\trender\t40\n' > "$S15/w/rounds.tsv"
 printf 'images\tpass\t20\npostgres\tpass\t30\nrender\tfail\t1\n' > "$S15/w/run-dir/run/steps.tsv"
 echo oce-test-1-1-fullsend > "$S15/gw/name"; : > "$S15/gw/ready"
 P=$(REPOSITORY=o/r ISSUE=1 GITHUB_RUN_ID=9 WORK_DIR=$S15/w OCE_GW_DIR=$S15/gw bash "$ROOT/scripts/status-comment.sh" progress "$(date +%s)")
-check "T15 status: round 2 of 3" sh -c "printf '%s' \"\$1\" | grep -q 'Round 2 of 3'" _ "$P"
+check "T15 status: one attempt completed" sh -c "printf '%s' \"\$1\" | grep -q 'Attempts completed: 1 of 3'" _ "$P"
 check "T15 status: steps passed and last step" sh -c "printf '%s' \"\$1\" | grep -q 'Steps passed: 2; last finished: .render fail.'" _ "$P"
 check "T15 status: fixer working" sh -c "printf '%s' \"\$1\" | grep -q 'Round 1 failed; the fixer is working on it'" _ "$P"
 check "T15 status: gateway ready" sh -c "printf '%s' \"\$1\" | grep -q 'oce-test-1-1-fullsend.: ready'" _ "$P"

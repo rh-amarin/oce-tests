@@ -38,11 +38,11 @@ set_text() { # set_text TEXT
 progress() { # progress START_EPOCH -> status text from the controller's files
   local w=${WORK_DIR:?} steps=$WORK_DIR/run-dir/run/steps.tsv min round last passed text gw phase subphase
   min=$(( ($(date +%s) - $1) / 60 ))
-  round=$(( $(wc -l < "$w/rounds.tsv" 2>/dev/null || echo 0) + 1 ))
+  round=$(wc -l < "$w/rounds.tsv" 2>/dev/null || echo 0)
   passed=$(awk -F'\t' '$2=="pass"' "$steps" 2>/dev/null | wc -l | tr -d ' ')
   last=$(tail -n1 "$steps" 2>/dev/null | cut -f1,2 | tr '\t' ' ')
   text="**OCE install test: running** - $min min elapsed"
-  text="$text"$'\n\n'"- Round $round of ${OCE_MAX_ROUNDS:-3}"
+  text="$text"$'\n\n'"- Attempts completed: $round of ${OCE_MAX_ROUNDS:-3}"
   phase=$(cat "$w/install-phase" 2>/dev/null || true)
   case "$phase" in
     preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|sandbox|sandbox-source|sandbox-create|sandbox-upload-source|sandbox-upload-input|sandbox-exec|post-sandbox|model-source|agent|verify-deployments|verify-agent|complete)
