@@ -890,6 +890,39 @@ YAML
   say "bridge ready: $(k -n "$BRIDGE_NS" get svc gateway-bridge -o jsonpath='{.spec.clusterIP}'):8080 -> $host:443"
 }
 
+# OpenShift's re-encrypt router does not send backend SNI. Keep the TLS
+# certificate and HTTPRoute hostname restrictions, but allow a no-SNI handshake
+# on this installation's private listener. Run after the final Helm upgrade,
+# which would otherwise restore the hostname-specific listener.
+allow_reencrypt_callback() {
+  local host gateway index patch generation current i
+  host=$(jq -er '.host | strings | select(length > 0)' "$RUN_DIR/callback.json") || return 1
+  gateway=$(k -n "$NS" get gateway oce-agent-gateways -o json) || return 1
+  index=$(printf '%s' "$gateway" | jq -er --arg host "$host" '
+    [.spec.listeners | to_entries[] | select(.value.name == "https" and .value.protocol == "HTTPS")]
+    | select(length == 1) | .[0] | select(.value.hostname == $host or .value.hostname == null) | .key') || return 1
+  if printf '%s' "$gateway" | jq -e --argjson i "$index" '.spec.listeners[$i].hostname != null' >/dev/null; then
+    patch=$(jq -nc --argjson i "$index" --arg host "$host" '
+      [{op:"test",path:("/spec/listeners/"+($i|tostring)+"/name"),value:"https"},
+       {op:"test",path:("/spec/listeners/"+($i|tostring)+"/hostname"),value:$host},
+       {op:"remove",path:("/spec/listeners/"+($i|tostring)+"/hostname")}]')
+    k -n "$NS" patch gateway oce-agent-gateways --type=json --patch "$patch" >/dev/null || return 1
+  fi
+  # Wait for the controller to accept the current generation, not stale status.
+  for i in $(seq 1 60); do
+    current=$(k -n "$NS" get gateway oce-agent-gateways -o json) || return 1
+    generation=$(printf '%s' "$current" | jq -er '.metadata.generation') || return 1
+    if printf '%s' "$current" | jq -e --argjson gen "$generation" '
+      any(.status.conditions[]?; .type == "Programmed" and .status == "True" and .observedGeneration == $gen) and
+      any(.status.listeners[]?; .name == "https" and any(.conditions[]?; .type == "Accepted" and .status == "True" and .observedGeneration == $gen))' >/dev/null; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo 'private gateway listener did not become ready' >&2
+  return 1
+}
+
 # ---- harness: tell OCE how its agent gateway pods reach sandboxes on a remote gateway ----
 stage_harness() {
   preflight
@@ -902,9 +935,14 @@ stage_harness() {
       | .drivers.sandbox.configuration.policy.filesystem =
           {readOnly:["/bin","/usr","/lib","/proc","/dev/urandom","/etc","/var/log","/app","/opt/devtools"], readWrite:["/sandbox","/dev/null"]}' \
     "$INSTALLATION_FILE" > "$RUN_DIR/installation-harness.json"
-  cmp -s "$RUN_DIR/installation-harness.json" "$INSTALLATION_FILE" && { rm "$RUN_DIR/installation-harness.json"; say "harness route unchanged"; return; }
+  if cmp -s "$RUN_DIR/installation-harness.json" "$INSTALLATION_FILE"; then
+    rm "$RUN_DIR/installation-harness.json"
+    if sandbox; then allow_reencrypt_callback || die "private callback listener is not ready"; fi
+    say "harness route unchanged"; return
+  fi
   INSTALLATION_FILE="$RUN_DIR/installation-harness.json" upgrade_installation
   mv "$RUN_DIR/installation-harness.json" "$INSTALLATION_FILE"
+  if sandbox; then allow_reencrypt_callback || die "private callback listener is not ready"; fi
   say "harness route set to bridge $bip:8080"
 }
 
