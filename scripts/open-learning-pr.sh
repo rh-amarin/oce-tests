@@ -97,6 +97,7 @@ else
     commit-tree "$tree" -p "$existing" -p "$parent")
 fi
 git -C "$worktree" push -q "$remote" "$head:refs/heads/$branch"
+printf '%s\n' "$head" > "$W/result-head"
 body="$W/result-pr.md"
 {
   printf 'OCE compatibility result for #%s: **%s**.\n\n' "$ISSUE" "$result"

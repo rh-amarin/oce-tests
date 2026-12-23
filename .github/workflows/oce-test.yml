@@ -89,6 +89,8 @@ jobs:
     permissions:
       contents: read
       issues: write # the status comment (scripts/status-comment.sh)
+      pull-requests: read # inspect the result pull request before merging
+      checks: read # inspect required checks before merging
       id-token: write # GitHub OIDC: CI token broker on hyp0 (fullsend gateway)
     # One install at a time on oce-test. An active run always finishes.
     concurrency:
@@ -303,6 +305,7 @@ jobs:
           [ "$rc" = 0 ] && [ "$result" = PASS ]
 
       - name: Delete the install
+        id: cleanup
         if: always()
         timeout-minutes: 15
         env:
@@ -320,6 +323,7 @@ jobs:
           bash scripts/run-oce-test.sh cleanup 2>&1 | python3 -I scripts/redact.py
 
       - name: Delete the external gateway
+        id: external_gateway
         # After the install is gone. A kept install keeps its gateway; the
         # nightly sweep deletes both once the label agent/keep-install is removed.
         if: always()
@@ -364,6 +368,32 @@ jobs:
           set -euo pipefail
           GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") bash scripts/open-learning-pr.sh "$WORK_DIR" > "$RUNNER_TEMP/pr-url" || echo "::warning::learning PR failed"
           echo "url=$(head -n1 "$RUNNER_TEMP/pr-url" 2>/dev/null)" >> "$GITHUB_OUTPUT"
+
+      - name: Mint read-only protection token
+        if: >-
+          always() && vars.OCE_AUTO_MERGE == 'true' && steps.pr.outputs.url != '' &&
+          steps.install.outcome == 'success' && steps.cleanup.outcome == 'success' &&
+          steps.external_gateway.outcome == 'success'
+        continue-on-error: true
+        env:
+          OCE_AGENT_APP_ID: ${{ secrets.OCE_AGENT_APP_ID }}
+          OCE_AGENT_APP_KEY: ${{ secrets.OCE_AGENT_APP_KEY }}
+        run: OCE_APP_PROTECTION_READ=yes bash scripts/app-token.sh "$SECRETS_DIR/protection-token"
+
+      - name: Merge a verified passing result
+        if: >-
+          always() && vars.OCE_AUTO_MERGE == 'true' && steps.pr.outputs.url != '' &&
+          steps.install.outcome == 'success' && steps.cleanup.outcome == 'success' &&
+          steps.external_gateway.outcome == 'success'
+        timeout-minutes: 16
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+          PR_URL: ${{ steps.pr.outputs.url }}
+        run: |
+          set -euo pipefail
+          GH_PROTECTION_TOKEN=$(cat "$SECRETS_DIR/protection-token" 2>/dev/null || true) \
+            GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") bash scripts/merge-passing-result.sh "$WORK_DIR" "$PR_URL" ||
+            echo '::warning::Result was not merged: the verification or branch-protection gate did not pass.'
 
       - name: Report on the issue
         id: report
