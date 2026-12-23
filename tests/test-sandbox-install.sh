@@ -95,7 +95,7 @@ eval "$(sed -n '/^allow_reencrypt_callback() {/,/^}/p' "$ROOT/install-oce.sh")"
 RUN_DIR="$D/route-run"; NS=fs1-system; mkdir -p "$RUN_DIR"
 printf '{"host":"callback.example.invalid"}\n' > "$RUN_DIR/callback.json"
 cat > "$D/gateway.json" <<'EOS'
-{"metadata":{"generation":1},"spec":{"listeners":[{"name":"https","protocol":"HTTPS","hostname":"callback.example.invalid","tls":{"certificateRefs":[{"name":"occ-private-listener-tls"}]}}]},"status":{"conditions":[{"type":"Programmed","status":"True","observedGeneration":1}],"listeners":[{"name":"https","conditions":[{"type":"Accepted","status":"True","observedGeneration":1}]}]}}
+{"metadata":{"generation":1},"spec":{"listeners":[{"name":"https","protocol":"HTTPS","hostname":"callback.example.invalid","tls":{"certificateRefs":[{"name":"occ-private-listener-tls"}]}}]},"status":{"conditions":[{"type":"Programmed","status":"True","observedGeneration":1}],"listeners":[{"name":"https","conditions":[{"type":"Accepted","status":"True","observedGeneration":1},{"type":"Programmed","status":"True","observedGeneration":1},{"type":"ResolvedRefs","status":"True","observedGeneration":1}]}]}}
 EOS
 k() {
   case "$*" in
@@ -103,7 +103,7 @@ k() {
     *'patch gateway'*)
       patch=${@: -1}
       printf '%s' "$patch" > "$D/gateway-patch.json"
-      jq 'del(.spec.listeners[0].hostname) | .metadata.generation=2 | .status.conditions[0].observedGeneration=2 | .status.listeners[0].conditions[0].observedGeneration=2' "$D/gateway.json" > "$D/gateway-next.json"
+      jq 'del(.spec.listeners[0].hostname) | .metadata.generation=2 | .status.conditions[0].observedGeneration=2 | (.status.listeners[0].conditions[].observedGeneration)=2' "$D/gateway.json" > "$D/gateway-next.json"
       mv "$D/gateway-next.json" "$D/gateway.json" ;;
     *) return 1 ;;
   esac
@@ -117,4 +117,7 @@ allow_reencrypt_callback
 jq '.spec.listeners[0].hostname="unexpected.example.invalid"' "$D/gateway.json" > "$D/gateway-next.json"; mv "$D/gateway-next.json" "$D/gateway.json"
 if allow_reencrypt_callback > /dev/null 2>&1; then echo 'unexpected gateway hostname accepted' >&2; exit 1; fi
 [ ! -e "$D/gateway-patch.json" ]
+jq 'del(.spec.listeners[0].hostname) | .status.listeners[0].conditions |= map(if .type == "ResolvedRefs" then .status="False" else . end)' "$D/gateway.json" > "$D/gateway-next.json"; mv "$D/gateway-next.json" "$D/gateway.json"
+sleep() { :; }
+if allow_reencrypt_callback > /dev/null 2>&1; then echo 'unresolved gateway certificate accepted' >&2; exit 1; fi
 echo 'sandbox credential, endpoint and cleanup checks passed'

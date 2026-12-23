@@ -914,7 +914,8 @@ allow_reencrypt_callback() {
     generation=$(printf '%s' "$current" | jq -er '.metadata.generation') || return 1
     if printf '%s' "$current" | jq -e --argjson gen "$generation" '
       any(.status.conditions[]?; .type == "Programmed" and .status == "True" and .observedGeneration == $gen) and
-      any(.status.listeners[]?; .name == "https" and any(.conditions[]?; .type == "Accepted" and .status == "True" and .observedGeneration == $gen))' >/dev/null; then
+      any(.status.listeners[]?; .name == "https" and (. as $listener |
+        ["Accepted", "Programmed", "ResolvedRefs"] | all(. as $type | any($listener.conditions[]?; .type == $type and .status == "True" and .observedGeneration == $gen))))' >/dev/null; then
       return 0
     fi
     sleep 2
