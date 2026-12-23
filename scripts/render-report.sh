@@ -9,7 +9,8 @@ W=${1:?usage: render-report.sh WORK_DIR [RUN_URL] [PR_URL]}
 RUN_URL=${2:-}
 PR_URL=${3:-}
 S=$W/state.json
-V=$W/run-dir/versions.json
+V=$W/versions.json
+[ -s "$V" ] || V=$W/run-dir/versions.json
 STEPS=$W/run-dir/run/steps.tsv
 j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
 
