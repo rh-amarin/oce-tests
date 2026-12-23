@@ -26,6 +26,12 @@ EOS
 printf 'upstream-key' > "$tmp/upstream"
 cat > "$repo/scripts/install-fullsend.sh" <<'EOS'
 #!/usr/bin/env bash
+if [ "${STUB_STOP_PHASE:-}" = exec ]; then
+  printf 'sandbox-exec-entry\n' > "$WORK_DIR/install-phase"
+  jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"INCONCLUSIVE",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
+  : > "$WORK_DIR/owned-install"
+  exit 1
+fi
 if [ "${STUB_STOP_PHASE:-}" = identity ]; then
   printf 'identity\n' > "$WORK_DIR/install-phase"
   printf '{"oce":{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}\n' > "$WORK_DIR/versions.json"
@@ -67,4 +73,7 @@ rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
 if STUB_STOP_PHASE=identity bash "$repo/scripts/run-compatibility.sh"; then echo 'incomplete setup was accepted' >&2; exit 1; fi
 jq -e '.result == "INCONCLUSIVE" and .reason == "test setup or verification stopped at identity" and .tested_sha == ""' "$WORK_DIR/state.json" >/dev/null
 jq -e '.oce.revision == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' "$WORK_DIR/versions.json" >/dev/null
+rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
+if STUB_STOP_PHASE=exec bash "$repo/scripts/run-compatibility.sh"; then echo 'incomplete exec was accepted' >&2; exit 1; fi
+jq -e '.result == "INCONCLUSIVE" and .reason == "test setup or verification stopped at sandbox-exec-entry" and .tested_sha == ""' "$WORK_DIR/state.json" >/dev/null
 echo 'Compatibility retry checks passed.'
