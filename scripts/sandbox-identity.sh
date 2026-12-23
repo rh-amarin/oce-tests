@@ -315,11 +315,21 @@ chart_render() {
   rm -rf "$d"
 }
 
+# Revocation precedes any privileged uninstall; an uncertain result blocks it.
+revoke_installer() {
+  local remaining
+  k -n "$NS" delete serviceaccount "$SA" --ignore-not-found --wait=true >/dev/null
+  remaining=$(k -n "$NS" get serviceaccount "$SA" --ignore-not-found -o name) || die "could not verify installer revocation"
+  [ -z "$remaining" ] || die "installer service account still exists"
+}
+
+cmd_revoke() { require_admin; revoke_installer; }
+
 cmd_cleanup() {
   require_admin
   say "deleting the installer identity and chart-scope objects of $P"
   # The ServiceAccount first: its tokens stop working at once.
-  k -n "$NS" delete serviceaccount "$SA" --ignore-not-found >/dev/null 2>&1 || true
+  revoke_installer
   k delete clusterrolebinding,clusterrole -l "oce-test-install=$P" --ignore-not-found >/dev/null
   local n
   for n in default openshift-dns openshift-ingress envoy-gateway-system; do
@@ -337,6 +347,7 @@ case "${1:-}" in
   chart-scope) shift; cmd_chart_scope ;;
   token) shift; cmd_token "$@" ;;
   verify) shift; cmd_verify "$@" ;;
+  revoke) shift; cmd_revoke ;;
   cleanup) shift; cmd_cleanup ;;
-  *) echo "usage: $0 render|prepare|guard-ready|watch-envoy|chart-scope|token FILE|verify FILE|cleanup" >&2; exit 2 ;;
+  *) echo "usage: $0 render|prepare|guard-ready|watch-envoy|chart-scope|token FILE|verify FILE|revoke|cleanup" >&2; exit 2 ;;
 esac
