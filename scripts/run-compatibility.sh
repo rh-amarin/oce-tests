@@ -31,6 +31,7 @@ fi
 result=INCONCLUSIVE
 reason='test did not complete'
 step=''
+category=''
 for round in 1 2 3; do
   if ! python3 -I "$ROOT/scripts/gate.py" --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null; then
     result=INCONCLUSIVE; reason='issue authorization was removed or cannot be verified'; break
@@ -56,6 +57,8 @@ for round in 1 2 3; do
   export ENMAAS_API_KEY_FILE=$upstream_key
   step=$(jq -r '.failed_step // ""' "$WORK_DIR/agent-result.json" 2>/dev/null || true)
   case "$step" in ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;; *) step=unknown ;; esac
+  category=$(jq -r '.failure_category // ""' "$WORK_DIR/agent-result.json" 2>/dev/null || true)
+  case "$category" in ''|permission|missing-resource|template|timeout|network|unknown) ;; *) category=unknown ;; esac
   printf '%s\t%s\t%s\t%s\n' "$round" "$rc" "${step:--}" "$(($(date +%s)-round_started))" >> "$WORK_DIR/rounds.tsv"
   if [ "$rc" = 0 ] && jq -e --arg sha "$candidate" '.result == "PASS" and .exit_code == 0 and .candidate_sha == $sha' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
     result=PASS; reason="installation and agent challenge passed in attempt $round"; break
@@ -91,9 +94,7 @@ for round in 1 2 3; do
   git -C "$ROOT" show "$candidate:install-oce.sh" > "$dir/input/repo/install-oce.sh"
   git -C "$ROOT" show "$base:keycloak.sh" > "$dir/input/repo/keycloak.sh"
   cp -R "$ROOT/knowledge" "$dir/input/repo/knowledge"
-  category=$(jq -r '.failure_category // "unknown"' "$WORK_DIR/agent-result.json" 2>/dev/null || echo unknown)
-  case "$category" in permission|missing-resource|template|timeout|network|unknown) ;; *) category=unknown ;; esac
-  printf 'Installer failed at the %s stage. Failure category: %s. No raw logs are provided.\n' "$step" "$category" > "$dir/input/log.txt"
+  printf 'Installer failed at the %s stage. Failure category: %s. No raw logs are provided.\n' "$step" "${category:-unknown}" > "$dir/input/log.txt"
   jq -n --arg step "$step" --argjson round "$round" '{failed_step:$step,round:$round,max_rounds:3}' > "$dir/input/meta.json"
   cp "$ROOT/skills/oce-install-test/SKILL.md" "$dir/input/SKILL.md"
   if ! env -i PATH="$PATH" HOME="$HOME" GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
@@ -110,7 +111,7 @@ for round in 1 2 3; do
     elif grep -Fq 'Failed to enable providers v2' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend could not enable gateway providers'
     elif grep -Eiq 'unknown gateway|gateway.*not found' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend could not find its gateway'
     elif grep -Eiq 'unauthenticated|unauthorized|permission denied|forbidden' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend gateway or model authorization failed'
-    elif grep -Eiq 'validation.*fail|schema.*invalid' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend output validation failed'; fi
+    elif grep -Eiq 'validation: failed|schema validation error|fail: (output directory|agent-result.json)'  "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend output validation failed'; fi
     jq -n --arg stage "$stage" --arg reason "$detail" --argjson round "$round" '{stage:$stage,reason:$reason,round:$round}' > "$WORK_DIR/fixer-error.json"
     reason=$detail; break
   fi
@@ -140,6 +141,6 @@ for round in 1 2 3; do
   rm -rf "$WORK_DIR/run-dir"
 done
 jq -n --arg result "$result" --arg reason "$reason" --arg issue "$ISSUE" --arg prefix "${OCE_TEST_PREFIX:-fs$ISSUE}" \
-  --arg base "$base" --arg candidate "$candidate" --arg tested "$tested_sha" --arg failed "$step" --argjson rounds "$round" --argjson seconds "$(($(date +%s)-started))" \
-  '{result:$result,reason:$reason,issue:$issue,prefix:$prefix,base_sha:$base,candidate_sha:$candidate,tested_sha:$tested,failed_step:$failed,rounds:$rounds,max_rounds:3,seconds:$seconds}' > "$WORK_DIR/state.json"
+  --arg base "$base" --arg candidate "$candidate" --arg tested "$tested_sha" --arg failed "$step" --arg category "$category" --argjson rounds "$round" --argjson seconds "$(($(date +%s)-started))" \
+  '{result:$result,reason:$reason,issue:$issue,prefix:$prefix,base_sha:$base,candidate_sha:$candidate,tested_sha:$tested,failed_step:$failed,failure_category:$category,rounds:$rounds,max_rounds:3,seconds:$seconds}' > "$WORK_DIR/state.json"
 [ "$result" = PASS ]
