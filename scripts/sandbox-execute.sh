@@ -88,13 +88,22 @@ phase sandbox-exec
 rc=0
 # Bound captured output and do not expose sandbox-controlled logs in Actions.
 (ulimit -f 2048; openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox exec --no-login-shell --no-tty \
-  --workdir /sandbox/oce-workspace --timeout 2700 "${args[@]}" "$OCE_EXEC_NAME" -- /bin/sh -c \
-  'set -eu; actual=$(sha256sum install-oce.sh); test "${actual%% *}" = "$1"; printf "OCE_SANDBOX: verified\\n"; exec bash scripts/sandbox-install.sh' \
-  oce-test "$installer_sha") >"$tmp/output" 2>/dev/null || rc=$?
+  --workdir /sandbox --timeout 2700 "${args[@]}" "$OCE_EXEC_NAME" -- /bin/sh -c \
+  'set -eu; printf "OCE_SANDBOX: entered\\n"; cd /sandbox/oce-workspace || { printf "OCE_SANDBOX: missing-workspace\\n"; exit 1; }; test -f install-oce.sh || { printf "OCE_SANDBOX: missing-installer\\n"; exit 1; }; command -v sha256sum >/dev/null || { printf "OCE_SANDBOX: missing-hash-tool\\n"; exit 1; }; actual=$(sha256sum install-oce.sh); test "${actual%% *}" = "$1" || { printf "OCE_SANDBOX: hash-mismatch\\n"; exit 1; }; printf "OCE_SANDBOX: verified\\n"; exec bash scripts/sandbox-install.sh' \
+  oce-test "$installer_sha") >"$tmp/output" 2>"$tmp/exec-error" || rc=$?
 if [ "$rc" != 0 ]; then
   if grep -qx 'OCE_SANDBOX: missing-KUBE_TOKEN' "$tmp/output"; then phase sandbox-exec-credential
   elif grep -Eq '^OCE_SANDBOX: missing-(OCE_TEST_API_URL|OCE_PREFIX|OCE_GATEWAY_IP|FULLSEND_OUTPUT_DIR)$' "$tmp/output"; then phase sandbox-exec-environment
-  elif ! grep -qx 'OCE_SANDBOX: verified' "$tmp/output"; then phase sandbox-exec-entry
+  elif grep -qx 'OCE_SANDBOX: missing-workspace' "$tmp/output"; then phase sandbox-exec-workspace
+  elif grep -qx 'OCE_SANDBOX: missing-installer' "$tmp/output"; then phase sandbox-exec-source
+  elif grep -qx 'OCE_SANDBOX: missing-hash-tool' "$tmp/output"; then phase sandbox-exec-hash-tool
+  elif grep -qx 'OCE_SANDBOX: hash-mismatch' "$tmp/output"; then phase sandbox-exec-hash-mismatch
+  elif ! grep -qx 'OCE_SANDBOX: entered' "$tmp/output"; then
+    if grep -Eiq 'unexpected argument|unknown (flag|option)|unrecognized (argument|option)' "$tmp/exec-error"; then phase sandbox-exec-cli
+    elif grep -Eiq 'permission denied|unauthorized|forbidden|unauthenticated' "$tmp/exec-error"; then phase sandbox-exec-auth
+    elif grep -Eiq 'timed? out|deadline exceeded|timeout' "$tmp/exec-error"; then phase sandbox-exec-timeout
+    else phase sandbox-exec-entry; fi
+  elif ! grep -qx 'OCE_SANDBOX: verified' "$tmp/output"; then phase sandbox-exec-verify
   elif ! grep -qx 'OCE_SANDBOX: ready' "$tmp/output"; then phase sandbox-exec-setup
   elif grep -qx 'OCE installation: FAIL' "$tmp/output"; then phase sandbox-exec-preflight
   else phase sandbox-exec-installer; fi
