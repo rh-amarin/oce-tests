@@ -765,6 +765,19 @@ stage_model_source() {
   model_source_body
 }
 
+# OCE changed static template destinations from `method` to `methods`.
+# Inspect the tested release's contract; an unknown shape must fail closed.
+model_template_request() {
+  local contract=$1 namespace=$2 host=$3 shape
+  if grep -Fq 'ExplicitDestinationsSchema' "$contract"; then shape=methods
+  elif grep -Fq 'StaticKeyDestinationsSchema' "$contract"; then shape=method
+  else echo 'unsupported OCE connection-template contract' >&2; return 1; fi
+  jq -n --arg ns "$namespace" --arg host "$host" --arg shape "$shape" '
+    {displayName:"oce-test-enmaas",mode:"static",namespaceId:$ns,destinations:
+      (["/v1/responses","/v1/chat/completions"] | map(
+        {host:$host,port:443,path:.} + (if $shape == "methods" then {methods:["POST"]} else {method:"POST"} end)))}'
+}
+
 model_source_body() {
   local namespace modelSource model_host
   model_source_phase endpoint
@@ -797,9 +810,7 @@ model_source_body() {
   # This OCE revision has no /secrets endpoint. A custom endpoint needs a Static Connection Template
   # that names the exact requests, then a static Source that points at it and carries the key.
   model_source_phase template-create
-  jq -n --arg ns "$namespace" --arg host "$model_host" '{displayName:"oce-test-enmaas",mode:"static",namespaceId:$ns,destinations:[
-      {host:$host,port:443,path:"/v1/responses",method:"POST"},
-      {host:$host,port:443,path:"/v1/chat/completions",method:"POST"}]}' |
+  model_template_request "$RUN_DIR/oce-src/packages/contracts/src/api/connection-templates.ts" "$namespace" "$model_host" |
     create_once model-template /connection-templates
   local template; template=$(jq -er '.data.id' "$RUN_DIR/model-template.json")
   model_source_phase source-create
