@@ -14,7 +14,7 @@ for f in gateway.json oidc.json callback-ca.pem; do printf 'fixture' > "$tmp/inp
 cat > "$tmp/bin/openshell" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CALL_LOG"
-case "$*" in *'sandbox exec'*) printf 'OCE installation: PASS\n' ;; *'sandbox list'*) printf '{"sandboxes":[],"next_page_token":""}\n' ;; esac
+case "$*" in *'sandbox create'*) if [ -n "${CREATE_FAILURE:-}" ]; then printf '%s\n' "$CREATE_FAILURE" >&2; exit 1; fi ;; *'sandbox exec'*) printf 'OCE installation: PASS\n' ;; *'sandbox list'*) printf '{"sandboxes":[],"next_page_token":""}\n' ;; esac
 EOS
 chmod +x "$tmp/bin/openshell"
 git -C "$repo" init -q
@@ -27,6 +27,16 @@ bash "$repo/scripts/sandbox-execute.sh"
 jq -e '.result == "PASS" and (.candidate_sha | length == 40)' "$tmp/result.json" >/dev/null
 for op in create upload exec delete; do grep -q "sandbox $op" "$CALL_LOG"; done
 ! grep -q 'client_secret\|KUBE_TOKEN=' "$CALL_LOG"
+# Startup diagnostics are fixed categories; raw output can contain credentials.
+mkdir -p "$tmp/work"
+export WORK_DIR="$tmp/work"
+for fixture in 'unexpected argument:secret-token|cli' 'permission denied secret-token|auth' 'failed to pull image secret-token|image' 'invalid policy secret-token|policy' 'deadline exceeded secret-token|timeout' 'provider not found secret-token|provider' 'opaque secret-token|unknown'; do
+  export CREATE_FAILURE=${fixture%|*}
+  if bash "$repo/scripts/sandbox-execute.sh" > "$tmp/out" 2>&1; then echo 'failed create accepted' >&2; exit 1; fi
+  [ "$(cat "$WORK_DIR/install-phase")" = "sandbox-create-${fixture#*|}" ]
+  ! grep -q 'secret-token' "$tmp/out" "$WORK_DIR/install-phase"
+done
+unset CREATE_FAILURE WORK_DIR
 # Changes outside the installer must not reach a sandbox.
 printf 'changed\n' >> "$repo/scripts/sandbox-install.sh"
 git -C "$repo" add scripts/sandbox-install.sh
