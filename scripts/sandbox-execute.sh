@@ -24,6 +24,8 @@ case "$OCE_PREFIX" in fs[0-9]*) ;; *) echo 'invalid install prefix' >&2; exit 1;
 for f in gateway.json oidc.json callback-ca.pem; do
   [ -f "$OCE_INSTALL_INPUT/$f" ] && [ ! -L "$OCE_INSTALL_INPUT/$f" ] || { echo 'missing sandbox input' >&2; exit 1; }
 done
+phase() { [ -z "${WORK_DIR:-}" ] || printf '%s\n' "$1" > "$WORK_DIR/install-phase"; }
+phase sandbox-source
 tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/oce-exec.XXXXXXXX")
 created=no
 cleanup() {
@@ -56,10 +58,13 @@ installer_sha=$(shasum -a 256 "$tmp/source/install-oce.sh" | cut -d ' ' -f 1)
 image=quay.io/amarin/hypershell-oce@sha256:d860fd1d5818925db0c80f9d95156fd25c0e2bd2622b332dd36af155ee250121
 # A failed or interrupted create may have reached the server; attempt cleanup.
 created=yes
+phase sandbox-create
 openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox create --name "$OCE_EXEC_NAME" --from "$image" \
   --policy "$ROOT/.fullsend/policies/oce-install.yaml" --provider oce-test-kube --no-auto-providers \
   --no-tty --detach -- /bin/sleep 3600 >/dev/null
+phase sandbox-upload-source
 openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox upload --no-git-ignore "$OCE_EXEC_NAME" "$tmp/source" /sandbox/oce-workspace >/dev/null
+phase sandbox-upload-input
 openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox upload --no-git-ignore "$OCE_EXEC_NAME" "$OCE_INSTALL_INPUT" /tmp/oce-input >/dev/null
 args=()
 for key in OCE_TEST_API_URL OCE_PREFIX OCE_GATEWAY_IP OCE_CHANNEL OCE_COMMIT OCE_CONTROLLER_IMAGE OCE_RUNTIME_IMAGE OCE_INFERENCE_PROXY_HOST ENVOY_VERSION KEYCLOAK_URL KEYCLOAK_REALM; do
@@ -67,6 +72,7 @@ for key in OCE_TEST_API_URL OCE_PREFIX OCE_GATEWAY_IP OCE_CHANNEL OCE_COMMIT OCE
   [ -z "$value" ] || args+=(--env "$key=$value")
 done
 args+=(--env FULLSEND_OUTPUT_DIR=/tmp/oce-output --env GOPATH=/sandbox/go --env GOCACHE=/sandbox/.cache/go-build)
+phase sandbox-exec
 rc=0
 # Bound captured output and do not expose sandbox-controlled logs in Actions.
 (ulimit -f 2048; openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox exec --no-login-shell --no-tty \

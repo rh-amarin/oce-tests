@@ -214,16 +214,31 @@ cmd_cleanup() {
       jq -n --arg prefix "$PREFIX" '{prefix:$prefix, gone:false, reason:"install ownership was not established"}' > "$WORK_DIR/cleanup.json"
       return 1
     fi
-    # The installer ServiceAccount first: its token stops working at once. Then the install itself,
-    # then the cluster-scoped leftovers of the narrow identity (found by the prefix label).
+    # Revoke first, but leave the namespaces present until the trusted
+    # uninstall has removed its Helm release, Keycloak client and tenant data.
     IDENTITY=${OCE_IDENTITY_SCRIPT:-$ROOT/scripts/sandbox-identity.sh}
     rm -f "$WORK_DIR/installer-token"
-    with_timeout "$CLEANUP_TIMEOUT" bash "$IDENTITY" cleanup > "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
+    if ! with_timeout "$CLEANUP_TIMEOUT" bash "$IDENTITY" revoke > "$WORK_DIR/cleanup.log" 2>&1; then
+      jq -n --arg prefix "$PREFIX" '{prefix:$prefix,gone:false,reason:"installer identity revocation is uncertain"}' > "$WORK_DIR/cleanup.json"
+      return 1
+    fi
     CONFIRM=yes with_timeout "$CLEANUP_TIMEOUT" "$INSTALL" uninstall all >> "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
-    with_timeout "$CLEANUP_TIMEOUT" bash "$IDENTITY" cleanup >> "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
+    # Preserve the remaining resources for recovery if the uninstall failed.
     if [ "$rc" = 0 ]; then
-      local remaining
-      if remaining=$(kubectl --kubeconfig "$KUBECONFIG" get ns "$PREFIX-system" "$PREFIX-db" "$PREFIX-bridge" --ignore-not-found -o name) && [ -z "$remaining" ]; then gone=yes; fi
+      with_timeout "$CLEANUP_TIMEOUT" bash "$IDENTITY" cleanup >> "$WORK_DIR/cleanup.log" 2>&1 || rc=$?
+    fi
+    if [ "$rc" = 0 ]; then
+      local remaining named shared cluster tries=0
+      # Namespace deletion is asynchronous. Do not retry or publish a clean
+      # result until the namespaces and labelled cluster/shared RBAC are gone.
+      while [ "$tries" -lt 40 ]; do
+        remaining=$(kubectl --kubeconfig "$KUBECONFIG" --request-timeout=15s get namespace -l "oce-test-install=$PREFIX" -o name) || break
+        named=$(kubectl --kubeconfig "$KUBECONFIG" --request-timeout=15s get namespace "$PREFIX-system" "$PREFIX-db" "$PREFIX-bridge" --ignore-not-found -o name) || break
+        shared=$(kubectl --kubeconfig "$KUBECONFIG" --request-timeout=15s -n envoy-gateway-system get role,rolebinding,networkpolicy -l "oce-test-install=$PREFIX" -o name) || break
+        cluster=$(kubectl --kubeconfig "$KUBECONFIG" --request-timeout=15s get clusterrole,clusterrolebinding -l "oce-test-install=$PREFIX" -o name) || break
+        if [ -z "$remaining$named$shared$cluster" ]; then gone=yes; break; fi
+        tries=$((tries + 1)); sleep 3
+      done
     fi
     jq -n --arg prefix "$PREFIX" --argjson rc "$rc" --arg gone "$gone" '{prefix:$prefix, delete_exit:$rc, gone:($gone=="yes")}' > "$WORK_DIR/cleanup.json"
     [ "$gone" = yes ] && [ "$rc" = 0 ]
