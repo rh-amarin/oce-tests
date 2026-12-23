@@ -2,9 +2,6 @@
 #
 #   gate   who may start it: a human with write access adds agent/oce-test
 #   run    install in a Fullsend sandbox; always delete the install and post the report
-#   sweep  nightly: delete fs* installs older than 3 hours (lost runs), except
-#          those whose issue has the label agent/keep-install; then hyp0
-#          gateways left by finished runs (same exception)
 #
 # Setup: docs/setup-credentials.md. Kill switch: repository variable OCE_TEST_ENABLED=false.
 name: OCE install test
@@ -17,71 +14,23 @@ on:
       issue_number:
         description: "Issue number (the gate still applies)"
         required: true
-      create_probe_issue:
-        description: "Create a manual-only test issue without launching installation"
-        type: boolean
-        default: false
-      intake_probe:
-        description: "Read-only intake probe; do not run the installation"
+      validation_mode:
+        description: "Validate the workflow branch using an already authorized issue"
         type: boolean
         default: false
       silent_test:
         description: "Write the report to the Actions summary instead of the issue"
         type: boolean
         default: false
-  schedule:
-    - cron: "17 3 * * *" # nightly sweep
 
 permissions:
   contents: read
   issues: read
 
 jobs:
-  intake_probe:
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.intake_probe == 'true' && github.event.inputs.create_probe_issue != 'true' && github.repository == 'rh-amarin/oce-tests'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      issues: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Validate existing issue with a synthetic label event
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OCE_PROBE_ISSUE: ${{ inputs.issue_number }}
-        run: |
-          set -euo pipefail
-          python3 -I scripts/oce_intake_probe.py > /dev/null
-          echo 'Read-only synthetic intake probe passed; no test was launched and no webhook was replayed.' >> "$GITHUB_STEP_SUMMARY"
-
-  create_probe_issue:
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.intake_probe == 'true' && github.event.inputs.create_probe_issue == 'true' && github.repository == 'rh-amarin/oce-tests'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      issues: write
-    steps:
-      - name: Create a manual-only issue without triggering other workflows
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # GitHub suppresses issue-triggered workflows for GITHUB_TOKEN writes.
-          # A human can later grant the label; manual-only blocks legacy install.
-          jq -n --arg title "OCE intake probe (Actions run $GITHUB_RUN_ID)" \
-            --arg body $'### OCE image channel\n\nlatest\n' \
-            '{title:$title,body:$body,labels:["agent/oce-test-manual-only"]}' > "$RUNNER_TEMP/issue.json"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues" --input "$RUNNER_TEMP/issue.json" > "$RUNNER_TEMP/result.json"
-          issue=$(jq -er '.number | select(type == "number" and . > 0)' "$RUNNER_TEMP/result.json")
-          echo "Created manual-only intake issue #$issue. No installation was launched." >> "$GITHUB_STEP_SUMMARY"
-
   gate:
     if: >-
-      vars.OCE_TEST_ENABLED != 'false' && github.event_name != 'schedule' &&
-      github.event.inputs.intake_probe != 'true' && github.event.inputs.create_probe_issue != 'true' &&
+      vars.OCE_TEST_ENABLED != 'false' && (vars.OCE_WORKFLOW_V2 == 'true' || (github.event_name == 'workflow_dispatch' && inputs.validation_mode == true)) && github.event_name != 'schedule' &&
       (github.event_name != 'issues' || (github.event.label.name == 'agent/oce-test' &&
        !contains(github.event.issue.labels.*.name, 'agent/oce-test-manual-only')))
     runs-on: ubuntu-latest
@@ -135,7 +84,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.authorized == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 240
     environment: oce-test
     permissions:
       contents: read
@@ -145,8 +94,10 @@ jobs:
     concurrency:
       group: oce-test
       cancel-in-progress: false
+      queue: max
     env:
       ISSUE: ${{ needs.gate.outputs.issue }}
+      OCE_RESULT_BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_mode == true && github.ref_name || 'main' }}
       OCE_SILENT_TEST: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.silent_test == 'true' && 'true' || 'false' }}
       OCE_TEST_PREFIX: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.silent_test == 'true' && format('fs{0}', github.run_id) || format('fs{0}', needs.gate.outputs.issue) }}
       REPOSITORY: ${{ github.repository }}
@@ -159,20 +110,23 @@ jobs:
       # Fullsend gateway: a throwaway hyp0 gateway where fullsend runs its agents (scripts/hosted/). OCE_FIXER_ON turns it on.
       OCE_FIXER_ON: "true"
       OCE_SANDBOX_MODE: "yes"
-      FULLSEND_VERSION: v0.55.0
-      OPENSHELL_VERSION: ${{ vars.OCE_OPENSHELL_VERSION || 'v0.1.11-rhaiv.1' }}
+      OCE_SAFE_CLEANUP: "yes"
+      FULLSEND_VERSION: v0.59.0
+      OPENSHELL_VERSION: ${{ vars.OCE_OPENSHELL_VERSION || 'v0.1.12-rhaiv.2' }}
       # CI token broker on hyp0: the run acts as the imported PlatformServiceAccount oce-fixer.
       HYPERSHELL_API_URL: ${{ vars.FLEET_API_URL || 'https://api.hyp0.infra.hypershell.app' }}
       CI_PROVIDER: ${{ vars.FLEET_CI_PROVIDER || 'github-actions' }}
       FLEET_AUD: ${{ vars.FLEET_AUDIENCE || 'openshell-fleet' }}
       BROKER_SERVICE_ACCOUNT: oce-fixer
+      OCE_SHARED_GATEWAY_ID: ${{ vars.OCE_SHARED_GATEWAY_ID || '3Ne5QNMgCvVh95cfBvIyWm9QEs4' }}
       ANTHROPIC_VERTEX_PROJECT_ID: ${{ vars.OCE_VERTEX_PROJECT_ID }}
       CLOUD_ML_REGION: ${{ vars.OCE_VERTEX_REGION || 'global' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Work directories
         # The runner context is not allowed in job-level env, so set them here.
@@ -181,6 +135,15 @@ jobs:
           echo "SECRETS_DIR=$RUNNER_TEMP/oce-secrets" >> "$GITHUB_ENV"
           echo "OCE_GW_DIR=$RUNNER_TEMP/oce-gateway" >> "$GITHUB_ENV"
           echo "OCE_TEST_GW_DIR=$RUNNER_TEMP/oce-test-gateway" >> "$GITHUB_ENV"
+
+      - name: Initialize result
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK_DIR"
+          chmod 700 "$WORK_DIR"
+          base=$(git rev-parse HEAD)
+          jq -n --arg issue "$ISSUE" --arg prefix "$OCE_TEST_PREFIX" --arg base "$base" \
+            '{result:"FAIL",reason:"run did not complete",issue:$issue,prefix:$prefix,base_sha:$base,candidate_sha:$base,tested_sha:"",rounds:0,max_rounds:3,seconds:0}' > "$WORK_DIR/state.json"
 
       - name: Status comment (running, updated every minute)
         if: env.OCE_SILENT_TEST != 'true'
@@ -212,7 +175,6 @@ jobs:
           [ -n "$OCE_HYP0_PSA_JSON" ] || { echo "::error::set the secret OCE_HYP0_PSA_JSON (docs/setup-credentials.md)"; exit 1; }
           printf '%s' "$OCE_HYP0_PSA_JSON" > "$SECRETS_DIR/psa.json"
           printf '%s' "$ENMAAS_API_KEY" > "$SECRETS_DIR/enmaas"
-          bash scripts/app-token.sh "$SECRETS_DIR/gh-token"
           printf '%s' "$OCE_VERTEX_SA_KEY" > "$SECRETS_DIR/vertex.json"
           {
             echo "OCE_VERTEX_KEY_FILE=$SECRETS_DIR/vertex.json"
@@ -282,7 +244,7 @@ jobs:
           rm -f "$SECRETS_DIR/sa.json"
           # Own hsctl config: the fullsend gateway's setup runs at the same time.
           HYPERSHELL_CONFIG=$OCE_TEST_GW_DIR/hsctl-config.yaml OCE_GW_DIR=$OCE_TEST_GW_DIR OCE_GW_MODE=external OCE_GW_NAME="oce-test-$ISSUE-$GITHUB_RUN_ID-external" \
-            OCE_GW_STALE_PREFIX="oce-test-$ISSUE- oce-fs$ISSUE-" OCE_SA_FILE="$SECRETS_DIR/sa.json" OCE_PSA_FILE="$SECRETS_DIR/psa.json" \
+            OCE_SA_FILE="$SECRETS_DIR/sa.json" OCE_PSA_FILE="$SECRETS_DIR/psa.json" \
             nohup bash scripts/hosted/gateway-up.sh > "$OCE_TEST_GW_DIR/up.log" 2>&1 &
           echo $! > "$OCE_TEST_GW_DIR/pid"
 
@@ -311,8 +273,10 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           mkdir -p "$WORK_DIR"
           bash scripts/openshell-version.sh "$WORK_DIR/openshell.json" 2>&1 | python3 -I scripts/redact.py
+          jq -e '.version | type == "string" and length > 0' "$WORK_DIR/openshell.json" >/dev/null ||
+            { echo "::error::OpenShell version could not be verified"; exit 1; }
 
-      - name: Install in Fullsend sandbox
+      - name: Test and repair in isolated sandboxes
         id: install
         continue-on-error: true
         env:
@@ -320,44 +284,17 @@ jobs:
           OCE_TEST_CA: ${{ secrets.OCE_TEST_CA }}
           KEYCLOAK_ADMIN_CLIENT_ID: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_ID }}
           KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           export PATH="$HOME/.local/bin:$PATH"
           printf '%s' "${KEYCLOAK_ADMIN_CLIENT_SECRET:-}" > "$SECRETS_DIR/kc-secret"
           export OCE_REDACT_VARS="KEYCLOAK_ADMIN_CLIENT_SECRET"
-          started=$(date +%s)
           rc=0
-          bash scripts/install-fullsend.sh 2>&1 | python3 -I scripts/redact.py || rc=$?
-          result=FAIL; reason="Fullsend installation did not complete"; failed=""
-          if [ "$rc" = 0 ] && jq -e '.result == "PASS" and .exit_code == 0' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
-            result=PASS; reason="Fullsend sandbox install passed"
-          elif [ -s "$WORK_DIR/agent-result.json" ]; then
-            failed=$(jq -r '.failed_step // ""' "$WORK_DIR/agent-result.json")
-          fi
-          # The validated result is still untrusted. Emit only a fixed stage name.
-          case "$failed" in
-            ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;;
-            *) failed=unknown ;;
-          esac
-          diag=null
-          if [ "$failed" = agent ] && jq -e '.agent_diagnostics | type == "object"' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
-            diag=$(python3 -I scripts/agent-diagnostics.py sanitize-result "$WORK_DIR/agent-result.json" 2>/dev/null) || diag=null
-          fi
-          echo "::notice title=OCE install result::result=$result stage=${failed:-none} launcher_exit=$rc"
-          if [ "$diag" != null ]; then
-            echo "::notice title=OCE agent diagnostics::$(printf '%s' "$diag" | jq -c .)"
-          fi
-          jq -n --arg result "$result" --arg reason "$reason" --arg prefix "$OCE_TEST_PREFIX" --arg issue "$ISSUE" --arg step "$failed" --argjson seconds "$(($(date +%s)-started))" --argjson limit "$OCE_DEADLINE_SECONDS" --argjson diag "$diag" '{result:$result,reason:$reason,prefix:$prefix,issue:$issue,failed_step:$step,seconds:$seconds,deadline_seconds:$limit,rounds:1,max_rounds:1} + (if $diag == null then {} else {agent_diagnostics:$diag} end)' > "$WORK_DIR/state.json"
-          # The agent's diagnosis of a failed install. It is untrusted text: only a
-          # fixed cause word, and redacted, shortened notes, go into the report.
-          : > "$WORK_DIR/fixes.jsonl"
-          if [ "$result" = FAIL ] && jq -e 'has("cause")' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
-            jq -c '{round:1, cause:(.cause // "unknown"), summary:((.summary // "") | .[0:300]), fix:((.fix // "") | .[0:300]),
-                    finding:((.finding // "") | .[0:600]), applied:(.patch_state == "guarded"), rejected:(.patch_state == "rejected")}' \
-              "$WORK_DIR/agent-result.json" | python3 -I scripts/redact.py > "$WORK_DIR/fixes.jsonl" || : > "$WORK_DIR/fixes.jsonl"
-          fi
+          bash scripts/run-compatibility.sh || rc=$?
+          result=$(jq -r '.result // "FAIL"' "$WORK_DIR/state.json" 2>/dev/null || echo FAIL)
           echo "result=$result" >> "$GITHUB_OUTPUT"
-          [ "$result" = PASS ]
+          [ "$rc" = 0 ] && [ "$result" = PASS ]
 
       - name: Delete the install
         if: always()
@@ -377,9 +314,13 @@ jobs:
         run: |
           set -uo pipefail
           export PATH="$HOME/.local/bin:$PATH"
-          if jq -e .kept "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
-            echo "keeping the external gateway $(cat "$OCE_TEST_GW_DIR/name" 2>/dev/null) with the install"
+          if jq -e '.kept == true' "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
+            echo "keeping the external gateway with the install"
             exit 0
+          fi
+          if [ -e "$WORK_DIR/owned-install" ] && ! jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
+            echo "::warning::install cleanup is uncertain; retaining its external gateway"
+            exit 1
           fi
           HYPERSHELL_CONFIG=$OCE_TEST_GW_DIR/hsctl-config.yaml OCE_GW_DIR=$OCE_TEST_GW_DIR bash scripts/hosted/gateway-down.sh 2>&1 | python3 -I scripts/redact.py
 
@@ -391,6 +332,16 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           sed -n '1,40p' "$OCE_GW_DIR/up.log" 2>/dev/null | python3 -I scripts/redact.py || true
           bash scripts/hosted/gateway-down.sh 2>&1 | python3 -I scripts/redact.py
+
+      - name: Mint repository reporting token
+        if: always() && env.OCE_SILENT_TEST != 'true'
+        env:
+          OCE_AGENT_APP_ID: ${{ secrets.OCE_AGENT_APP_ID }}
+          OCE_AGENT_APP_KEY: ${{ secrets.OCE_AGENT_APP_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$SECRETS_DIR"
+          bash scripts/app-token.sh "$SECRETS_DIR/gh-token"
 
       - name: Open the learning pull request
         id: pr
@@ -415,19 +366,14 @@ jobs:
             GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh label create agent/keep-install --repo "$REPOSITORY" --color FBCA04 \
               --description "The OCE install of this issue is kept; remove to delete it" 2>/dev/null || true
             GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue edit "$ISSUE" --repo "$REPOSITORY" --add-label agent/keep-install
-          elif ! jq -e .gone "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
+          elif ! jq -e '.gone == true or .reason == "install ownership was not established"' "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
             GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue edit "$ISSUE" --repo "$REPOSITORY" --add-label agent/needs-cleanup
           fi
           # Re-run = remove and add the label again.
-          GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue edit "$ISSUE" --repo "$REPOSITORY" --remove-label agent/oce-test || true
-          # Done: the install and its tests passed and the install is gone. A failed
-          # run, or one that left an install behind, stays open for a person.
-          if [ "$(jq -r .result "$WORK_DIR/state.json" 2>/dev/null)" = PASS ] &&
-             jq -e .gone "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
-            GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue close "$ISSUE" --repo "$REPOSITORY" --reason completed \
-              --comment "Done: OCE installed and tested successfully, and the install was deleted. Reopen the issue and add \`agent/oce-test\` to run it again." &&
-              echo "closed=true" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.validation_mode }}" != true ]; then
+            GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue edit "$ISSUE" --repo "$REPOSITORY" --remove-label agent/oce-test || true
           fi
+          # Keep the issue open while the result PR is awaiting review or merge.
 
       - name: Status comment (final)
         if: always() && env.OCE_SILENT_TEST != 'true'
@@ -459,72 +405,3 @@ jobs:
       - name: Fail an unsuccessful install
         if: always() && steps.install.outputs.result != 'PASS'
         run: exit 1
-
-  sweep:
-    if: github.event_name == 'schedule' && vars.OCE_TEST_ENABLED != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    environment: oce-test
-    permissions:
-      contents: read
-      issues: read
-      actions: read # is the run that made a gateway finished?
-      id-token: write # CI token broker on hyp0 (sweep-gateways.sh)
-    concurrency:
-      group: oce-test
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Delete fs* installs older than 3 hours
-        env:
-          OCE_TEST_API_URL: ${{ secrets.OCE_TEST_API_URL }}
-          OCE_TEST_CA: ${{ secrets.OCE_TEST_CA }}
-          OCE_TEST_TOKEN: ${{ secrets.OCE_TEST_TOKEN }}
-          KEYCLOAK_URL: ${{ vars.KEYCLOAK_URL }}
-          KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
-          KEYCLOAK_ADMIN_CLIENT_ID: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_ID }}
-          KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
-          OCE_HYP0_PSA_JSON: ${{ secrets.OCE_HYP0_PSA_JSON }}
-          GH_TOKEN: ${{ github.token }} # read issue labels (agent/keep-install)
-        run: |
-          set -euo pipefail
-          umask 077
-          d=$RUNNER_TEMP/s; mkdir -p "$d"
-          bash scripts/make-kubeconfig.sh "$d/kubeconfig"
-          # install-oce.sh wants an SA_FILE to exist; delete does not use it.
-          printf '%s' "$OCE_HYP0_PSA_JSON" > "$d/sa.json"
-          export KUBECONFIG=$d/kubeconfig SA_FILE=$d/sa.json OCE_REDACT_FILES="$d/oce-test-token:$d/sa.json"
-          export OCE_REDACT_VARS=KEYCLOAK_ADMIN_CLIENT_SECRET
-          cutoff=$(( $(date +%s) - 3 * 3600 ))
-          kubectl get ns -o json | jq -r --argjson c "$cutoff" \
-            '.items[] | select(.metadata.name | test("^fs[0-9]+-system$")) |
-             select((.metadata.creationTimestamp | fromdateiso8601) < $c) | .metadata.name | sub("-system$"; "")' |
-          while read -r p; do
-            n=${p#fs}
-            # Kept on purpose: the issue has the label agent/keep-install.
-            # If the labels cannot be read, keep it too: never delete a kept install by mistake.
-            if ! labels=$(gh issue view "$n" --repo "$GITHUB_REPOSITORY" --json labels -q '.labels[].name'); then
-              echo "::warning::could not read the labels of issue $n; keeping $p"; continue
-            fi
-            if printf '%s\n' "$labels" | grep -qx agent/keep-install; then
-              echo "keeping $p (issue $n has agent/keep-install)"; continue
-            fi
-            echo "sweeping $p"
-            ISSUE=$n WORK_DIR=$RUNNER_TEMP/w-$p bash scripts/run-oce-test.sh cleanup 2>&1 | python3 -I scripts/redact.py || echo "::warning::could not delete $p"
-          done
-          rm -rf "$d"
-
-      - name: Delete hyp0 gateways left by finished runs
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HYPERSHELL_API_URL: ${{ vars.FLEET_API_URL || 'https://api.hyp0.infra.hypershell.app' }}
-          CI_PROVIDER: ${{ vars.FLEET_CI_PROVIDER || 'github-actions' }}
-          FLEET_AUD: ${{ vars.FLEET_AUDIENCE || 'openshell-fleet' }}
-          BROKER_SERVICE_ACCOUNT: oce-fixer
-        run: |
-          set -euo pipefail
-          bash scripts/hosted/hosted-install.sh hsctl
-          export PATH="$HOME/.local/bin:$PATH"
-          bash scripts/hosted/sweep-gateways.sh 2>&1 | python3 -I scripts/redact.py

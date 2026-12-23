@@ -164,8 +164,7 @@ ctl fixok STUB_FIXER=fix
 check "T3 fix: no fixer-error file when the fixer worked" test ! -e "$W/fixer-error.json"
 
 t0=$(date +%s)
-# Leave time for preflight on busy CI runners, while still testing termination.
-ctl deadline STUB_SLEEP=30 OCE_DEADLINE_SECONDS=10
+ctl deadline STUB_SLEEP=30 OCE_DEADLINE_SECONDS=3
 el=$(( $(date +%s) - t0 ))
 check "T3 deadline: FAIL on the time limit" [ "$(st .result)" = FAIL ]
 check "T3 deadline: install killed with 124" [ "$(cut -f2 "$W/rounds.tsv" | head -1)" = 124 ]
@@ -229,7 +228,7 @@ echo '{"round":1,"applied":true,"cause":"script","summary":"s","fix":"f"}' > "$W
 mkdir -p "$F/gw"; echo oce-test-1-1-fullsend > "$F/gw/name"; echo 95 > "$F/gw/ready"
 OCE_GW_DIR=$F/gw bash "$ROOT/scripts/render-report.sh" "$W13" https://run "" > "$TMP/t13.md"
 check "T13 report: fixer runs table" grep -q '| 1 | claude-opus-5-5 | medium | 30.5s | 75s | \$0.40 | passed | patch applied |' "$TMP/t13.md"
-check "T13 report: gateway line" grep -q 'oce-test-1-1-fullsend. on hyp0 was ready after 95 s' "$TMP/t13.md"
+check "T13 report: gateway line" grep -q 'on hyp0 was ready and is retained for reuse' "$TMP/t13.md"
 
 # T14: the OpenShell version of the gateway under test is in the report.
 echo '{"gateway_server":"https://gw-x.hyp1-hub.example:443","version":"0.1.11-rhaiv.1","status":"Connected"}' > "$W13/openshell.json"

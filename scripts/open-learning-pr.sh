@@ -1,81 +1,111 @@
 #!/usr/bin/env bash
-# Open the learning pull request: script fixes and new findings from one run.
-# Usage: open-learning-pr.sh WORK_DIR
-# Needs GH_TOKEN (GitHub App installation token), REPOSITORY (owner/name), ISSUE.
-# Only allowlisted paths are committed. Never pushes to main, never merges.
-# Prints the PR URL, or nothing when there is nothing to propose.
+# Publish the latest result as one draft PR for the issue. A tested fix is a
+# separate parent commit; an unverified fix is recorded on a separate ref.
 set -euo pipefail
 umask 077
+set +x
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 W=${1:?usage: open-learning-pr.sh WORK_DIR}
-: "${GH_TOKEN:?}"; : "${REPOSITORY:?}"; : "${ISSUE:?}"
-cd "$ROOT"
-# A patch proposed by the sandbox agent after a failed install (see
-# .fullsend/scripts/post-oce-install.sh). It is only applied to the checkout so
-# it can be committed to a branch: it is never run in this job.
-if [ -s "$W/proposed.patch" ]; then
-  "$ROOT/scripts/guard-patch.sh" "$W/proposed.patch" >&2
-  git apply --check "$W/proposed.patch" >&2 && git apply "$W/proposed.patch" ||
-    { echo "warning: the proposed patch does not apply to this checkout" >&2; }
+: "${GH_TOKEN:?}" "${REPOSITORY:?}" "${ISSUE:?}" "${GITHUB_RUN_ID:?}"
+[[ "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$ISSUE" =~ ^[0-9]+$ && "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]] || exit 1
+[ -s "$W/state.json" ] || { echo 'no completed result to publish' >&2; exit 1; }
+base=$(jq -er '.base_sha | select(test("^[0-9a-f]{40}$"))' "$W/state.json")
+candidate=$(jq -er '.candidate_sha | select(test("^[0-9a-f]{40}$"))' "$W/state.json")
+tested=$(jq -r '.tested_sha // ""' "$W/state.json")
+result=$(jq -er '.result | select(. == "PASS" or . == "FAIL")' "$W/state.json")
+[ "$(git -C "$ROOT" rev-parse HEAD)" = "$base" ] || { echo 'protected baseline changed' >&2; exit 1; }
+git -C "$ROOT" merge-base --is-ancestor "$base" "$candidate"
+if [ "$candidate" != "$base" ]; then
+  [ "$(git -C "$ROOT" diff --no-renames --name-only "$base" "$candidate")" = install-oce.sh ] || { echo 'invalid candidate' >&2; exit 1; }
 fi
-changed=$(git status --porcelain -- install-oce.sh keycloak.sh knowledge | awk '{print $2}')
-[ -n "$changed" ] || exit 0
-# Anything outside the allowlist means something went wrong: stop.
-other=$(git status --porcelain | awk '{print $2}' | grep -vE '^(install-oce\.sh|keycloak\.sh|knowledge/.*)$' || true)
-[ -z "$other" ] || { echo "error: unexpected changes outside the allowlist:" >&2; echo "$other" >&2; exit 1; }
-# Final guard over the whole change, the same rules as for each patch.
-git diff -- install-oce.sh keycloak.sh > "$W/final.diff"
-git ls-files --others --exclude-standard -- knowledge | while read -r f; do git diff --no-index /dev/null "$f" || true; done >> "$W/final.diff"
-"$ROOT/scripts/guard-patch.sh" "$W/final.diff" >&2
-
-result=$(jq -r .result "$W/state.json" 2>/dev/null || echo FAIL)
-branch=oce-agent/issue-$ISSUE
-git checkout -q -B "$branch"
-git add -- install-oce.sh keycloak.sh knowledge
-git -c user.name="rh-amarin-oce-agent[bot]" -c user.email="rh-amarin-oce-agent[bot]@users.noreply.github.com" \
-  commit -q -F - <<EOF
-fix(oce-tests): fixes and findings from issue #$ISSUE
-
-Run result: $result. See the issue for the report.
-
-Assisted-by: Claude
+if [ "$result" = PASS ] && { [ "$tested" != "$candidate" ] || ! jq -e '.gone == true' "$W/cleanup.json" >/dev/null 2>&1; }; then
+  result=FAIL
+  jq '.result = "FAIL" | .reason = "test verification or cleanup was uncertain"' "$W/state.json" > "$W/state.tmp"
+  mv "$W/state.tmp" "$W/state.json"
+fi
+if [ "$result" = PASS ]; then parent=$candidate; else parent=$base; fi
+branch="oce-agent/issue-$ISSUE"
+base_branch=${OCE_RESULT_BASE:-main}
+[[ "$base_branch" =~ ^[A-Za-z0-9._/-]+$ && "$base_branch" != *..* && "$base_branch" != /* && "$base_branch" != */ ]] || exit 1
+remote="https://github.com/$REPOSITORY.git"
+askpass=$(mktemp "${RUNNER_TEMP:-/tmp}/oce-askpass.XXXXXXXX")
+trap 'rm -f "$askpass"' EXIT
+cat > "$askpass" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in *sername*) printf '%s\n' x-access-token;; *) printf '%s\n' "$GH_TOKEN";; esac
 EOF
-git push -q --force-with-lease "https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORY}.git" "HEAD:refs/heads/$branch" 2>&1 |
-  python3 -I "$ROOT/scripts/redact.py" >&2
-
-body=$W/pr-body.md
-{
-  echo "Fixes and findings from the OCE install test on issue #$ISSUE."
-  echo
-  echo "- Run result: **$result**"
-  echo "- Rounds: $(jq -r '"\(.rounds) of \(.max_rounds)"' "$W/state.json" 2>/dev/null)"
-  echo
-  echo "## What the agent changed"
-  echo
-  jq -r 'select(.applied) | "- Round \(.round) (cause: \(.cause)): \(.summary) Fix: \(.fix)"' "$W/fixes.jsonl" 2>/dev/null | cut -c1-600
-  echo
-  if [ -s "$W/proposed.patch" ]; then
-    echo "The install **failed** first. The agent proposed this patch from the failure log."
-    echo "It has **not been tested**: a verification run must pass before you merge it."
-  elif [ "$result" = PASS ]; then
-    echo "The run passed with these changes."
-  else
-    echo "**The run did not pass with these changes.**"
-  fi
-  [ "$result" = PASS ] || echo "This PR is a draft. Check it before you use it."
-  echo
-  echo "Review the diff with care: the agent wrote it. CODEOWNERS review is required."
-  echo
-  echo "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
-} | python3 -I "$ROOT/scripts/redact.py" > "$body"
-
-draft=""; [ "$result" = PASS ] || draft=--draft
-existing=$(gh pr list --repo "$REPOSITORY" --head "$branch" --json url -q '.[0].url' 2>/dev/null || true)
+chmod 700 "$askpass"
+export GIT_ASKPASS=$askpass GIT_TERMINAL_PROMPT=0
+remote_base=$(git -C "$ROOT" ls-remote --heads "$remote" "refs/heads/$base_branch" | awk '{print $1}')
+[ "$remote_base" = "$base" ] || { echo 'result base changed since the test; refusing to publish' >&2; exit 1; }
+existing=$(git -C "$ROOT" ls-remote --heads "$remote" "refs/heads/$branch" | awk '{print $1}')
+pr_url=''
 if [ -n "$existing" ]; then
-  gh pr edit "$existing" --repo "$REPOSITORY" --body-file "$body" >/dev/null
-  echo "$existing"
+  [[ "$existing" =~ ^[0-9a-f]{40}$ ]] || exit 1
+  pr_url=$(gh pr list --repo "$REPOSITORY" --head "$branch" --state open --json url,author,baseRefName \
+    --jq '.[] | select(.author.login == "rh-amarin-oce-agent[bot]" and .baseRefName == "'"$base_branch"'") | .url')
+  [ -n "$pr_url" ] && [ "$(printf '%s\n' "$pr_url" | wc -l | tr -d ' ')" = 1 ] || { echo 'existing branch is not the expected bot PR' >&2; exit 1; }
+  git -C "$ROOT" fetch -q --no-tags "$remote" "$existing"
+  [ "$(git -C "$ROOT" show -s --format=%ae "$existing")" = '370275005+rh-amarin-oce-agent[bot]@users.noreply.github.com' ] || { echo 'existing PR has human changes; refusing to replace them' >&2; exit 1; }
+  [ "$(git -C "$ROOT" show -s --format=%s "$existing")" = "Record OCE test result for issue #$ISSUE" ] || { echo 'existing PR has unexpected changes' >&2; exit 1; }
+fi
+if [ "$result" != PASS ] && [ "$candidate" != "$base" ]; then
+  fix_branch="oce-candidate/issue-$ISSUE-run-$GITHUB_RUN_ID"
+  [ -z "$(git -C "$ROOT" ls-remote --heads "$remote" "refs/heads/$fix_branch")" ] || { echo 'candidate branch already exists' >&2; exit 1; }
+  git -C "$ROOT" push -q "$remote" "$candidate:refs/heads/$fix_branch"
+  printf 'https://github.com/%s/commit/%s\n' "$REPOSITORY" "$candidate" > "$W/proposed-url"
+fi
+# Run in a temporary worktree so no untrusted installer is executed here.
+worktree="$W/result-pr"
+git -C "$ROOT" worktree add -q --detach "$worktree" "$parent"
+trap 'git -C "$ROOT" worktree remove -f "$worktree" >/dev/null 2>&1 || true; rm -f "$askpass"' EXIT
+mkdir -p "$worktree/results"
+channel=${OCE_CHANNEL:-latest}
+[[ "$channel" =~ ^[a-z0-9][a-z0-9._-]{0,31}$ ]] || exit 1
+index="$worktree/results/index.json"
+if [ -e "$index" ]; then
+  [ -f "$index" ] && [ ! -L "$index" ] && [ "$(wc -c < "$index")" -le 1000000 ] || exit 1
+  jq -e 'type == "object" and .schema == 1 and (.tests | type == "object")' "$index" >/dev/null
 else
-  gh pr create --repo "$REPOSITORY" --head "$branch" --base main $draft \
-    --title "fix(oce-tests): fixes and findings from issue #$ISSUE" \
-    --body-file "$body" --label agent/reviewable-code
+  printf '{"schema":1,"tests":{}}\n' > "$index"
+fi
+revision=''
+if [ -s "$W/run-dir/versions.json" ]; then
+  revision=$(jq -er '.oce.revision | select(type == "string" and test("^[0-9a-f]{40}$"))' "$W/run-dir/versions.json") || exit 1
+fi
+openshell_version=''
+if [ -s "$W/openshell.json" ] && jq -e '.version | type == "string" and test("^[A-Za-z0-9._+-]{1,80}$")' "$W/openshell.json" >/dev/null; then
+  openshell_version=$(jq -r .version "$W/openshell.json")
+fi
+jq --arg issue "$ISSUE" --arg result "$result" --arg channel "$channel" --arg revision "$revision" --arg base "$base" \
+  --arg openshell "$openshell_version" --arg tested "$tested" --arg run "https://github.com/$REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+  '.tests[$issue] = {result:$result,oce_channel:$channel,oce_revision:$revision,openshell_version:$openshell,base_commit:$base,tested_commit:$tested,run:$run}' \
+  "$index" > "$W/index.json"
+cp "$W/index.json" "$index"
+git -C "$worktree" add -- results/index.json
+if [ -z "$existing" ]; then
+  git -C "$worktree" -c user.name='rh-amarin-oce-agent[bot]' -c user.email='370275005+rh-amarin-oce-agent[bot]@users.noreply.github.com' commit -qm "Record OCE test result for issue #$ISSUE"
+  head=$(git -C "$worktree" rev-parse HEAD)
+else
+  # Preserve the old PR head and the independently tested candidate as
+  # parents. A normal fast-forward push refuses concurrent branch changes.
+  tree=$(git -C "$worktree" write-tree)
+  head=$(printf 'Record OCE test result for issue #%s\n' "$ISSUE" | git -C "$worktree" \
+    -c user.name='rh-amarin-oce-agent[bot]' -c user.email='370275005+rh-amarin-oce-agent[bot]@users.noreply.github.com' \
+    commit-tree "$tree" -p "$existing" -p "$parent")
+fi
+git -C "$worktree" push -q "$remote" "$head:refs/heads/$branch"
+body="$W/result-pr.md"
+{
+  printf 'OCE compatibility result for #%s: **%s**.\n\n' "$ISSUE" "$result"
+  printf 'Tested installer commit: `%s`.\n\n' "${tested:-not verified}"
+  printf 'Run: https://github.com/%s/actions/runs/%s\n' "$REPOSITORY" "$GITHUB_RUN_ID"
+  if [ -s "$W/proposed-url" ]; then printf '\nUnverified fix: %s\n' "$(cat "$W/proposed-url")"; fi
+} > "$body"
+if [ -n "$pr_url" ]; then
+  gh pr edit "$pr_url" --repo "$REPOSITORY" --body-file "$body" >/dev/null
+  printf '%s\n' "$pr_url"
+else
+  gh pr create --repo "$REPOSITORY" --head "$branch" --base "$base_branch" --draft \
+    --title "OCE compatibility result for issue #$ISSUE" --body-file "$body"
 fi

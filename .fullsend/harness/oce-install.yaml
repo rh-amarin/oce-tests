@@ -37,13 +37,11 @@ host_files:
     dest: /tmp/oce-input/oidc.json
   - src: ${OCE_INSTALL_INPUT}/callback-ca.pem
     dest: /tmp/oce-input/callback-ca.pem
-# Keep the nested preflight for older pinned Fullsend CLIs.
 preflight_check: python3 -I -c "import jsonschema"
 validation_loop:
   script: scripts/validate-output-schema.sh
   schema: schemas/oce-install-result.schema.json
-  # One model invocation per installation attempt: validation must not rerun it.
-  max_iterations: 1
+  max_iterations: 2
   preflight_check: python3 -I -c "import jsonschema"
 post_script: scripts/post-oce-install.sh
 trigger: "false"

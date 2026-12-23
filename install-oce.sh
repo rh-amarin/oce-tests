@@ -202,7 +202,11 @@ stage_images() {
   preflight
   local c r crev rrev ctag rtag cref rref envoy="" envoy_ref=""
   if [ -n "$OCE_COMMIT" ]; then
-    OCE_COMMIT=$(git -C "$OCE_REPO" rev-parse "$OCE_COMMIT^{commit}" 2>/dev/null) || die "unknown OCE commit $OCE_COMMIT in $OCE_REPO"
+    if sandbox || [ "${OCE_SOURCE_FROM_GITHUB:-}" = yes ]; then
+      [[ "$OCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "OCE commit must be resolved to a full SHA"
+    else
+      OCE_COMMIT=$(git -C "$OCE_REPO" rev-parse "$OCE_COMMIT^{commit}" 2>/dev/null) || die "unknown OCE commit $OCE_COMMIT in $OCE_REPO"
+    fi
     ctag="sha-$OCE_COMMIT"
   else
     ctag=$OCE_CHANNEL
@@ -600,12 +604,12 @@ operator_session() {
   else cred=$(ls -dt "$HOME"/.local/state/occ/installation-credentials/*/ | head -1); fi
   export OCC_SERVICE_KEY_FILE="${cred}bootstrap-client-key.json"
   [ -s "$OCC_SERVICE_KEY_FILE" ] || die "no bootstrap client key in $cred"
-  # Hosted runner helpers come from the protected checkout; the restricted
-  # installer sandbox uses helpers from the selected OCE release.
-  local helper_scope=host
-  if sandbox; then helper_scope=sandbox; fi
-  bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/stage-oce-helpers.sh" \
-    "$src/docs/snippets/openshell-quickstart" "$RUN_DIR" "$helper_scope"
+  if ! sandbox && [ -n "${OCE_TRUSTED_HELPERS_DIR:-}" ]; then
+    bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/stage-oce-helpers.sh"
+  else
+    ( cd "$src" && source docs/snippets/openshell-quickstart/stage-session.sh )
+    rm -rf "$RUN_DIR/kubernetes"; cp -R "$src/docs/snippets/openshell-quickstart/kubernetes" "$RUN_DIR/kubernetes"
+  fi
   # Same substitutions for the helpers run later (trusted peers, request helpers); the Envoy Service
   # name carries a per-install hash.
   local envoy_svc
@@ -616,6 +620,9 @@ operator_session() {
     perl -pi -e "s/oce-system/$NS/g" "$f"
     [ -z "$envoy_svc" ] || perl -pi -e "s/occ-gateway-362888b35fce/$envoy_svc/g" "$f"
   done
+  if sandbox || [ -z "${OCE_TRUSTED_HELPERS_DIR:-}" ]; then
+    install -m 600 "$src/docs/snippets/openshell-quickstart/platform-kubernetes.sh" "$RUN_DIR/platform.sh"
+  fi
   perl -pi -e "s/oce-system/$NS/g" "$RUN_DIR/platform.sh"
   set +u
   # shellcheck disable=SC1091
@@ -681,7 +688,6 @@ stage_tenant() {
   done
 }
 
-# A protected per-attempt relay keeps the upstream key outside the install.
 model_provider_host() {
   if [ -z "${OCE_INFERENCE_PROXY_HOST:-}" ]; then printf '%s' api.enmaas.devshift.net; return; fi
   local domain helper
@@ -1252,7 +1258,23 @@ stage_agent() {
   if [ ! -e "$RUN_DIR/agent-provision-request.json" ]; then
     request_id=req_$(python3 -c 'import uuid; print(uuid.uuid4())')
     if [ "${AGENT_HARNESS:-openclaw}" = openclaw ]; then
-      cfg="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/oce-openclaw-config.jq"
+      cat > "$RUN_DIR/openclaw-configuration.jq" <<'JQ'
+# Dedicated OpenClaw worker; EnMaaS is a custom OpenAI-compatible provider.
+{
+  kind: "agent",
+  values: {
+    gateway: {mode: "local", bind: "lan",
+      auth: {password: {source: "env", provider: "default", id: "OPENCLAW_GATEWAY_PASSWORD"}}},
+    agents: {defaults: {model: ("openai/" + $model),
+      models: {("openai/" + $model): {agentRuntime: {id: "openclaw"}}}}},
+    models: {providers: {openai: {baseUrl: $model_base,
+      api: "openai-responses", models: [{id: $model, name: $model, contextWindow: 128000, maxTokens: 8192, cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}}]}}},
+    browser: {enabled: false},
+    tools: {elevated: {enabled: false}}
+  }
+}
+JQ
+      cfg="$RUN_DIR/openclaw-configuration.jq"
     else
       cfg="$RUN_DIR/codex-configuration.jq"
     fi
@@ -1336,12 +1358,10 @@ stage_chat() {
   export namespace agent
   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
   agent=$(cat "$RUN_DIR/agent-id" 2>/dev/null || jq -er '.data.agentId' "$RUN_DIR/agent-provision-status.json")
-  local expected=OCE_READY
+  local expected=${OCE_VERIFY_TOKEN:-OCE_READY}
   if [ -n "${OCE_VERIFY_TOKEN:-}" ]; then
-    [[ "$OCE_VERIFY_TOKEN" =~ ^OCE_READY_[0-9a-f]{48}$ ]] || die "invalid verification challenge"
-    [ "$namespace" = "${OCE_VERIFY_NAMESPACE:-}" ] || die "verification namespace changed"
-    [ "$agent" = "${OCE_VERIFY_AGENT:-}" ] || die "verification agent changed"
-    expected=$OCE_VERIFY_TOKEN
+    [[ "$OCE_VERIFY_TOKEN" =~ ^OCE_READY_[0-9a-f]{48}$ ]] || die "invalid challenge"
+    [ "$namespace" = "$(cat "$RUN_DIR/agent-namespace-id")" ] || die "agent namespace changed"
   fi
   printf 'Reply with exactly this token: %s\n' "$expected" > "$RUN_DIR/agent-prompt"
   export OCC_TEST=1

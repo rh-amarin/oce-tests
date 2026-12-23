@@ -21,7 +21,7 @@ private Job output.
 ## The sandbox's Kubernetes identity
 
 The agent can not read the seeded Secrets (`occ-openshell-oidc`,
-`occ-oidc-login`, `occ-private-listener-tls`; the old `oce-enmaas-seed` remains denied but is no longer seeded). Three layers
+`oce-enmaas-seed`, `occ-oidc-login`, `occ-private-listener-tls`). Three layers
 enforce that:
 
 1. **RBAC.** The token belongs to the ServiceAccount `fs<n>-installer`. It has a
@@ -56,7 +56,7 @@ rejects patches that would (get/describe/edit Secret, exec, port-forward,
 
 After the sandbox finishes, the runner (admin token) runs `post-sandbox`,
 `model-source` and `agent`. The EnMaaS key is only used there, so the sandbox
-never needs `oce-enmaas-seed`, which is not seeded.
+never needs `oce-enmaas-seed`.
 
 The fullsend gateway is placed on hyp0-spoke2, which has outbound IBM VPC rules
 for the oce-test API port. The external gateway uses the regular non-Kata placement.

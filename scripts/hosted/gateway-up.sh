@@ -1,37 +1,7 @@
 #!/usr/bin/env bash
-# Make a throwaway OpenShell gateway on hyp0 for the fullsend run, the way HyperShell's
-# hosted fullsend does it (.github/workflows/fullsend.yml there):
-#
-#  1. GitHub OIDC token -> the HyperShell CI token broker, acting as the
-#     imported PlatformServiceAccount oce-fixer
-#     (.hypershell/platform/oce-fixer-psa.yaml). hsctl logs in with it.
-#  2. hsctl apply a Gateway named oce-test-<issue>-<run>-fullsend (oce-test-<issue>-<run>-external for the OCE gateway).
-#  3. When the gateway has a route and an OIDC client, log the openshell CLI in
-#     with a broker gateway token (audience = gateway ID, same account).
-#  4. Load the Vertex key into the gateway's google-cloud provider. The key stays
-#     on the gateway; the sandbox sees only a placeholder token.
-#
-# Usage: gateway-up.sh            (the workflow starts it in the background)
-# Env:   OCE_GW_DIR               state dir; this script writes name, id,
-#                                 gateway.json, then `ready` or `failed` (reason)
-#        OCE_GW_MODE              fullsend (default): step 4 above
-#                                 external: the gateway OCE runs its sandboxes on. Instead of step 4,
-#                                 give the PlatformServiceAccount in OCE_PSA_FILE
-#                                 admin on it and write OCE's credential to
-#                                 OCE_SA_FILE (mode 0600)
-#        OCE_GW_NAME              gateway name (default oce-test-<issue>-<run>-fullsend;
-#                                 the workflow names the external one
-#                                 oce-test-<issue>-<run>-external)
-#        OCE_ISSUE                issue number for the default name (default 0)
-#        OCE_GW_STALE_PREFIX      external mode: space-separated name prefixes; first
-#                                 delete other gateways that start with one (a kept
-#                                 install's gateway), except those ending -fullsend
-#        HYPERSHELL_API_URL, CI_PROVIDER, FLEET_AUD, BROKER_SERVICE_ACCOUNT
-#        OCE_VERTEX_KEY_FILE, ANTHROPIC_VERTEX_PROJECT_ID, CLOUD_ML_REGION
-#        GATEWAY_PLACEMENT (default network/public,provider/ibm)
-#        GATEWAY_EXCLUDED_PLACEMENT (default runtime/kata; "none" for none)
-# Broker tokens live at most 180 s; this script renews them as it goes.
-# Nothing secret is printed. gateway-down.sh deletes the gateway.
+# Reuse the shared oce-tests Fullsend gateway, and create a distinct gateway
+# for each OCE installation. Gateway authentication uses GitHub OIDC.
+# Cleanup never deletes the shared gateway or earlier gateways by name prefix.
 set -euo pipefail
 umask 077
 set +x
@@ -64,30 +34,35 @@ rc=0; relogin || rc=$?
 [ "$rc" != 3 ] || fail "the CI token broker refused (403): PlatformServiceAccount $BROKER_SERVICE_ACCOUNT is disabled or does not trust this run"
 [ "$rc" = 0 ] || fail "CI token broker login failed (exit $rc)"
 
-name=${OCE_GW_NAME:-"oce-test-${OCE_ISSUE:-0}-${GITHUB_RUN_ID:-local}-fullsend"}
-if [ "$MODE" = external ] && [ -n "${OCE_GW_STALE_PREFIX:-}" ]; then
-  hsctl list gateways -o json | jq -r --arg p "$OCE_GW_STALE_PREFIX" --arg n "$name" \
-    '($p | split(" ") | map(select(length > 0))) as $ps | (.items // [])[] |
-     select(.name != $n and (.name | endswith("-fullsend") | not) and (.name as $x | $ps | any(. as $q | $x | startswith($q)))) |
-     "\(.id) \(.name)"' |
-  while read -r sid sname; do
-    echo "gateway-up: deleting the earlier gateway $sname ($sid)"
-    hsctl delete gateway "$sid" --yes >/dev/null || echo "gateway-up: could not delete $sname" >&2
-  done || echo "gateway-up: could not list earlier gateways; the nightly sweep removes them" >&2
+# The Fullsend agent gateway is shared across runs. Reuse an unambiguous,
+# healthy gateway; never delete or rotate it as run cleanup.
+if [ "$MODE" = fullsend ]; then
+  name=oce-tests
+  inventory=$(hsctl list gateways -o json) || fail "cannot inspect reusable gateway"
+  count=$(printf '%s' "$inventory" | jq '[.items[] | select(.name == "oce-tests")] | length')
+  [ "$count" = 1 ] || fail "expected exactly one visible oce-tests gateway; reconcile gateway inventory before creating one"
+  id=$(printf '%s' "$inventory" | jq -er '.items[] | select(.name == "oce-tests" and .phase == "Running" and .status == "Healthy") | .id') || fail "oce-tests is not healthy"
+  [ -n "${OCE_SHARED_GATEWAY_ID:-}" ] && [ "$id" = "$OCE_SHARED_GATEWAY_ID" ] || fail "shared gateway identity does not match the configured ID"
+  printf '%s\n' "$name" > "$OCE_GW_DIR/name"
+  printf '%s\n' "$id" > "$OCE_GW_DIR/id"
+  : > "$OCE_GW_DIR/shared"
+else
+  name=${OCE_GW_NAME:-"oce-test-${OCE_ISSUE:-0}-${GITHUB_RUN_ID:-local}-external"}
+  sel=$(printf '%s' "${GATEWAY_PLACEMENT:-network/public,provider/ibm}" | jq -R 'split(",")')
+  excl='[]'
+  ex=${GATEWAY_EXCLUDED_PLACEMENT:-runtime/kata}
+  [ "$ex" = none ] || excl=$(printf '%s' "$ex" | jq -R 'split(",") | map(select(length > 0))')
+  printf '%s\n' "$name" > "$OCE_GW_DIR/name"
+  # Refuse an existing name; never delete earlier gateways by name prefix.
+  [ "$(hsctl list gateways -o json | jq --arg n "$name" '[.items[] | select(.name == $n)] | length')" = 0 ] || fail "test gateway name already exists"
+  jq -nc --arg n "$name" --argjson sel "$sel" --argjson excl "$excl" \
+    '{apiVersion:"hypershell.redhat.io/v1", kind:"Gateway", metadata:{name:$n},
+      spec:{placement:({selector:$sel} + (if ($excl|length) > 0 then {excludedSelector:$excl} else {} end))}}' \
+    | hsctl apply -f - -o json >/dev/null || fail "hsctl apply Gateway $name failed; reconcile before retry"
+  id=$(hsctl list gateways -o json | jq -er --arg n "$name" '[.items[] | select(.name == $n) | .id] | if length == 1 then .[0] else error("ambiguous gateway") end') || fail "could not uniquely resolve gateway $name"
+  printf '%s\n' "$id" > "$OCE_GW_DIR/id"
 fi
-sel=$(printf '%s' "${GATEWAY_PLACEMENT:-network/public,provider/ibm}" | jq -R 'split(",")')
-excl='[]'
-ex=${GATEWAY_EXCLUDED_PLACEMENT:-runtime/kata}
-[ "$ex" = none ] || excl=$(printf '%s' "$ex" | jq -R 'split(",") | map(select(length > 0))')
-printf '%s\n' "$name" > "$OCE_GW_DIR/name"
-jq -nc --arg n "$name" --argjson sel "$sel" --argjson excl "$excl" \
-  '{apiVersion:"hypershell.redhat.io/v1", kind:"Gateway", metadata:{name:$n},
-    spec:{placement:({selector:$sel} + (if ($excl|length) > 0 then {excludedSelector:$excl} else {} end))}}' \
-  | hsctl apply -f - -o json >/dev/null || fail "hsctl apply Gateway $name failed"
-id=$(hsctl list gateways -o json | jq -r --arg n "$name" '(.items//.)[] | select(.name==$n) | .id' | head -1)
-[ -n "$id" ] || fail "could not resolve the id of gateway $name"
-printf '%s\n' "$id" > "$OCE_GW_DIR/id"
-echo "gateway-up: created $name ($id)"
+echo "gateway-up: selected $name ($id)"
 
 # Wait for the route and OIDC client, then log the CLI in with a gateway token.
 ok=false

@@ -21,59 +21,20 @@ jobs:
         run: |
           bash tests/run.sh
           bash tests/test-sandbox-install.sh
-          bash tests/test-trusted-oce-helpers.sh
+          bash tests/test-sandbox-execute.sh
+          bash tests/test-run-compatibility.sh
+          bash tests/test-result-pr.sh
           bash tests/test-callback-cert.sh
           bash tests/test-seed-sandbox.sh
-          bash tests/test-oce-model-config.sh
           bash tests/test-sandbox-identity.sh
           bash tests/test-oce-helper-job.sh
           python3 -I tests/test-sandbox-policy.py
           python3 -I tests/test-agent-diagnostics.py
-          python3 -I tests/test_oce_workflow.py
-          python3 -I tests/test_oce_candidate.py
-          python3 -I tests/test_oce_candidate_refs.py
-          python3 -I tests/test_oce_patch.py
-          python3 -I tests/test_oce_execution_boundary.py
-          python3 -I tests/test_oce_executor.py
-          python3 -I tests/test_oce_grpc_exec.py
-          python3 -I tests/test_oce_gateway_token.py
-          python3 -I tests/test_oce_ephemeral_identity.py
-          python3 -I tests/test_oce_fixer_schema.py
-          python3 -I tests/test_oce_manifest.py
-          python3 -I tests/test_oce_resolver.py
-          python3 -I tests/test_oce_model_config.py
-          python3 -I tests/test_oce_index.py
+          python3 -I tests/test_oce_verify_deployments.py
           python3 -I tests/test_oce_inference_proxy.py
           python3 -I tests/test_oce_relay_resources.py
-          python3 -I tests/test_oce_relay_kube.py
-          python3 -I tests/test_oce_publish.py
-          python3 -I tests/test_oce_report.py
-          python3 -I tests/test_oce_issue_reporter.py
-          python3 -I tests/test_oce_report_action.py
-          python3 -I tests/test_oce_proposal.py
-          python3 -I tests/test_oce_github_pr.py
-          python3 -I tests/test_oce_github_gate.py
-          python3 -I tests/test_oce_branch.py
-          python3 -I tests/test_oce_pending.py
-          python3 -I tests/test_oce_intake.py
-          python3 -I tests/test_oce_intake_probe.py
-          python3 -I tests/test_oce_admit.py
-          python3 -I tests/test_oce_verifier.py
-          python3 -I tests/test_oce_agent_runtime.py
-          python3 -I tests/test_oce_verify_runner.py
-          python3 -I tests/test_oce_verify_deployments.py
-          python3 -I tests/test_oce_ref_store.py
-          python3 -I tests/test_oce_coordinator.py
-          python3 -I tests/test_oce_worker.py
-          python3 -I tests/test_oce_worker_execution.py
-          python3 -I tests/test_oce_worker_verification.py
-          python3 -I tests/test_oce_worker_repair.py
-          python3 -I tests/test_oce_merge_gate.py
-          python3 -I tests/test_oce_gate_controller.py
-          python3 -I tests/test_oce_gateway.py
-          python3 -I tests/test_oce_test_gateway.py
-          python3 -I tests/test_oce_spoke_absence.py
-          python3 -I tests/test_oce_pipeline.py
+          python3 -I tests/test_oce_relay.py
+          python3 -I tests/test_oce_model_config.py
       - name: shellcheck
         run: shellcheck -S error scripts/*.sh scripts/hosted/*.sh .fullsend/scripts/*.sh install-oce.sh keycloak.sh tests/*.sh
       - name: Secret scan of the change

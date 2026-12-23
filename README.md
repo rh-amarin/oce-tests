@@ -57,21 +57,29 @@ Main options:
   avoids the check and passes end to end.
 - Older OCE commits (before `e4d5307a`) lack Helm values the script needs.
 
-## Automatic runs (GitHub Actions)
+## Issue-driven compatibility tests
 
-An issue can start a full test run:
+The revised workflow is disabled until `OCE_WORKFLOW_V2` is set to `true`.
+A maintainer opens the OCE test issue form, optionally chooses an image channel
+or commit, and adds `agent/oce-test`. GitHub Actions queues runs for the shared
+cluster. The workflow reuses the `oce-tests` Fullsend gateway, creates a separate
+OpenShell gateway for the OCE test, and runs a fixed installer command in its
+sandbox. A passing test also creates an OCE agent and sends a fresh challenge.
 
-1. Open an issue with the "OCE install test" form.
-2. The repository owner adds the label `agent/oce-test`.
-3. The run installs OCE with the prefix `fs<issue>`, posts the report on the
-   issue, and always deletes the install. A status comment on the issue shows
-   progress while it runs.
-4. When the install and its tests pass and the install is deleted, the issue
-   is closed as completed ("Done"). A failed run stays open. To run a closed
-   issue again, reopen it and add the label again.
+On an installer failure the Fullsend fixer may propose an `install-oce.sh` patch.
+The workflow creates a separate candidate commit and retests it, up to three
+attempts. It records the latest result per issue in `results/index.json` through
+one draft PR. A passing fix is a parent of the result commit; a fix that did not
+pass is linked in the issue instead. The workflow reports only sanitized fields.
+The cluster and reusable Fullsend gateway are kept. Uncertain cleanup stops a
+retry; the shared cluster policy must already match the checked-in policy.
 
-The controller (`scripts/run-oce-test.sh`) allows 3 rounds and 30 minutes.
-A fixer can repair the scripts between rounds; its changes always come as a
-pull request. Setup: `docs/setup-credentials.md`. Design:
-`docs/plan-fullsend-agent.md`. Tests without a cluster: `bash tests/run.sh`.
-The run logs of this public repository are public; secrets are masked.
+The queue uses GitHub Actions concurrency (`queue: max`), with up to 100 pending
+runs. Jobs that are interrupted or fail cleanup may need manual reconciliation.
+Automatic merge remains disabled until a required, app-bound check verifies the
+recorded result against the exact PR head and base. Setup credentials are described
+in `docs/setup-credentials.md`.
+
+Maintainers can dispatch the workflow from its development branch using
+`validation_mode` and an already-authorized issue. In that mode the result PR
+targets the development branch, not `main`.

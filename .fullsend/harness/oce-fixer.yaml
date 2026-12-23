@@ -37,7 +37,6 @@ host_files:
     optional: true
 # The agent writes only a result; the trusted post-script turns it into the
 # files the controller reads.
-# Keep the nested preflight for older pinned Fullsend CLIs.
 preflight_check: python3 -I -c "import jsonschema"
 validation_loop:
   script: scripts/validate-output-schema.sh
