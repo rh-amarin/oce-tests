@@ -46,7 +46,7 @@ for round in 1 2 3; do
   rc=0
   round_started=$(date +%s)
   bash "$ROOT/scripts/install-fullsend.sh" > "$WORK_DIR/attempt-$round.log" 2>&1 || rc=$?
-  if jq -e --arg sha "$candidate" '.candidate_sha == $sha' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
+  if jq -e --arg sha "$candidate" '.candidate_sha == $sha and (.result == "PASS" or .result == "FAIL")' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
     tested_sha=$candidate
   fi
   if ! python3 -I "$ROOT/scripts/oce_relay.py" stop "$WORK_DIR"; then
@@ -66,7 +66,7 @@ for round in 1 2 3; do
     reason='test outcome could not be verified'
     phase=$(cat "$WORK_DIR/install-phase" 2>/dev/null || true)
     case "$phase" in
-      preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|sandbox|sandbox-source|sandbox-create|sandbox-create-cli|sandbox-create-auth|sandbox-create-image|sandbox-create-policy|sandbox-create-timeout|sandbox-create-conflict|sandbox-create-provider|sandbox-create-unknown|sandbox-upload-source|sandbox-upload-input|sandbox-exec|agent|verify)
+      preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|sandbox|sandbox-source|sandbox-create|sandbox-create-cli|sandbox-create-auth|sandbox-create-image|sandbox-create-policy|sandbox-create-timeout|sandbox-create-conflict|sandbox-create-provider|sandbox-create-unknown|sandbox-upload-source|sandbox-upload-input|sandbox-exec|sandbox-exec-credential|sandbox-exec-environment|sandbox-exec-entry|sandbox-exec-setup|sandbox-exec-preflight|sandbox-exec-installer|agent|verify)
         reason="test setup or verification stopped at $phase" ;;
     esac
   fi

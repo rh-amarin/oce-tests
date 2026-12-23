@@ -14,7 +14,7 @@ for f in gateway.json oidc.json callback-ca.pem; do printf 'fixture' > "$tmp/inp
 cat > "$tmp/bin/openshell" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CALL_LOG"
-case "$*" in *'sandbox create'*) if [ -n "${CREATE_FAILURE:-}" ]; then printf '%s\n' "$CREATE_FAILURE" >&2; exit 1; fi ;; *'sandbox exec'*) printf 'OCE installation: PASS\n' ;; *'sandbox list'*) printf '{"sandboxes":[],"next_page_token":""}\n' ;; esac
+case "$*" in *'sandbox create'*) if [ -n "${CREATE_FAILURE:-}" ]; then printf '%s\n' "$CREATE_FAILURE" >&2; exit 1; fi ;; *'sandbox exec'*) if [ -n "${EXEC_FAILURE:-}" ]; then printf '%b\n' "$EXEC_FAILURE"; exit 1; fi; printf 'OCE installation: PASS\n' ;; *'sandbox list'*) printf '{"sandboxes":[],"next_page_token":""}\n' ;; esac
 EOS
 chmod +x "$tmp/bin/openshell"
 git -C "$repo" init -q
@@ -43,7 +43,15 @@ for fixture in 'unexpected argument:secret-token|cli' 'permission denied secret-
   [ "$(cat "$WORK_DIR/install-phase")" = "sandbox-create-${fixture#*|}" ]
   ! grep -q 'secret-token' "$tmp/out" "$WORK_DIR/install-phase"
 done
-unset CREATE_FAILURE WORK_DIR
+unset CREATE_FAILURE
+for fixture in 'OCE_SANDBOX: missing-KUBE_TOKEN|credential' 'OCE_SANDBOX: missing-OCE_PREFIX|environment' 'opaque secret-token|entry' 'OCE_SANDBOX: verified|setup' 'OCE_SANDBOX: verified\nOCE_SANDBOX: ready\nOCE installation: FAIL|preflight'; do
+  export EXEC_FAILURE=${fixture%|*}
+  if bash "$repo/scripts/sandbox-execute.sh" > "$tmp/out" 2>&1; then echo 'failed exec accepted' >&2; exit 1; fi
+  [ "$(cat "$WORK_DIR/install-phase")" = "sandbox-exec-${fixture#*|}" ]
+  jq -e '.result == "INCONCLUSIVE"' "$OCE_INSTALL_OUTPUT" >/dev/null
+  ! grep -q 'secret-token' "$tmp/out" "$WORK_DIR/install-phase"
+done
+unset EXEC_FAILURE WORK_DIR
 # Changes outside the installer must not reach a sandbox.
 printf 'changed\n' >> "$repo/scripts/sandbox-install.sh"
 git -C "$repo" add scripts/sandbox-install.sh
