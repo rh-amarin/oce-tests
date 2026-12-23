@@ -902,7 +902,7 @@ allow_reencrypt_callback() {
     [.spec.listeners | to_entries[] | select(.value.name == "https" and .value.protocol == "HTTPS")]
     | select(length == 1) | .[0] | select(.value.hostname == $host or .value.hostname == null) | .key') || return 1
   if printf '%s' "$gateway" | jq -e --argjson i "$index" '.spec.listeners[$i].hostname != null' >/dev/null; then
-    patch=$(jq -nc --argjson i "$index" --arg host "$host" '
+    patch=$(jq -n -c --argjson i "$index" --arg host "$host" '
       [{op:"test",path:("/spec/listeners/"+($i|tostring)+"/name"),value:"https"},
        {op:"test",path:("/spec/listeners/"+($i|tostring)+"/hostname"),value:$host},
        {op:"remove",path:("/spec/listeners/"+($i|tostring)+"/hostname")}]')
