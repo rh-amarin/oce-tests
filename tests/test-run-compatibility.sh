@@ -84,7 +84,11 @@ if STUB_STOP_PHASE=exec bash "$repo/scripts/run-compatibility.sh"; then echo 'in
 jq -e '.result == "INCONCLUSIVE" and .reason == "test setup or verification stopped at sandbox-exec-entry" and .tested_sha == ""' "$WORK_DIR/state.json" >/dev/null
 rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"; touch "$OCE_GW_DIR/fixer-fail"
 if bash "$repo/scripts/run-compatibility.sh"; then echo 'failed fixer accepted' >&2; exit 1; fi
-jq -e '.result == "FAIL" and .reason == "Fullsend could not enable gateway providers"' "$WORK_DIR/state.json" >/dev/null
+jq -e '.result == "FAIL" and .failure_category == "permission" and .reason == "Fullsend could not enable gateway providers"' "$WORK_DIR/state.json" >/dev/null
 jq -e '.stage == "sandbox" and .reason == "Fullsend could not enable gateway providers" and .round == 1' "$WORK_DIR/fixer-error.json" >/dev/null
 ! grep -q 'secret-token' "$WORK_DIR/fixer-error.json" "$WORK_DIR/state.json"
+bash "$ROOT/scripts/render-report.sh" "$WORK_DIR" https://example.invalid/run "" > "$tmp/report"
+grep -q 'Failure category.*permission' "$tmp/report"
+grep -q 'fixer did not return a validated result' "$tmp/report"
+! grep -q 'secret-token' "$tmp/report"
 echo 'Compatibility retry checks passed.'

@@ -6,9 +6,9 @@
       "oce_channel": "latest",
       "oce_revision": "433db8334ceb6f1c23b4d0ababe67899fcb76112",
       "openshell_version": "0.1.13-rhaiv.3",
-      "base_commit": "9e04dbbe19526e96df7c05cadf326345ea15da5e",
-      "tested_commit": "9e04dbbe19526e96df7c05cadf326345ea15da5e",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/51315027415"
+      "base_commit": "517b5fc8c729121593fef6b9380d68435536605e",
+      "tested_commit": "517b5fc8c729121593fef6b9380d68435536605e",
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/51320305402"
     }
   }
 }
