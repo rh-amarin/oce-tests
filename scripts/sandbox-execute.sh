@@ -33,6 +33,7 @@ cleanup() {
   rc=$?
   if [ "$created" = yes ]; then
     if ! openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox delete "$OCE_EXEC_NAME" >/dev/null 2>&1; then
+      phase sandbox-cleanup-delete
       rc=1
     else
       # Do not retry when deletion or complete absence is uncertain.
@@ -44,7 +45,7 @@ cleanup() {
         fi
         sleep 2
       done
-      [ "$absent" = yes ] || rc=1
+      if [ "$absent" != yes ]; then phase sandbox-cleanup-unverified; rc=1; fi
     fi
   fi
   rm -rf "$tmp"
@@ -111,6 +112,7 @@ if [ "$rc" != 0 ]; then
   elif grep -qx 'OCE installation: FAIL' "$tmp/output"; then phase sandbox-exec-preflight
   else phase sandbox-exec-installer; fi
 fi
+if [ "$rc" = 0 ]; then phase sandbox-result; fi
 step=$(sed -nE 's/^OCE installation: FAIL \(failed step: ([a-z0-9-]+)\)$/\1/p' "$tmp/output" | tail -n 1)
 case "$step" in ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;; *) step=unknown ;; esac
 category=$(sed -nE 's/^OCE_DIAGNOSTIC: (permission|missing-resource|template|timeout|network|unknown)$/\1/p' "$tmp/output" | tail -n 1)
@@ -123,4 +125,5 @@ elif [ -n "$step" ] && [ "$step" != unknown ]; then
 fi
 jq -n --arg result "$result" --arg step "$step" --arg candidate "$candidate" --argjson rc "$rc" --arg category "$category" \
   '{result:$result,exit_code:$rc,failed_step:$step,candidate_sha:$candidate,failure_category:$category}' > "$OCE_INSTALL_OUTPUT"
+if [ "$result" = PASS ]; then phase sandbox-cleanup; fi
 [ "$result" = PASS ]

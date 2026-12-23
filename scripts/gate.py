@@ -18,6 +18,7 @@ import argparse
 import json
 import subprocess
 import sys
+from urllib.parse import quote
 
 LABEL = 'agent/oce-test'
 
@@ -31,12 +32,14 @@ def gh_api(path):
     return pages[0] if pages else {}
 
 
-def decide(issue, events, permission_of, label=LABEL):
+def decide(issue, events, permission_of, label=LABEL, merged_results=()):
     """Returns (reason or None, actor login)."""
     if 'pull_request' in issue:
         return 'not an issue', ''
     if issue.get('state') != 'open':
         return f'issue is {issue.get("state")}', ''
+    if any(pr.get('merged_at') for pr in merged_results):
+        return 'this issue already has a merged result PR; open a new issue for another test', ''
     labels = {(lb.get('name') if isinstance(lb, dict) else lb) for lb in issue.get('labels') or []}
     if label not in labels:
         return f'{label} is not present', ''
@@ -62,6 +65,7 @@ def main():
     ap.add_argument('--issue-json')
     ap.add_argument('--events-json')
     ap.add_argument('--permission-json')
+    ap.add_argument('--pulls-json')
     a = ap.parse_args()
     try:
         if a.issue_json:
@@ -69,13 +73,17 @@ def main():
             events = json.load(open(a.events_json))
             perm = json.load(open(a.permission_json))
             permission_of = lambda login: perm.get(login, {})
+            merged_results = json.load(open(a.pulls_json)) if a.pulls_json else []
         else:
             if not a.repo or not a.issue:
                 ap.error('--repo and --issue are required')
             issue = gh_api(f'repos/{a.repo}/issues/{a.issue}')
             events = gh_api(f'repos/{a.repo}/issues/{a.issue}/events')
             permission_of = lambda login: gh_api(f'repos/{a.repo}/collaborators/{login}/permission')
-        reason, actor = decide(issue, events, permission_of, a.label)
+            owner = a.repo.split('/', 1)[0]
+            head = quote(f'{owner}:oce-agent/issue-{a.issue}', safe='')
+            merged_results = gh_api(f'repos/{a.repo}/pulls?state=closed&head={head}&per_page=100')
+        reason, actor = decide(issue, events, permission_of, a.label, merged_results)
     except Exception as exc:  # report, never guess "authorized"
         print(json.dumps({'authorized': False, 'reason': f'gate error: {exc}', 'actor': ''}))
         return 1

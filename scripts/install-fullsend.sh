@@ -119,6 +119,7 @@ command -v setsid >/dev/null || { echo 'setsid is required for watcher cleanup' 
 setsid bash "$ROOT/scripts/sandbox-identity.sh" watch-envoy > "$WORK_DIR/envoy-watch.log" 2>&1 &
 watch_pid=$!
 bash "$ROOT/scripts/sandbox-execute.sh"
+phase sandbox-envoy-ready
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   [ ! -s "$ENVOY_READY_FILE" ] || break
   kill -0 "$watch_pid" 2>/dev/null || break
