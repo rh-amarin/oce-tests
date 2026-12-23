@@ -14,7 +14,7 @@ for f in gateway.json oidc.json callback-ca.pem; do printf 'fixture' > "$tmp/inp
 cat > "$tmp/bin/openshell" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CALL_LOG"
-case "$*" in *'sandbox create'*) if [ -n "${CREATE_FAILURE:-}" ]; then printf '%s\n' "$CREATE_FAILURE" >&2; exit 1; fi ;; *'sandbox exec'*) if [ -n "${EXEC_FAILURE:-}" ]; then printf '%b\n' "$EXEC_FAILURE"; exit 1; fi; printf 'OCE installation: PASS\n' ;; *'sandbox list'*) printf '{"sandboxes":[],"next_page_token":""}\n' ;; esac
+case "$*" in *'sandbox create'*) if [ -n "${CREATE_FAILURE:-}" ]; then printf '%s\n' "$CREATE_FAILURE" >&2; exit 1; fi ;; *'sandbox exec'*) if [ -n "${EXEC_FAILURE:-}" ]; then printf '%b\n' "$EXEC_FAILURE"; exit 1; fi; printf 'OCE installation: PASS\n' ;; *'sandbox delete'*) [ "${DELETE_FAILURE:-no}" != yes ] || exit 1 ;; *'sandbox list'*) [ "${LIST_FAILURE:-no}" != yes ] || exit 1; printf '{"sandboxes":[],"next_page_token":""}\n' ;; esac
 EOS
 chmod +x "$tmp/bin/openshell"
 git -C "$repo" init -q
@@ -58,7 +58,17 @@ done
 export EXEC_FAILURE='OCE_SANDBOX: entered\nOCE_SANDBOX: verified\nOCE_SANDBOX: ready\nOCE_DIAGNOSTIC: permission\nOCE installation: FAIL (failed step: render)'
 if bash "$repo/scripts/sandbox-execute.sh" > "$tmp/out" 2>&1; then echo 'failed installer accepted' >&2; exit 1; fi
 jq -e '.result == "FAIL" and .failed_step == "render" and .failure_category == "permission"' "$OCE_INSTALL_OUTPUT" >/dev/null
-unset EXEC_FAILURE WORK_DIR
+unset EXEC_FAILURE
+export DELETE_FAILURE=yes
+if bash "$repo/scripts/sandbox-execute.sh" > "$tmp/out" 2>&1; then echo 'failed sandbox deletion accepted' >&2; exit 1; fi
+[ "$(cat "$WORK_DIR/install-phase")" = sandbox-cleanup-delete ]
+unset DELETE_FAILURE
+printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/bin/sleep"; chmod +x "$tmp/bin/sleep"
+export LIST_FAILURE=yes
+if bash "$repo/scripts/sandbox-execute.sh" > "$tmp/out" 2>&1; then echo 'unverified sandbox deletion accepted' >&2; exit 1; fi
+[ "$(cat "$WORK_DIR/install-phase")" = sandbox-cleanup-unverified ]
+unset LIST_FAILURE WORK_DIR
+rm "$tmp/bin/sleep"
 # Changes outside the installer must not reach a sandbox.
 printf 'changed\n' >> "$repo/scripts/sandbox-install.sh"
 git -C "$repo" add scripts/sandbox-install.sh
