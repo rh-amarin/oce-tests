@@ -59,7 +59,7 @@ Main options:
 
 ## Issue-driven compatibility tests
 
-The revised workflow is disabled until `OCE_WORKFLOW_V2` is set to `true`.
+Set `OCE_WORKFLOW_V2=true` to enable the issue-triggered workflow.
 A maintainer opens the OCE test issue form, optionally chooses an image channel
 or commit, and adds `agent/oce-test`. GitHub Actions queues runs for the shared
 cluster. Each run uses its own `fs<run-id>` resource prefix. The workflow reuses
@@ -78,10 +78,8 @@ are removed with the test resources.
 
 The queue uses GitHub Actions concurrency (`queue: max`), with up to 100 pending
 runs. Jobs that are interrupted or fail cleanup may need manual reconciliation.
-Automatic merge remains disabled until a required, app-bound check verifies the
-recorded result against the exact PR head and base. Setup credentials are described
-in `docs/setup-credentials.md`.
-
-Maintainers can dispatch the workflow from its development branch using
-`validation_mode` and an already-authorized issue. In that mode the result PR
-targets the development branch, not `main`.
+Set `OCE_AUTO_MERGE=true` to enable the protected merge gate. It verifies the
+recorded result, exact PR head and base, required checks, issue authorization,
+and cleanup before merging. See [the workflow diagram](docs/fullsend-wiring.md)
+and [credential setup](docs/setup-credentials.md). A merged result PR is final
+for its issue; open a new issue for another test.

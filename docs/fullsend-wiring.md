@@ -1,102 +1,53 @@
-# Wire the fixer through fullsend (option A)
+# OCE compatibility workflow
 
-Status: guide. Steps 1-4 are yours (they need your hyp0 and GCP rights).
-Step 5 is code; Claude can do it after steps 1-4 work.
-Repository: the public repository `rh-amarin/oce-tests`.
+This repository tests an OCE version against the OpenShell gateway supplied by
+HyperShell. A maintainer opens the OCE test issue form and adds `agent/oce-test`.
+The label must be applied by a human with repository write access. The issue can
+select an OCE channel or commit; otherwise the workflow tests the latest channel.
 
-Why public: hyp0 runs repository verification in `enforce` mode (since
-2026-12-14, read from the hyp0 database). In that mode the API accepts only a
-public repository, and imports a registration only after it is `Verified`.
-A SecretSource is optional; it only raises the anonymous GitHub rate limit.
-The run logs and issue reports of a public repository are public too.
-Secrets stay masked and scrubbed.
-
-## How it fits together
-
-1. The install still runs in the controller on the runner. It needs no model.
-2. After a failed round, the run creates a disposable OpenShell gateway on hyp0.
-   It runs `fullsend run oce-fixer` in a sandbox on that gateway, then deletes the gateway.
-3. To create a gateway, the run needs `gateway:creator` on hyp0. A CI run gets it
-   only as an imported **PlatformServiceAccount** (SEC-RBAC-39). A `CITrust`
-   cannot create gateways.
-4. An imported account comes from the `.hypershell` directory of a `Verified`
-   **Repository**, and may only trust that same repository's workflows.
-5. Inference goes to Vertex through the gateway's `google-cloud` provider.
-   The sandbox sees only a placeholder token.
-
-## Step 1. The account files (done)
-
-- `.hypershell/platform/repository.yaml`: the registration.
-- `.hypershell/platform/oce-fixer-psa.yaml`: the account `oce-fixer`. It trusts only
-  this repository, environment `oce-test` and `oce-test.yml` at `main`.
-
-## Step 2. Register the Repository on hyp0
-
-Use a private `HYPERSHELL_CONFIG`, and check the saved URL is
-`https://api.hyp0.infra.hypershell.app` before each write.
-
-```bash
-hsctl apply -f .hypershell/platform/repository.yaml
+```mermaid
+flowchart TD
+  I[Issue and authorization label] --> G[GitHub Actions authorization gate]
+  G --> Q[Queue: one cluster test at a time]
+  Q --> S[Isolated installer on a separate test gateway]
+  S --> V[Trusted verifier: deploy OCE agent and run a fresh challenge]
+  S -->|Confirmed installer failure| F[Fullsend oce-fixer on the shared oce-tests gateway]
+  V -->|Confirmed deployment failure| F
+  F -->|Guarded installer patch| S
+  F -->|No safe patch| R[Sanitized issue report]
+  V -->|Pass, fail, or inconclusive| C[Revoke access and verify cleanup]
+  C --> R
+  C --> P[One result PR for the issue]
+  P -->|Pass and all protected gates pass| M[Merge result PR]
+  P -->|Failure, uncertainty, or gate failure| D[Keep draft for review]
 ```
 
-The new registration is `Pending`. It has a public `challenge_id` and a secret
-`challenge`, which only the registrant and owners can read.
+GitHub Actions is the orchestrator and queue. The installer receives a
+short-lived, restricted Kubernetes identity; the verifier and cleanup use the
+protected runner. The fixer receives sanitized diagnostics and an installer copy,
+not installation credentials. It can propose a patch, but a fresh attempt must
+verify it. There are at most three attempts. The `oce-tests` Fullsend gateway is
+reused and retained; the workflow creates a separate OpenShell gateway for each
+OCE test and requests its deletion afterward. The cluster remains in place.
 
-## Step 3. Verify it
+The shared gateway is pinned by ID. If it is absent, unhealthy, ambiguous, or
+does not match the configured ID, the workflow stops for reconciliation; it
+does not currently create a replacement automatically.
 
-1. Read the challenge: `hsctl get repository rh-amarin/oce-tests -o json`.
-2. Commit `.hypershell/registration.yaml` to `main` with that challenge, in the
-   format the verification spec gives (`specs/platform/data-model.spec.md`,
-   PLAT-DATA-38/39). The owners of the registration come from this file.
-3. Wait for `verification_state` `Verified`. Then check the account:
-   `hsctl get platformServiceAccount oce-fixer -o json`. Expected: active,
-   role `gateway:creator`, the federated credential above.
+The issue holds progress and the sanitized report. The draft result PR holds the
+latest result for that issue in `results/index.json`. A proposed installer fix
+is a separate candidate commit created before its test; the result commit adds
+the index entry. A failed or unverified fix is linked from the report and is
+not merged. Once a result PR has merged, open a new issue for a later test.
 
-## Step 4. Vertex key for the gateway provider
+Automatic merge requires `OCE_AUTO_MERGE=true`, a passing agent challenge,
+verified cleanup, the exact tested candidate and result head, continued issue
+authorization, and the configured protected `main` checks. It fails closed if
+branch protection cannot be read. `OCE_WORKFLOW_V2=true` enables the issue
+trigger. See [credential and branch protection setup](setup-credentials.md).
 
-1. In a GCP project with Claude on Vertex enabled (HyperShell uses
-   `hypershell-976970`), create a service account with only
-   `roles/aiplatform.user`.
-2. Pipe a key for it straight into a GitHub secret, never to disk:
-
-```bash
-gcloud iam service-accounts keys create /dev/stdout --project "$PROJECT" \
-  --iam-account "oce-fixer-vertex@${PROJECT}.iam.gserviceaccount.com" 2>/dev/null |
-  gh secret set OCE_VERTEX_SA_KEY --env oce-test --repo rh-amarin/oce-tests
-```
-
-3. Set the variables `OCE_VERTEX_PROJECT_ID` and `OCE_VERTEX_REGION` (`global`).
-4. If you lack IAM rights in that project, ask its owner for the key, or use
-   your own project with the model enabled.
-
-## Step 5. Workflow changes (done)
-
-1. Copied from `openshift-online/hypershell` into `scripts/hosted/` (see
-   `scripts/hosted/COPIED_FROM`): `ci-broker-exchange.sh`, `hosted-install.sh`,
-   `install-openshell.sh`, `vertex_provider.py`, and `gateway_login.py` (a
-   standalone copy of `hosted_dispatch.py gateway-login`).
-2. The gateway starts in the background at the start of the run, not on the
-   first failure. Making it takes about 5 minutes; waiting that long after a
-   failure would use most of the 30-minute limit. `scripts/hosted/gateway-up.sh`:
-   1. GitHub OIDC token, sent to the hyp0 CI token broker, which answers with a
-      HyperShell token for the account `oce-fixer`.
-   2. `hsctl apply` a Gateway `oce-test-<issue>-<run>-fullsend` (the OCE gateway is `oce-test-<issue>-<run>-external`), then log `openshell` in
-      with a broker gateway token. Broker tokens live 3 minutes and are renewed.
-   3. Load `OCE_VERTEX_SA_KEY` into the gateway's `google-cloud` provider.
-3. Each fixer call is `scripts/fixer-fullsend.sh`, which runs
-   `fullsend run oce-fixer`. The failure data is mounted with `host_files`. The
-   agent puts its `git diff` in the `patch` field of its result, because the
-   sandbox's files do not come back. The post-script
-   `.fullsend/scripts/post-oce-fixer.sh` splits it into `result.json` and
-   `patch.diff`. The controller guards the patch as before.
-4. `scripts/hosted/gateway-down.sh` deletes the gateway in an `if: always()` step.
-5. The run job has `id-token: write`.
-6. Turn it on with the variable `OCE_FIXER_ENABLED=true`. Optional variables:
-   `OCE_OPENSHELL_VERSION`, `FLEET_API_URL`, `FLEET_CI_PROVIDER`, `FLEET_AUDIENCE` (defaults: hyp0).
-
-## Test
-
-1. Step 3 check: the account is active with `gateway:creator`.
-2. A dispatch run with the fixer on and a planted script bug (test plan T8):
-   expect a gateway created, a fixer result, PASS in round 2, gateway deleted.
-3. Check the hyp0 gateway list afterwards: no `oce-test-*` (or old `oce-fix-*`, `oce-fs*`) left.
+Fullsend's managed Triage agent is a separate issue-opened workflow. It does not
+replace the deterministic authorization gate or the OCE fixer. Its Vertex
+credentials must be configured separately using Fullsend's supported workload
+identity setup; the protected OCE gateway key is not exposed to that workflow.
+See [Fullsend's setup documentation](https://fullsend.sh/docs/guides/getting-started/).
