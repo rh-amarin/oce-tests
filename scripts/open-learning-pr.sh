@@ -70,8 +70,10 @@ else
   printf '{"schema":1,"tests":{}}\n' > "$index"
 fi
 revision=''
-if [ -s "$W/run-dir/versions.json" ]; then
-  revision=$(jq -er '.oce.revision | select(type == "string" and test("^[0-9a-f]{40}$"))' "$W/run-dir/versions.json") || exit 1
+versions="$W/versions.json"
+[ -s "$versions" ] || versions="$W/run-dir/versions.json"
+if [ -s "$versions" ]; then
+  revision=$(jq -er '.oce.revision | select(type == "string" and test("^[0-9a-f]{40}$"))' "$versions") || exit 1
 fi
 openshell_version=''
 if [ -s "$W/openshell.json" ] && jq -e '.version | type == "string" and test("^[A-Za-z0-9._+-]{1,80}$")' "$W/openshell.json" >/dev/null; then

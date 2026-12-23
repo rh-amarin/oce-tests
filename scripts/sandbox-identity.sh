@@ -148,17 +148,14 @@ cmd_prepare() {
     --serviceaccount="$DB_NS:default" --dry-run=client -o yaml | apply
   k -n "$BRIDGE_NS" create rolebinding bridge-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
     --group="system:serviceaccounts:$BRIDGE_NS" --dry-run=client -o yaml | apply
-  # Envoy proxy ServiceAccounts are created by Envoy Gateway after the install, so
-  # their names are unknown here: grant the SCC to the namespace's group once.
-  k -n envoy-gateway-system create rolebinding nonroot-v2-envoy-proxies --clusterrole=system:openshift:scc:nonroot-v2 \
-    --group="system:serviceaccounts:envoy-gateway-system" --dry-run=client -o yaml | k diff -f - >/dev/null ||
-    die "shared Envoy SCC binding is absent or differs"
-  k diff -f - >/dev/null <<'YAML' || die "shared Envoy DNS policy is absent or differs"
+  # DNS access is scoped to the proxy belonging to this installation.
+  k -n envoy-gateway-system create -f - >/dev/null <<YAML
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: oce-dns-openshift}
+metadata: {name: $P-envoy-dns, namespace: envoy-gateway-system, labels: {oce-test-install: $P}}
 spec:
-  podSelector: {}
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: proxy, gateway.envoyproxy.io/owning-gateway-name: oce-agent-gateways, gateway.envoyproxy.io/owning-gateway-namespace: $NS}
   policyTypes: [Egress]
   egress:
   - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}}]
@@ -170,6 +167,40 @@ YAML
   k create namespace "$(installation_secret_namespace)" --dry-run=client -o yaml | k label --local -f - "oce-test-install=$P" -o yaml | apply
   render_rbac | apply
   say "installer identity ready"
+}
+
+# Envoy Gateway creates its proxy ServiceAccount only after the chart's Gateway
+# exists. Grant SCC use to that single controller-owned identity, not to the
+# shared namespace's entire service-account group.
+cmd_watch_envoy() {
+  require_admin
+  : "${ENVOY_READY_FILE:?}"
+  local gc_uid items count account attempt=0
+  gc_uid=$(k get gatewayclass eg -o jsonpath='{.metadata.uid}')
+  case "$gc_uid" in ''|*[!A-Za-z0-9-]*) die "invalid GatewayClass identity";; esac
+  while [ "$attempt" -lt "${OCE_ENVOY_WATCH_ATTEMPTS:-600}" ]; do
+    items=$(k -n envoy-gateway-system get serviceaccounts \
+      -l "app.kubernetes.io/component=proxy,app.kubernetes.io/managed-by=envoy-gateway,gateway.envoyproxy.io/owning-gateway-name=oce-agent-gateways,gateway.envoyproxy.io/owning-gateway-namespace=$NS" -o json) || die "could not inspect proxy identity"
+    count=$(printf '%s' "$items" | jq -er '.items | length') || die "invalid proxy identity listing"
+    [ "$count" -le 1 ] || die "multiple proxy identities match this installation"
+    if [ "$count" = 1 ]; then
+      account=$(printf '%s' "$items" | jq -er --arg ns "$NS" --arg uid "$gc_uid" '
+        .items[0] | select(.metadata.namespace == "envoy-gateway-system") |
+        select(.metadata.labels["app.kubernetes.io/component"] == "proxy") |
+        select(.metadata.labels["app.kubernetes.io/managed-by"] == "envoy-gateway") |
+        select(.metadata.labels["gateway.envoyproxy.io/owning-gateway-name"] == "oce-agent-gateways") |
+        select(.metadata.labels["gateway.envoyproxy.io/owning-gateway-namespace"] == $ns) |
+        select(any(.metadata.ownerReferences[]?; .kind == "GatewayClass" and .name == "eg" and .uid == $uid)) |
+        .metadata.name | select(test("^envoy-[a-z0-9-]+$"))') || die "proxy identity is not controller-owned"
+      k -n envoy-gateway-system create rolebinding "$P-envoy-proxy" \
+        --clusterrole=system:openshift:scc:nonroot-v2 --serviceaccount="envoy-gateway-system:$account" \
+        --dry-run=client -o yaml | k label --local -f - "oce-test-install=$P" -o yaml | k create -f - >/dev/null
+      printf '%s\n' "$account" > "$ENVOY_READY_FILE"
+      return 0
+    fi
+    attempt=$((attempt + 1)); sleep 3
+  done
+  die "proxy service account did not appear"
 }
 
 # The policy exists, has no type-check errors and its bindings are present.
@@ -294,6 +325,7 @@ cmd_cleanup() {
   for n in default openshift-dns openshift-ingress envoy-gateway-system; do
     k -n "$n" delete rolebinding,role -l "oce-test-install=$P" --ignore-not-found >/dev/null
   done
+  k -n envoy-gateway-system delete networkpolicy -l "oce-test-install=$P" --ignore-not-found >/dev/null
   k delete namespace -l "oce-test-install=$P" --ignore-not-found --wait=false >/dev/null
 }
 
@@ -301,9 +333,10 @@ case "${1:-}" in
   render) shift; render_rbac ;;
   prepare) shift; cmd_prepare; [ -z "${TOKEN_FILE:-}" ] || cmd_token "$TOKEN_FILE" ;;
   guard-ready) shift; cmd_guard_ready ;;
+  watch-envoy) shift; cmd_watch_envoy ;;
   chart-scope) shift; cmd_chart_scope ;;
   token) shift; cmd_token "$@" ;;
   verify) shift; cmd_verify "$@" ;;
   cleanup) shift; cmd_cleanup ;;
-  *) echo "usage: $0 render|prepare|guard-ready|chart-scope|token FILE|verify FILE|cleanup" >&2; exit 2 ;;
+  *) echo "usage: $0 render|prepare|guard-ready|watch-envoy|chart-scope|token FILE|verify FILE|cleanup" >&2; exit 2 ;;
 esac

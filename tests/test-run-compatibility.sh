@@ -26,6 +26,12 @@ EOS
 printf 'upstream-key' > "$tmp/upstream"
 cat > "$repo/scripts/install-fullsend.sh" <<'EOS'
 #!/usr/bin/env bash
+if [ "${STUB_STOP_PHASE:-}" = identity ]; then
+  printf 'identity\n' > "$WORK_DIR/install-phase"
+  printf '{"oce":{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}\n' > "$WORK_DIR/versions.json"
+  : > "$WORK_DIR/owned-install"
+  exit 1
+fi
 if [ "$OCE_ATTEMPT" = 1 ]; then
   jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"FAIL",failed_step:"render",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
   : > "$WORK_DIR/owned-install"
@@ -57,4 +63,8 @@ candidate=$(jq -r .candidate_sha "$WORK_DIR/state.json")
 base=$(jq -r .base_sha "$WORK_DIR/state.json")
 [ "$(git -C "$repo" diff --name-only "$base" "$candidate")" = install-oce.sh ]
 [ "$(git -C "$repo" rev-parse HEAD)" = "$base" ]
+rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
+if STUB_STOP_PHASE=identity bash "$repo/scripts/run-compatibility.sh"; then echo 'incomplete setup was accepted' >&2; exit 1; fi
+jq -e '.result == "INCONCLUSIVE" and .reason == "test setup or verification stopped at identity" and .tested_sha == ""' "$WORK_DIR/state.json" >/dev/null
+jq -e '.oce.revision == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' "$WORK_DIR/versions.json" >/dev/null
 echo 'Compatibility retry checks passed.'

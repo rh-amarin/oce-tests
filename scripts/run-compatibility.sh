@@ -64,6 +64,11 @@ for round in 1 2 3; do
     result=FAIL; reason='installer failed'
   else
     reason='test outcome could not be verified'
+    phase=$(cat "$WORK_DIR/install-phase" 2>/dev/null || true)
+    case "$phase" in
+      preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|sandbox|agent|verify)
+        reason="test setup or verification stopped at $phase" ;;
+    esac
   fi
   # Preserve the resolved pair across repair attempts even if latest moves.
   if [ -s "$WORK_DIR/run-dir/versions.json" ]; then
