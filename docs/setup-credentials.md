@@ -113,22 +113,26 @@ Secrets: `OCE_AGENT_APP_ID`, `OCE_AGENT_APP_KEY`. Optional: `OCE_SOURCE_TOKEN`.
 
 ## 6. Model access for the fixer
 
-The fixer runs through hosted fullsend on a throwaway hyp0 gateway (option A).
-The steps are in `docs/fullsend-wiring.md`. In short:
+The Fullsend fixer reuses the configured `oce-tests` gateway on hyp0. The
+runner obtains its gateway access through the `oce-fixer` PlatformServiceAccount;
+`OCE_VERTEX_SA_KEY`, `OCE_VERTEX_PROJECT_ID`, and `OCE_VERTEX_REGION` configure
+the gateway's Vertex provider. Installation credentials are not passed to the
+fixer sandbox.
 
-1. hyp0 imports the PlatformServiceAccount `oce-fixer` from `.hypershell/`.
-2. Secret `OCE_VERTEX_SA_KEY` (Vertex service-account key) and variables
-   `OCE_VERTEX_PROJECT_ID`, `OCE_VERTEX_REGION`.
-3. Set the variable `OCE_FIXER_ENABLED=true`.
+## 7. Enable the issue workflow and result merging
 
-The key goes only to the gateway's provider. The sandbox gets a placeholder
-token and the redacted log. It gets no install secret.
+The issue trigger is enabled by the repository variable `OCE_WORKFLOW_V2=true`.
+A human with write access must add `agent/oce-test` to an open issue. Manual
+validation can use `workflow_dispatch` with an already authorized issue.
 
-`scripts/fixer-claude.sh` (Claude Code on the runner with an API key) stays as a
-fallback for local runs: `OCE_FIXER_CMD="bash scripts/fixer-claude.sh"`.
+Automatic result merging is separately disabled until `OCE_AUTO_MERGE=true`.
+Before enabling it, configure the `main` branch to require up-to-date branches,
+enforce protection for administrators, and require the `checks` status from the
+GitHub Actions app. The run's read token must be able to inspect those protection
+settings. The merge gate checks these settings and fails closed if they are
+missing or cannot be read. It also checks the authorized issue, exact tested
+candidate and result head, required checks, and cleanup evidence.
 
-## 7. First runs
-
-1. With `OCE_FIXER_ENABLED=false`, open a test issue and add the label. Expect PASS or FAIL in one round, a report, and the install deleted.
-2. Ask a read-only collaborator to add the label. Nothing must run.
-3. Turn the fixer on. Break a step on a branch copy to see a fix and a learning PR (test plan T8).
+A failed or inconclusive test stays in a draft result pull request. The workflow
+retains the shared Fullsend gateway and requests deletion of each disposable
+OCE test gateway after cleanup.
