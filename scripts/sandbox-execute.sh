@@ -82,7 +82,7 @@ openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox upload --no-git-ign
 phase sandbox-upload-input
 openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox upload --no-git-ignore "$OCE_EXEC_NAME" "$tmp/oce-input" /tmp >/dev/null
 args=()
-for key in OCE_TEST_API_URL OCE_PREFIX OCE_GATEWAY_IP OCE_CHANNEL OCE_COMMIT OCE_CONTROLLER_IMAGE OCE_RUNTIME_IMAGE OCE_INFERENCE_PROXY_HOST ENVOY_VERSION KEYCLOAK_URL KEYCLOAK_REALM; do
+for key in OCE_TEST_API_URL OCE_PREFIX OCE_GATEWAY_IP OCE_CHANNEL OCE_COMMIT OCE_CONTROLLER_IMAGE OCE_RUNTIME_IMAGE OCE_INFERENCE_PROXY_HOST OCE_EXCLUDED_CIDRS ENVOY_VERSION KEYCLOAK_URL KEYCLOAK_REALM; do
   value=${!key:-}
   [ -z "$value" ] || args+=(--env "$key=$value")
 done
