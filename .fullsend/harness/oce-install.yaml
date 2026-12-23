@@ -42,7 +42,6 @@ validation_loop:
   script: scripts/validate-output-schema.sh
   schema: schemas/oce-install-result.schema.json
   max_iterations: 2
-  preflight_check: python3 -I -c "import jsonschema"
 post_script: scripts/post-oce-install.sh
 trigger: "false"
 openshell:

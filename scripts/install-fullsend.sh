@@ -20,6 +20,13 @@ case "$OCE_TEST_API_URL" in https://c111-e.us-east.containers.cloud.ibm.com:3119
 mkdir -p "$WORK_DIR" "$RUN_DIR" "$WORK_DIR/input"
 phase() { printf '%s\n' "$1" > "$WORK_DIR/install-phase"; }
 phase preflight
+# Only the trusted runner reads cluster-wide network inventory. The installer
+# receives exclusions, never the privileged kubeconfig or node objects.
+kubectl --kubeconfig "$KUBECONFIG" --request-timeout=30s get network.config.openshift.io cluster -o json > "$WORK_DIR/network-inventory.json"
+kubectl --kubeconfig "$KUBECONFIG" --request-timeout=30s get nodes -o json > "$WORK_DIR/node-inventory.json"
+OCE_EXCLUDED_CIDRS=$(python3 -I "$ROOT/scripts/cluster-exclusions.py" "$WORK_DIR/network-inventory.json" "$WORK_DIR/node-inventory.json")
+export OCE_EXCLUDED_CIDRS
+rm -f "$WORK_DIR/network-inventory.json" "$WORK_DIR/node-inventory.json"
 # Refuse to overwrite a previously kept or partially installed run.
 for ns in "$OCE_PREFIX-system" "$OCE_PREFIX-db" "$OCE_PREFIX-bridge"; do
   existing=$(kubectl --kubeconfig "$KUBECONFIG" get ns "$ns" --ignore-not-found -o name) || { echo "could not check namespace $ns" >&2; exit 1; }

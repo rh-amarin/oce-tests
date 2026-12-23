@@ -2,13 +2,13 @@
   "schema": 1,
   "tests": {
     "44": {
-      "result": "FAIL",
+      "result": "INCONCLUSIVE",
       "oce_channel": "latest",
       "oce_revision": "433db8334ceb6f1c23b4d0ababe67899fcb76112",
       "openshell_version": "0.1.13-rhaiv.3",
-      "base_commit": "517b5fc8c729121593fef6b9380d68435536605e",
-      "tested_commit": "517b5fc8c729121593fef6b9380d68435536605e",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/51320305402"
+      "base_commit": "2673e9cbb161c1f953b0fd879a7c3ef48aaaee5d",
+      "tested_commit": "2673e9cbb161c1f953b0fd879a7c3ef48aaaee5d",
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/51323438553"
     }
   }
 }

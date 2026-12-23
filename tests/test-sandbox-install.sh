@@ -61,4 +61,21 @@ if FAIL_UNINSTALL=yes bash "$ROOT/scripts/run-oce-test.sh" cleanup > "$D/out" 2>
 fi
 [ "$(cat "$CLEANUP_CALLS")" = "$(printf 'revoke\nuninstall all')" ]
 jq -e '.gone == false' "$WORK_DIR/cleanup.json" >/dev/null
+# Cluster exclusions must include Pod and Service ranges and each node address.
+cat > "$D/network.json" <<'EOS'
+{"spec":{"clusterNetwork":[{"cidr":"10.128.0.0/14"}],"serviceNetwork":["172.30.0.0/16"]}}
+EOS
+cat > "$D/nodes.json" <<'EOS'
+{"items":[{"spec":{"podCIDRs":["10.128.0.0/23"]},"status":{"addresses":[{"type":"InternalIP","address":"192.0.2.10"},{"type":"ExternalIP","address":"198.51.100.10"}]}}]}
+EOS
+python3 -I "$ROOT/scripts/cluster-exclusions.py" "$D/network.json" "$D/nodes.json" > "$D/exclusions.json"
+jq -e 'sort == (["10.128.0.0/14","172.30.0.0/16","192.0.2.10/32","198.51.100.10/32"] | sort)' "$D/exclusions.json" >/dev/null
+printf '{"items":[{"spec":{"podCIDRs":["10.1.0.0/24"]},"status":{"addresses":[{"type":"InternalIP","address":"192.0.2.10"}]}}]}\n' > "$D/nodes.json"
+if python3 -I "$ROOT/scripts/cluster-exclusions.py" "$D/network.json" "$D/nodes.json" > /dev/null 2>&1; then
+  echo 'node pod range outside cluster inventory accepted' >&2; exit 1
+fi
+printf '{"items":[{"status":{"addresses":[]}}]}\n' > "$D/nodes.json"
+if python3 -I "$ROOT/scripts/cluster-exclusions.py" "$D/network.json" "$D/nodes.json" > /dev/null 2>&1; then
+  echo 'incomplete cluster inventory accepted' >&2; exit 1
+fi
 echo 'sandbox credential, endpoint and cleanup checks passed'

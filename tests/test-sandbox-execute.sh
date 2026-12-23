@@ -22,10 +22,11 @@ git -C "$repo" -c user.name=test -c user.email=test@example.invalid add .
 git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm base
 export PATH="$tmp/bin:$PATH" CALL_LOG="$tmp/calls" RUNNER_TEMP="$tmp"
 export OCE_EXEC_GATEWAY=test-gateway OCE_EXEC_NAME=oce-a-51304676269-1 OCE_INSTALL_INPUT="$tmp/input" OCE_INSTALL_OUTPUT="$tmp/result.json"
-export OCE_TEST_API_URL=https://example.invalid OCE_PREFIX=fs7 OCE_GATEWAY_IP=192.0.2.1 OCE_CHANNEL=latest
+export OCE_TEST_API_URL=https://example.invalid OCE_PREFIX=fs7 OCE_GATEWAY_IP=192.0.2.1 OCE_CHANNEL=latest OCE_EXCLUDED_CIDRS='["192.0.2.0/24"]'
 bash "$repo/scripts/sandbox-execute.sh"
 jq -e '.result == "PASS" and (.candidate_sha | length == 40)' "$tmp/result.json" >/dev/null
 for op in create upload exec delete; do grep -q "sandbox $op" "$CALL_LOG"; done
+grep -q 'OCE_EXCLUDED_CIDRS=' "$CALL_LOG"
 # OpenShell preserves each uploaded directory's basename beneath its destination.
 grep -Eq 'sandbox upload --no-git-ignore oce-a-51304676269-1 .*/oce-workspace /sandbox$' "$CALL_LOG"
 grep -Eq 'sandbox upload --no-git-ignore oce-a-51304676269-1 .*/oce-input /tmp$' "$CALL_LOG"
