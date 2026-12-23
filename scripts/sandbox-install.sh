@@ -3,7 +3,9 @@
 set -euo pipefail
 umask 077
 set +x
-: "${KUBE_TOKEN:?}" "${OCE_TEST_API_URL:?}" "${OCE_PREFIX:?}" "${OCE_GATEWAY_IP:?}" "${FULLSEND_OUTPUT_DIR:?}"
+for required in KUBE_TOKEN OCE_TEST_API_URL OCE_PREFIX OCE_GATEWAY_IP FULLSEND_OUTPUT_DIR; do
+  if [ -z "${!required:-}" ]; then printf 'OCE_SANDBOX: missing-%s\n' "$required"; exit 1; fi
+done
 case "$KUBE_TOKEN" in openshell:resolve:env:*) ;; *) echo 'refusing non-placeholder Kubernetes credential' >&2; exit 1;; esac
 case "$OCE_TEST_API_URL" in https://c111-e.us-east.containers.cloud.ibm.com:31195) ;; *) echo 'unexpected Kubernetes API endpoint' >&2; exit 1;; esac
 case "$OCE_PREFIX" in fs[0-9]*) ;; *) echo 'invalid test prefix' >&2; exit 1;; esac
@@ -30,6 +32,7 @@ contexts:
     user: fs-installer
 current-context: oce-test
 YAML
+printf 'OCE_SANDBOX: ready\n'
 started=$(date +%s)
 rc=0
 bash ./install-oce.sh run > "$RUN_DIR/install.log" 2>&1 || rc=$?

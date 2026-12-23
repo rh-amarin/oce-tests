@@ -89,8 +89,16 @@ rc=0
 # Bound captured output and do not expose sandbox-controlled logs in Actions.
 (ulimit -f 2048; openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox exec --no-login-shell --no-tty \
   --workdir /sandbox/oce-workspace --timeout 2700 "${args[@]}" "$OCE_EXEC_NAME" -- /bin/sh -c \
-  'set -eu; actual=$(sha256sum install-oce.sh); test "${actual%% *}" = "$1"; exec bash scripts/sandbox-install.sh' \
+  'set -eu; actual=$(sha256sum install-oce.sh); test "${actual%% *}" = "$1"; printf "OCE_SANDBOX: verified\\n"; exec bash scripts/sandbox-install.sh' \
   oce-test "$installer_sha") >"$tmp/output" 2>/dev/null || rc=$?
+if [ "$rc" != 0 ]; then
+  if grep -qx 'OCE_SANDBOX: missing-KUBE_TOKEN' "$tmp/output"; then phase sandbox-exec-credential
+  elif grep -Eq '^OCE_SANDBOX: missing-(OCE_TEST_API_URL|OCE_PREFIX|OCE_GATEWAY_IP|FULLSEND_OUTPUT_DIR)$' "$tmp/output"; then phase sandbox-exec-environment
+  elif ! grep -qx 'OCE_SANDBOX: verified' "$tmp/output"; then phase sandbox-exec-entry
+  elif ! grep -qx 'OCE_SANDBOX: ready' "$tmp/output"; then phase sandbox-exec-setup
+  elif grep -qx 'OCE installation: FAIL' "$tmp/output"; then phase sandbox-exec-preflight
+  else phase sandbox-exec-installer; fi
+fi
 step=$(sed -nE 's/^OCE installation: FAIL \(failed step: ([a-z0-9-]+)\)$/\1/p' "$tmp/output" | tail -n 1)
 case "$step" in ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;; *) step=unknown ;; esac
 result=INCONCLUSIVE
