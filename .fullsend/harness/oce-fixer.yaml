@@ -42,6 +42,7 @@ validation_loop:
   script: scripts/validate-output-schema.sh
   schema: schemas/oce-fixer-result.schema.json
   max_iterations: 2
+  feedback_mode: append
 post_script: scripts/post-oce-fixer.sh
 trigger: "false"
 openshell:
