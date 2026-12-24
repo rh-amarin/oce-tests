@@ -101,7 +101,7 @@ if [ -e "$OCE_GW_DIR/fixer-output-missing" ]; then
 fi
 if [ -e "$OCE_GW_DIR/fixer-schema-error" ]; then
   printf 'FULLSEND_SCHEMA_DIAGNOSTIC field=patch rule=type\nFAIL: schema validation error: secret-token\n' > "$1/fullsend.out"
-  printf '{"stage":"result","reason":"secret-token"}\n' > "$1/out/error.json"
+  printf '{"stage":"sandbox","reason":"secret-token"}\n' > "$1/out/error.json"
   exit 1
 fi
 printf '{"cause":"script","fresh":false}\n' > "$1/out/result.json"
@@ -145,6 +145,7 @@ rm -f "$OCE_GW_DIR/fixer-output-missing"
 rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"; touch "$OCE_GW_DIR/fixer-schema-error"
 if bash "$repo/scripts/run-compatibility.sh"; then echo 'invalid fixer output accepted' >&2; exit 1; fi
 jq -e '.reason == "Fullsend agent output did not match the schema (patch type)"' "$WORK_DIR/state.json" >/dev/null
+jq -e '.stage == "result"' "$WORK_DIR/fixer-error.json" >/dev/null
 if grep -q 'secret-token' "$WORK_DIR/fixer-error.json" "$WORK_DIR/state.json"; then echo 'schema-error report exposed data' >&2; exit 1; fi
 rm -f "$OCE_GW_DIR/fixer-schema-error"
 rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
