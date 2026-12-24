@@ -82,7 +82,7 @@ while [ ! -e "$OCE_TEST_GW_DIR/ready" ]; do
   sleep 5
 done
 gw=$(cat "$OCE_TEST_GW_DIR/name")
-phase gateway-login
+phase gateway-login-auth
 python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" >/dev/null
 python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" --loop 120 >/dev/null &
 renew=$!
@@ -91,6 +91,7 @@ provider_created=no
 cleanup_provider() {
   rc=$?
   kill "$renew" 2>/dev/null || true
+  wait "$renew" 2>/dev/null || true
   if [ -n "$watch_pid" ]; then
     kill -TERM -- "-$watch_pid" 2>/dev/null || true
     wait "$watch_pid" 2>/dev/null || true
@@ -102,10 +103,12 @@ cleanup_provider() {
   exit "$rc"
 }
 trap cleanup_provider EXIT
+phase gateway-login-profile
 openshell -g "$gw" provider profile import --file "$ROOT/.fullsend/profiles/oce-test-kube.yaml"
 KUBE_TOKEN=$(cat "$INSTALLER_TOKEN_FILE")
 export KUBE_TOKEN
 provider_created=yes
+phase gateway-login-provider
 openshell -g "$gw" provider create --name oce-test-kube --type oce-test-kube --credential KUBE_TOKEN
 unset KUBE_TOKEN
 export OCE_INSTALL_INPUT="$WORK_DIR/input" OCE_INSTALL_OUTPUT="$WORK_DIR/agent-result.json"

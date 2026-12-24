@@ -45,7 +45,7 @@ progress() { # progress START_EPOCH -> status text from the controller's files
   text="$text"$'\n\n'"- Attempts completed: $round of ${OCE_MAX_ROUNDS:-3}"
   phase=$(cat "$w/install-phase" 2>/dev/null || true)
   case "$phase" in
-    preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|sandbox|sandbox-source|sandbox-create|sandbox-upload-source|sandbox-upload-input|sandbox-exec|post-sandbox|model-source|agent|verify-deployments|verify-agent|complete)
+    preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|gateway-login-auth|gateway-login-profile|gateway-login-provider|sandbox|sandbox-source|sandbox-create|sandbox-upload-source|sandbox-upload-input|sandbox-exec|post-sandbox|model-source|agent|verify-deployments|verify-agent|complete)
       text="$text"$'\n'"- Phase: \`$phase\`" ;;
   esac
   if [ "$phase" = agent ]; then
