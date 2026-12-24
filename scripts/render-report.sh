@@ -139,7 +139,7 @@ j() { jq -r "$1" "$S" 2>/dev/null || echo "?"; }
   if [ -s "$W/fixer-error.json" ]; then
     F=$W/fixer-error.json
     echo
-    echo "### The fixer could not run"
+    echo "### No validated fixer result"
     echo
     echo "Round $(jq -r .round "$F") failed, so the controller called the fixer to repair the script."
     echo "The fixer did not return a validated result. Nothing in the installer was changed."

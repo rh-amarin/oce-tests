@@ -32,6 +32,9 @@ For a non-script cause, use empty strings for `fix` and `patch`. If a safe fix
 is unclear, provide no patch. Always set `fresh` to false: the controller starts
 each attempt cleanly and does not resume a failed installation. Files left in
 this sandbox are not published; include any proposed patch in the JSON.
+Keep `summary` and `fix` each under 1,000 characters; the schema rejects either
+field above 2,000 characters. The `patch` must be a string of at most 60,000
+characters, containing only the unified diff for `install-oce.sh`.
 
 Never print, log or copy credentials, tokens, passwords or key files. Do not
 weaken context, prefix, confirmation, file-mode or tracing checks. Use Bash 3.2
