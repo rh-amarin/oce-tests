@@ -136,7 +136,10 @@ for round in 1 2 3; do
     elif grep -Fq 'Failed to enable providers v2' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend could not enable gateway providers'
     elif grep -Eiq 'unknown gateway|gateway.*not found' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend could not find its gateway'
     elif grep -Eiq 'unauthenticated|unauthorized|permission denied|forbidden' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend gateway or model authorization failed'
-    elif grep -Eiq 'validation: failed|schema validation error|fail: (output directory|agent-result.json)'  "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend output validation failed'; fi
+    elif grep -Eiq 'FAIL: (output directory not found|output/agent-result.json not found)' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend agent output was missing'
+    elif grep -Eiq 'FAIL: output/agent-result.json is not valid JSON' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend agent output was not valid JSON'
+    elif grep -Eiq 'schema validation error' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend agent output did not match the schema'
+    elif grep -Eiq 'validation: failed' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend output validation failed'; fi
     jq -n --arg stage "$stage" --arg reason "$detail" --argjson round "$round" '{stage:$stage,reason:$reason,round:$round}' > "$WORK_DIR/fixer-error.json"
     reason=$detail; break
   fi
