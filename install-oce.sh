@@ -422,7 +422,7 @@ stage_render() {
 
   # Approved egress destinations as /32 lists: database and the Kubernetes API.
   local db_ip dbpod_ip api_ip api_eps api_port
-  db_ip=$(k -n "$DB_NS" get svc postgres -o jsonpath='{.spec.clusterIP}')
+  db_ip=$(k -n "$DB_NS" get svc postgress -o jsonpath='{.spec.clusterIP}')
   dbpod_ip=$(k -n "$DB_NS" get pod postgres-0 -o jsonpath='{.status.podIP}')
   api_ip=$(k -n default get svc kubernetes -o jsonpath='{.spec.clusterIP}')
   api_eps=$(k -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o json |
