@@ -81,6 +81,17 @@ try:
     validate(instance=instance, schema=schema)
     print('PASS: output validated against schema')
 except ValidationError as e:
+    # Emit only allowlisted schema metadata; never put model-generated values
+    # or untrusted property names into the public issue report.
+    fields = {'cause', 'summary', 'fix', 'fresh', 'patch'}
+    rules = {'required', 'additionalProperties', 'enum', 'maxLength', 'type'}
+    field = str(e.path[0]) if e.path and str(e.path[0]) in fields else 'root'
+    if e.validator == 'required' and isinstance(instance, dict):
+        missing = sorted(fields.intersection(set(e.validator_value) - set(instance)))
+        if missing:
+            field = missing[0]
+    rule = e.validator if e.validator in rules else 'other'
+    print('FULLSEND_SCHEMA_DIAGNOSTIC field=%s rule=%s' % (field, rule))
     print(f'FAIL: schema validation error: {e.message}')
     if e.path:
         print(f'  at: {\".\".join(str(p) for p in e.path)}')
