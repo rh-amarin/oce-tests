@@ -20,11 +20,11 @@
     },
     "summary": {
       "type": "string",
-      "maxLength": 500
+      "maxLength": 2000
     },
     "fix": {
       "type": "string",
-      "maxLength": 500
+      "maxLength": 2000
     },
     "fresh": {
       "type": "boolean",

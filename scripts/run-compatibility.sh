@@ -139,6 +139,7 @@ for round in 1 2 3; do
     elif grep -Eiq 'FAIL: (output directory not found|output/agent-result.json not found)' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend agent output was missing'
     elif grep -Eiq 'FAIL: output/agent-result.json is not valid JSON' "$dir/fullsend.out" 2>/dev/null; then detail='Fullsend agent output was not valid JSON'
     elif grep -Eiq 'schema validation error' "$dir/fullsend.out" 2>/dev/null; then
+      stage=result
       detail='Fullsend agent output did not match the schema'
       diagnostic=$(sed -nE 's/.*FULLSEND_SCHEMA_DIAGNOSTIC field=(root|cause|summary|fix|fresh|patch) rule=(required|additionalProperties|enum|maxLength|type|other).*/\1 \2/p' "$dir/fullsend.out" | tail -n 1)
       if [ -n "$diagnostic" ]; then detail="$detail ($diagnostic)"; fi

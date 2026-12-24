@@ -161,7 +161,7 @@ ctl crash STUB_FIXER=crash
 check "T3 fixer crash: FAIL, no loop" [ "$(st .result)" = FAIL -a "$(st .rounds)" = 1 ]
 check "T3 fixer crash: stage unknown recorded" [ "$(jq -r .stage "$W/fixer-error.json")" = unknown ]
 bash "$R/scripts/render-report.sh" "$W" https://run "" > "$TMP/crash.md"
-check "T3 fixer crash: report says the fixer could not run" grep -q "The fixer could not run" "$TMP/crash.md"
+check "T3 fixer crash: report says there is no validated result" grep -q "No validated fixer result" "$TMP/crash.md"
 ctl nogw STUB_FIXER=nogateway
 check "T3 no gateway: reason names the gateway" sh -c "jq -r .reason '$W/state.json' | grep -q 'could not run in round 1 (gateway)'"
 bash "$R/scripts/render-report.sh" "$W" https://run "" > "$TMP/nogw.md"
@@ -214,6 +214,7 @@ mkdir -p "$F/out2" && cp "$F/iter/output/agent-result.json" "$F/out2/"
 OCE_FIX_DIR=$F/fix2 FULLSEND_VALIDATED_ITERATION_DIR=$F/out2 bash "$ROOT/.fullsend/scripts/post-oce-fixer.sh" > /dev/null
 check "T12 post-script: works when the variable names the output directory" test -s "$F/fix2/out/result.json"
 check "T12 schema: patch is required" sh -c "jq -e '.required | index(\"patch\")' '$ROOT/.fullsend/schemas/oce-fixer-result.schema.json' >/dev/null"
+check "T12 schema: result descriptions remain bounded" sh -c "jq -e '.properties.summary.maxLength == 2000 and .properties.fix.maxLength == 2000 and .properties.patch.maxLength == 60000' '$ROOT/.fullsend/schemas/oce-fixer-result.schema.json' >/dev/null"
 mkdir -p "$F/validation/output"
 printf '%s\n' '{"cause":"script","summary":"test","fix":"test","patch":{"untrusted":"value"}}' > "$F/validation/output/agent-result.json"
 rc=0
