@@ -27,11 +27,3 @@ spec:
         # the nightly sweep (schedule) deletes leftover gateways.
         # Without this list hyp0 accepts only push, schedule and workflow_dispatch.
         events: [issues, workflow_dispatch, schedule]
-    # Temporary: removed after the isolated live fixer validation completes.
-    - name: oce-test-fixer-validation
-      provider: github-actions
-      subject:
-        repository: rh-amarin/oce-tests
-        environment: oce-test
-        workflow_ref: rh-amarin/oce-tests/.github/workflows/oce-test.yml@refs/heads/codex/oce-fixer-live-test
-        events: [workflow_dispatch]
