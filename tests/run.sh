@@ -214,6 +214,12 @@ mkdir -p "$F/out2" && cp "$F/iter/output/agent-result.json" "$F/out2/"
 OCE_FIX_DIR=$F/fix2 FULLSEND_VALIDATED_ITERATION_DIR=$F/out2 bash "$ROOT/.fullsend/scripts/post-oce-fixer.sh" > /dev/null
 check "T12 post-script: works when the variable names the output directory" test -s "$F/fix2/out/result.json"
 check "T12 schema: patch is required" sh -c "jq -e '.required | index(\"patch\")' '$ROOT/.fullsend/schemas/oce-fixer-result.schema.json' >/dev/null"
+mkdir -p "$F/validation/output"
+printf '%s\n' '{"cause":"script","summary":"test","fix":"test","patch":{"untrusted":"value"}}' > "$F/validation/output/agent-result.json"
+rc=0
+(cd "$F/validation" && FULLSEND_OUTPUT_SCHEMA="$ROOT/.fullsend/schemas/oce-fixer-result.schema.json" bash "$ROOT/.fullsend/scripts/validate-output-schema.sh") > "$F/schema-output" 2>&1 || rc=$?
+check "T12 schema: rejects an invalid patch type" [ "$rc" = 1 ]
+check "T12 schema: emits only fixed field and rule metadata" grep -Fxq 'FULLSEND_SCHEMA_DIAGNOSTIC field=patch rule=type' "$F/schema-output"
 
 # T13: the fixer run summary is read from fullsend's output.
 F=$TMP/t13; mkdir -p "$F/out"
