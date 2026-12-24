@@ -64,7 +64,7 @@ python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-fil
   fixer_error gateway "could not log in to the fullsend gateway $gw"
 python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_GW_DIR/gateway.json" --loop 120 >/dev/null &
 renew=$!
-trap 'kill "$renew" 2>/dev/null || true' EXIT
+trap 'kill "$renew" 2>/dev/null || true; wait "$renew" 2>/dev/null || true' EXIT
 
 # The repository copy the agent edits. fullsend gives it to the sandbox as the
 # target repository; a base commit lets the agent produce a clean diff.

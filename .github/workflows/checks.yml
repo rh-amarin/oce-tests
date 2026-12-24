@@ -31,6 +31,7 @@ jobs:
           bash tests/test-oce-helper-job.sh
           python3 -I tests/test-sandbox-policy.py
           python3 -I tests/test-agent-diagnostics.py
+          python3 -I tests/test-gateway-login.py
           python3 -I tests/test_oce_verify_deployments.py
           python3 -I tests/test_oce_inference_proxy.py
           python3 -I tests/test_oce_relay_resources.py
