@@ -29,11 +29,23 @@ class NotReady(Exception):
 
 
 def write_atomic(path, text, mode):
-    tmp = path.with_name(path.name + '.tmp')
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    with os.fdopen(fd, 'w') as handle:
-        handle.write(text)
-    os.replace(tmp, path)
+    # Multiple gateway renewals share active_gateway. Each writer needs its
+    # own temporary file so one cannot replace another writer's temporary file.
+    fd, tmp = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
+    try:
+        os.fchmod(fd, mode)
+        handle = os.fdopen(fd, 'w')
+        fd = -1
+        with handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    finally:
+        if fd != -1:
+            os.close(fd)
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
 
 
 def connection(record):
