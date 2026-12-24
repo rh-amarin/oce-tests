@@ -97,6 +97,9 @@ for round in 1 2 3; do
     result=INCONCLUSIVE; reason='test cleanup is uncertain'; break
   fi
   rm -f "$WORK_DIR/owned-install"
+  if [ -e "$WORK_DIR/gateway-provider-cleanup-failed" ]; then
+    result=INCONCLUSIVE; reason='test gateway provider cleanup is uncertain'; break
+  fi
   # A confirmed agent deployment error is actionable evidence even when the
   # overall test remains inconclusive. The fixer must classify it and may only
   # propose an installer patch; an uncertain setup failure never reaches it.

@@ -22,6 +22,7 @@ jobs:
           bash tests/run.sh
           bash tests/test-sandbox-install.sh
           bash tests/test-sandbox-execute.sh
+          bash tests/test-install-profile-cleanup.sh
           bash tests/test-run-compatibility.sh
           bash tests/test-result-pr.sh
           bash tests/test-result-merge-gate.sh
