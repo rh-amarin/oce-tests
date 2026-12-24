@@ -88,8 +88,10 @@ python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-fil
 renew=$!
 watch_pid=''
 provider_created=no
+profile_created=no
 cleanup_provider() {
   rc=$?
+  gateway_cleanup_failed=no
   kill "$renew" 2>/dev/null || true
   wait "$renew" 2>/dev/null || true
   if [ -n "$watch_pid" ]; then
@@ -98,13 +100,21 @@ cleanup_provider() {
   fi
   rm -f "$INSTALLER_TOKEN_FILE"
   if [ "$provider_created" = yes ]; then
-    openshell -g "$gw" provider delete oce-test-kube >/dev/null 2>&1 || rc=1
+    openshell -g "$gw" provider delete oce-test-kube >/dev/null 2>&1 || gateway_cleanup_failed=yes
+  fi
+  if [ "$profile_created" = yes ]; then
+    openshell -g "$gw" provider profile delete oce-test-kube >/dev/null 2>&1 || gateway_cleanup_failed=yes
+  fi
+  if [ "$gateway_cleanup_failed" = yes ]; then
+    : > "$WORK_DIR/gateway-provider-cleanup-failed"
+    rc=1
   fi
   exit "$rc"
 }
 trap cleanup_provider EXIT
 phase gateway-login-profile
 openshell -g "$gw" provider profile import --file "$ROOT/.fullsend/profiles/oce-test-kube.yaml"
+profile_created=yes
 KUBE_TOKEN=$(cat "$INSTALLER_TOKEN_FILE")
 export KUBE_TOKEN
 provider_created=yes
