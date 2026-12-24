@@ -11,13 +11,13 @@
       "run": "https://github.com/rh-amarin/oce-tests/actions/runs/51613620962"
     },
     "70": {
-      "result": "FAIL",
+      "result": "INCONCLUSIVE",
       "oce_channel": "latest",
       "oce_revision": "433db8334ceb6f1c23b4d0ababe67899fcb76112",
       "openshell_version": "0.1.13-rhaiv.3",
-      "base_commit": "be3df533898bdf866d66da7908743d97db625a8b",
-      "tested_commit": "be3df533898bdf866d66da7908743d97db625a8b",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/51625410430"
+      "base_commit": "97d9a99cb31532ebbfcd615f16a5696b00ddd3dc",
+      "tested_commit": "97d9a99cb31532ebbfcd615f16a5696b00ddd3dc",
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/51628196850"
     }
   }
 }
