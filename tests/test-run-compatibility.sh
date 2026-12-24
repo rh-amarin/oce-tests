@@ -67,6 +67,11 @@ if [ "${STUB_STOP_PHASE:-}" = identity ]; then
   : > "$WORK_DIR/owned-install"
   exit 1
 fi
+if [ "${STUB_STOP_PHASE:-}" = gateway-profile ]; then
+  printf 'gateway-login-profile\n' > "$WORK_DIR/install-phase"
+  : > "$WORK_DIR/owned-install"
+  exit 1
+fi
 if [ "$OCE_ATTEMPT" = 1 ]; then
   jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"FAIL",failed_step:"render",failure_category:"permission",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
   : > "$WORK_DIR/owned-install"
@@ -121,6 +126,9 @@ rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
 if STUB_STOP_PHASE=identity bash "$repo/scripts/run-compatibility.sh"; then echo 'incomplete setup was accepted' >&2; exit 1; fi
 jq -e '.result == "INCONCLUSIVE" and .reason == "test setup or verification stopped at identity" and .tested_sha == ""' "$WORK_DIR/state.json" >/dev/null
 jq -e '.oce.revision == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' "$WORK_DIR/versions.json" >/dev/null
+rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
+if STUB_STOP_PHASE=gateway-profile bash "$repo/scripts/run-compatibility.sh"; then echo 'failed gateway profile accepted' >&2; exit 1; fi
+jq -e '.result == "INCONCLUSIVE" and .reason == "test setup or verification stopped at gateway-login-profile"' "$WORK_DIR/state.json" >/dev/null
 rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
 if STUB_STOP_PHASE=exec bash "$repo/scripts/run-compatibility.sh"; then echo 'incomplete exec was accepted' >&2; exit 1; fi
 jq -e '.result == "INCONCLUSIVE" and .reason == "test setup or verification stopped at sandbox-exec-entry" and .tested_sha == ""' "$WORK_DIR/state.json" >/dev/null
