@@ -94,6 +94,16 @@ if [ -e "$OCE_GW_DIR/fixer-fail" ]; then
   printf '{"stage":"sandbox","reason":"secret-token"}\n' > "$1/out/error.json"
   exit 1
 fi
+if [ -e "$OCE_GW_DIR/fixer-output-missing" ]; then
+  printf 'FAIL: output/agent-result.json not found\nsecret-token\n' > "$1/fullsend.out"
+  printf '{"stage":"result","reason":"secret-token"}\n' > "$1/out/error.json"
+  exit 1
+fi
+if [ -e "$OCE_GW_DIR/fixer-schema-error" ]; then
+  printf 'FAIL: schema validation error: secret-token\n' > "$1/fullsend.out"
+  printf '{"stage":"result","reason":"secret-token"}\n' > "$1/out/error.json"
+  exit 1
+fi
 printf '{"cause":"script","fresh":false}\n' > "$1/out/result.json"
 { printf '%s\n' '--- a/install-oce.sh' '+++ b/install-oce.sh' '@@ -1,2 +1,2 @@' ' #!/usr/bin/env bash' '-echo baseline' '+echo fixed'; } > "$1/out/patch.diff"
 EOS
@@ -127,6 +137,16 @@ grep -q 'Failure category.*permission' "$tmp/report"
 grep -q 'fixer did not return a validated result' "$tmp/report"
 ! grep -q 'secret-token' "$tmp/report"
 rm -f "$OCE_GW_DIR/fixer-fail"
+rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"; touch "$OCE_GW_DIR/fixer-output-missing"
+if bash "$repo/scripts/run-compatibility.sh"; then echo 'missing fixer output accepted' >&2; exit 1; fi
+jq -e '.reason == "Fullsend agent output was missing"' "$WORK_DIR/state.json" >/dev/null
+if grep -q 'secret-token' "$WORK_DIR/fixer-error.json" "$WORK_DIR/state.json"; then echo 'missing-output report exposed data' >&2; exit 1; fi
+rm -f "$OCE_GW_DIR/fixer-output-missing"
+rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"; touch "$OCE_GW_DIR/fixer-schema-error"
+if bash "$repo/scripts/run-compatibility.sh"; then echo 'invalid fixer output accepted' >&2; exit 1; fi
+jq -e '.reason == "Fullsend agent output did not match the schema"' "$WORK_DIR/state.json" >/dev/null
+if grep -q 'secret-token' "$WORK_DIR/fixer-error.json" "$WORK_DIR/state.json"; then echo 'schema-error report exposed data' >&2; exit 1; fi
+rm -f "$OCE_GW_DIR/fixer-schema-error"
 rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
 STUB_STOP_PHASE=agent STUB_AGENT_FIX=yes bash "$repo/scripts/run-compatibility.sh"
 jq -e '.result == "PASS" and .rounds == 2 and .candidate_sha != .base_sha and (has("agent_diagnostics")|not)' "$WORK_DIR/state.json" >/dev/null
