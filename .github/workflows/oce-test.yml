@@ -272,6 +272,21 @@ jobs:
           fi
           [ -s "$SECRETS_DIR/sa.json" ] || { echo "::error::no service-account bundle for the external gateway"; exit 1; }
 
+      - name: Fullsend Triage on the shared gateway
+        id: triage
+        continue-on-error: true
+        timeout-minutes: 25
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          bash scripts/triage-fullsend.sh
+
+      - name: Record Triage status
+        if: always() && steps.triage.outcome != 'skipped'
+        run: |
+          echo "- Fullsend Triage: ${{ steps.triage.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Record the OpenShell version under test
         # Read-only status call to the gateway OCE uses. Never fails the run.
         env:

@@ -119,29 +119,15 @@ runner obtains its gateway access through the `oce-fixer` PlatformServiceAccount
 the gateway's Vertex provider. Installation credentials are not passed to the
 fixer sandbox.
 
-Fullsend's managed Triage agent runs separately in GitHub Actions. Its Vertex
-access uses a repository-scoped Google workload identity, not the protected
-`OCE_VERTEX_SA_KEY`. A Google Cloud project administrator can provision it with
-the Fullsend CLI:
-
-```bash
-fullsend inference provision OWNER/REPO --project GCP_PROJECT_ID
-```
-
-The command creates a provider scoped to that repository and grants its
-principal Vertex access. It requires permission to administer workload identity
-pools and project IAM. See [Fullsend's inference setup](https://fullsend.sh/docs/guides/getting-started/getting-inference/)
-for the current permissions and prerequisites. A repository administrator then
-sets the returned provider resource name and project ID as GitHub Actions
-secrets; the commands prompt for their values:
-
-```bash
-gh secret set FULLSEND_GCP_PROJECT_ID --repo OWNER/REPO
-gh secret set FULLSEND_GCP_WIF_PROVIDER --repo OWNER/REPO
-```
-
-Open a test issue and check the Fullsend Actions run for Triage. A successful
-OCE compatibility test alone does not verify this separate identity.
+Fullsend Triage runs after the issue authorization gate on the same reusable
+`oce-tests` gateway as the fixer. It uses the gateway's Vertex provider; the
+service-account key remains on the gateway and never enters its sandbox. No
+separate Google workload identity pool is required. Triage reports a bounded
+classification on the issue; it does not close issues or start coding. A
+Triage failure is visible in the Actions summary and does not prevent the
+independent compatibility test from running. The native Fullsend dispatcher
+is disabled for Triage so opening or editing an issue does not start a second,
+unprotected run. Only a human-authorized `agent/oce-test` run invokes it.
 
 ## 7. Enable the issue workflow and result merging
 
