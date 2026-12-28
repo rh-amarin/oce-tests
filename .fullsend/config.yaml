@@ -2,6 +2,9 @@
 # oce-fixer runs through hosted fullsend on a throwaway hyp0 gateway (scripts/fixer-fullsend.sh).
 version: "1"
 agents:
+    - name: triage
+      trigger: "false"
+      source: harness/triage.yaml
     - name: oce-fixer
       source: harness/oce-fixer.yaml
     - name: oce-install
