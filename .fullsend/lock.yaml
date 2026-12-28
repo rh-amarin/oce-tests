@@ -4,8 +4,8 @@ generated_at: 2026-12-28T08:43:41.098017Z
 harnesses:
     triage:
         source: harness/triage.yaml
-        sha256: 3c6ae556c73405371eb0ccb300250b3a93dfbf9b9c7040e192d43a4725cecf78
-        resolved_at: 2026-12-28T08:44:32.268319Z
+        sha256: f427f2882cb1eaf954de6c94d892232139bccb1b550be8887854c92d45e5f93a
+        resolved_at: 2026-12-28T08:45:10.353162Z
         dependencies:
             - field: base
               url: https://raw.githubusercontent.com/fullsend-ai/agents/0dd8e37b7d97dad1fb011c045fcbddfbe063f36d/harness/triage.yaml
