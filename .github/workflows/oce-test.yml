@@ -284,7 +284,8 @@ jobs:
 
       - name: Record Triage status
         if: always() && steps.triage.outcome != 'skipped'
-        run: echo "- Fullsend Triage: ${{ steps.triage.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "- Fullsend Triage: ${{ steps.triage.outcome }}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record the OpenShell version under test
         # Read-only status call to the gateway OCE uses. Never fails the run.
