@@ -19,6 +19,7 @@ jobs:
           fetch-depth: 0
       - name: Tests (T1-T5, no cluster)
         run: |
+          python3 -I tests/test-native.py
           bash tests/run.sh
           bash tests/test-sandbox-install.sh
           bash tests/test-sandbox-execute.sh

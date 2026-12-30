@@ -5,6 +5,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 repo=$tmp/repo
 mkdir -p "$repo/scripts" "$repo/.fullsend/policies" "$tmp/input" "$tmp/bin"
+mkdir "$repo/policies"
+cp "$ROOT/policies/installer-image" "$repo/policies/"
 cp "$ROOT/scripts/sandbox-execute.sh" "$repo/scripts/"
 printf '#!/bin/sh\nexit 0\n' > "$repo/install-oce.sh"
 chmod +x "$repo/install-oce.sh"

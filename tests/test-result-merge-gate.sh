@@ -53,6 +53,16 @@ export GITHUB_WORKFLOW_REF=example/test/.github/workflows/oce-test.yml@refs/head
 PR=https://github.com/example/test/pull/42
 bash "$repo/scripts/merge-passing-result.sh" "$D/work" "$PR" >/dev/null
 grep -q 'pr merge .*--match-head-commit' "$CALLS"
+# Native runs require independent challenge evidence and complete cleanup.
+for reason in native-cleanup native-challenge installer-change-needs-human-review; do
+  : > "$CALLS"
+  if OCE_NATIVE=true bash "$repo/scripts/merge-passing-result.sh" "$D/work" "$PR" >/dev/null 2>&1; then exit 1; fi
+  [ "$(cat "$D/work/merge-stop")" = "$reason" ] && [ ! -s "$CALLS" ] || exit 1
+  case "$reason" in
+    native-cleanup) touch "$D/work/native-clean" ;;
+    native-challenge) printf '%064d\n' 0 > "$D/work/challenge.sha256" ;;
+  esac
+done
 # A required check can appear after the result PR is pushed.
 printf '#!/usr/bin/env bash\nexit 0\n' > "$D/bin/sleep"; chmod +x "$D/bin/sleep"
 rm -f "$CHECK_COUNT"; : > "$CALLS"

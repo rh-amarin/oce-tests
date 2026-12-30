@@ -18,5 +18,16 @@ BROKER_AUDIENCE=hypershell-api bash "$H/ci-broker-exchange.sh" "$f"
 hsctl login --token-file "$f" --url "$HYPERSHELL_API_URL" >/dev/null
 rm -f "$f"
 hsctl delete gateway "$id" --yes
+if [ "${OCE_NATIVE:-}" = true ]; then
+  for _ in {1..30}; do
+    if hsctl list gateways -o json | jq -e --arg id "$id" '(.items | type == "array") and
+        ((.metadata.continue // "") == "") and all(.items[]; .id != $id)' >/dev/null; then
+      : > "$OCE_GW_DIR/deleted"
+      exit 0
+    fi
+    sleep 4
+  done
+  exit 1
+fi
 : > "$OCE_GW_DIR/deleted"
 echo "gateway-down: deletion requested for gateway $id"

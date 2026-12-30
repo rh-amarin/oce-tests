@@ -156,5 +156,10 @@ kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" rollout status deploy
 python3 -I "$ROOT/scripts/oce_verify_deployments.py"
 # A second fresh turn runs only through the trusted runner's pinned helpers.
 phase verify-agent
-OCE_VERIFY_TOKEN="OCE_READY_$(openssl rand -hex 24)" bash "$ROOT/install-oce.sh" chat >/dev/null
+challenge="OCE_READY_$(openssl rand -hex 24)"
+OCE_VERIFY_TOKEN="$challenge" bash "$ROOT/install-oce.sh" chat >/dev/null
+if [ "${OCE_NATIVE:-}" = true ]; then
+  jq -e --arg expected "$challenge" '.outcome.status == "ok" and .outcome.terminalReply.text == $expected' "$RUN_DIR/agent-result.json" >/dev/null
+  printf '%s' "$challenge" | sha256sum | cut -d' ' -f1 > "$WORK_DIR/challenge.sha256"
+fi
 phase complete

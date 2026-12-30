@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# One short-lived decision sandbox on the per-run gateway, with no providers.
+set -euo pipefail
+umask 077
+root=$(cd "$(dirname "$0")/.." && pwd)
+gw=$(cat "$OCE_TEST_GW_DIR/name")
+name="oce-n-$GITHUB_RUN_ID-$OCE_ATTEMPT-$1"
+dir="$WORK_DIR/$name"
+mkdir -p "$dir/task"
+cp "$root/scripts/native_agent.py" "$dir/task/"
+cp "$WORK_DIR/relay.token" "$dir/task/token"
+host=${OCE_INFERENCE_PROXY_HOST:?}
+[[ "$host" =~ ^oce-relay-[a-f0-9]{16}\.[a-z0-9.-]+$ ]] || exit 1
+echo "$host" > "$dir/task/host"
+: > "$dir/task/source"
+: > "$dir/task/failure"
+if [ "$1" = fix ]; then
+  cp "$2/input/repo/install-oce.sh" "$dir/task/source"
+  cp "$2/input/log.txt" "$dir/task/failure"
+fi
+cat > "$dir/policy.yaml" <<EOF
+version: 1
+filesystem_policy:
+  include_workdir: true
+  read_only: [/bin, /usr, /lib, /proc, /dev/urandom, /app, /etc]
+  read_write: [/sandbox, /tmp, /dev/null]
+landlock:
+  compatibility: best_effort
+network_policies:
+  inference:
+    endpoints:
+      - host: $host
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: {method: POST, path: "/v1/responses"}
+    binaries:
+      - {path: "**/python3*"}
+EOF
+login() {
+  python3 -I "$root/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" >/dev/null
+}
+sandbox() { openshell -g "$gw" --workspace default sandbox "$@"; }
+login
+cleanup() {
+  rc=$?
+  login && sandbox delete "$name" >/dev/null || rc=1
+  rm -f "$dir/task/token"
+  exit "$rc"
+}
+trap cleanup EXIT
+sandbox create --name "$name" --from "$(cat "$root/policies/installer-image")" \
+  --policy "$dir/policy.yaml" --no-auto-providers --no-tty --detach -- /bin/sleep 600 >/dev/null
+login
+sandbox upload --no-git-ignore "$name" "$dir/task" /sandbox >/dev/null
+(ulimit -f 128; sandbox exec --no-login-shell --no-tty --workdir /sandbox/task --timeout 180 "$name" -- \
+  python3 -I native_agent.py > "$dir/decision")
+if [ "$1" = fix ]; then
+  python3 -I "$root/scripts/native_agent.py" patch "$2" < "$dir/decision"
+else
+  jq -se 'length == 1 and .[0] == {"action":"install"}' "$dir/decision" >/dev/null
+fi
