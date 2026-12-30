@@ -4,7 +4,9 @@ set -euo pipefail
 umask 077
 root=$(cd "$(dirname "$0")/.." && pwd)
 gw=$(cat "$OCE_TEST_GW_DIR/name")
-name="oce-n-$GITHUB_RUN_ID-$OCE_ATTEMPT-$1"
+# OpenShell limits routable sandbox names to 19 characters.
+name="n${1:0:1}-$GITHUB_RUN_ID-$OCE_ATTEMPT"
+[ "${#name}" -le 19 ] || exit 1
 dir="$WORK_DIR/$name"
 mkdir -p "$dir/task"
 cp "$root/scripts/native_agent.py" "$dir/task/"
@@ -47,14 +49,22 @@ phase login
 login
 cleanup() {
   rc=$?
-  login && sandbox delete "$name" >/dev/null || { phase deletion; rc=1; }
+  login && sandbox delete "$name" >/dev/null || { if [ "$rc" = 0 ]; then phase deletion; fi; rc=1; }
   rm -f "$dir/task/token"
   exit "$rc"
 }
 trap cleanup EXIT
 phase create
-sandbox create --name "$name" --from "$(cat "$root/policies/installer-image")" \
-  --policy "$dir/policy.yaml" --no-auto-providers --no-tty --detach -- /bin/sleep 600 >/dev/null
+if ! sandbox create --name "$name" --from "$(cat "$root/policies/installer-image")" \
+  --policy "$dir/policy.yaml" --no-auto-providers --no-tty --detach -- /bin/sleep 600 > "$dir/create.log" 2>&1; then
+  if grep -Eiq 'length|too long' "$dir/create.log"; then phase name-limit
+  elif grep -Eiq 'policy|yaml|glob' "$dir/create.log"; then phase policy
+  elif grep -Eiq 'forbidden|permission|unauthenticated' "$dir/create.log"; then phase authorization
+  elif grep -Eiq 'image|pull' "$dir/create.log"; then phase image
+  elif grep -Eiq 'provider' "$dir/create.log"; then phase provider
+  fi
+  exit 1
+fi
 login
 phase upload
 sandbox upload --no-git-ignore "$name" "$dir/task" /sandbox >/dev/null

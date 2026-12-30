@@ -61,6 +61,7 @@ for round in 1 2 3; do
   rm -f "$WORK_DIR/challenge.sha256" "$WORK_DIR/agent-result.json" "$WORK_DIR/owned-install" "$WORK_DIR/cleanup.json"
   if [ "$native" = true ] && [ "$round" = 1 ]; then
     if ! timeout 480 bash "$ROOT/scripts/native-agent.sh" run > "$WORK_DIR/native.log" 2>&1; then
+      touch "$WORK_DIR/native-no-install"
       reason='OpenShell agent sandbox or inference failed before installation'; break
     fi
   fi

@@ -54,3 +54,34 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(['git', 'apply', str(patch)], cwd=repo, check=True)
     assert installer.read_bytes() == original
 print('Native authorization, inference minimization and fixture restoration passed.')
+
+# Exercise the real sandbox launcher with a simulated CLI and no cloud credentials.
+import os
+import shutil
+with tempfile.TemporaryDirectory() as temp:
+    d = Path(temp)
+    (d / 'scripts/hosted').mkdir(parents=True)
+    (d / 'scripts/hosted/gateway_login.py').touch()
+    (d / 'policies').mkdir()
+    shutil.copy(root / 'policies/installer-image', d / 'policies')
+    for filename in ('native-agent.sh', 'native_agent.py'):
+        shutil.copy(root / 'scripts' / filename, d / 'scripts')
+    (d / 'name').write_text('test-gateway')
+    (d / 'relay.token').write_text('temporary')
+    cli = d / 'openshell'
+    cli.write_text("""#!/bin/bash
+case "$6" in
+  create) [ "${#8}" -le 19 ] || exit 1
+          [[ "$*" == *--no-auto-providers* ]] && [[ "$*" != *" --provider "* ]] || exit 1 ;;
+  upload) test -s "$9/token" ;;
+  exec) echo '{"action":"install"}' ;;
+  delete) touch "$WORK_DIR/deleted" ;;
+  *) exit 1 ;;
+esac
+""")
+    cli.chmod(0o755)
+    env = dict(PATH=str(d) + ':' + os.environ['PATH'], WORK_DIR=temp, OCE_TEST_GW_DIR=temp,
+               OCE_INFERENCE_PROXY_HOST='oce-relay-0123456789abcdef.example.test',
+               GITHUB_RUN_ID='52806060639', OCE_ATTEMPT='1')
+    subprocess.run(['bash', str(d / 'scripts/native-agent.sh'), 'run'], env=env, check=True)
+    assert (d / 'deleted').exists()

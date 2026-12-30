@@ -393,6 +393,10 @@ jobs:
              [ ! -e "$WORK_DIR/relay.token" ] && jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null; then
             touch "$WORK_DIR/native-clean"
           fi
+          if [ -e "$WORK_DIR/native-no-install" ] && [ ! -e "$WORK_DIR/owned-install" ] &&
+             [ "$GATEWAY" = success ] && [ -e "$OCE_TEST_GW_DIR/deleted" ] && [ ! -e "$WORK_DIR/relay.token" ]; then
+            touch "$WORK_DIR/native-no-install-clean"
+          fi
           [ "$INSTALL" = success ] || exit 0
           if [ ! -e "$WORK_DIR/native-clean" ]; then
             jq '.result="INCONCLUSIVE" | .reason="cleanup could not be verified"' "$WORK_DIR/state.json" > "$WORK_DIR/tmp"
