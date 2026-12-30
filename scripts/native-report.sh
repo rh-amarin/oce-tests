@@ -8,6 +8,11 @@ version=$(jq -er '.version | select(test("^[A-Za-z0-9._+-]{1,80}$"))' "$w/opensh
 printf '### OpenShell compatibility test for #%s\n\n' "$ISSUE"
 jq -r '"**\(.result)** — \(.reason)\n\nAttempts: \(.rounds)/3. Tested commit: `\(if .tested_sha == "" then "unverified" else .tested_sha end)`."' "$state"
 printf '\nOCE `%s` (%s), HyperShell OpenShell `%s`.\n' "$revision" "${OCE_CHANNEL:-latest}" "$version"
+if [ -s "$w/native-phase" ]; then
+  phase=$(cat "$w/native-phase")
+  case "$phase" in login|create|upload|inference|decision|deletion) echo "Last agent phase: $phase." ;; esac
+fi
+jq -r 'select(.failure_category != null and .failure_category != "") | "Failure category: \(.failure_category)."' "$state"
 if [ -s "$w/rounds.tsv" ]; then
   awk -F '\t' '{printf "\n- Attempt %d took %d s, exit %d, failed step %s.\n",$1,$4,$2,$3}' "$w/rounds.tsv"
 fi

@@ -42,20 +42,26 @@ login() {
   python3 -I "$root/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" >/dev/null
 }
 sandbox() { openshell -g "$gw" --workspace default sandbox "$@"; }
+phase() { echo "$1" > "$WORK_DIR/native-phase"; }
+phase login
 login
 cleanup() {
   rc=$?
-  login && sandbox delete "$name" >/dev/null || rc=1
+  login && sandbox delete "$name" >/dev/null || { phase deletion; rc=1; }
   rm -f "$dir/task/token"
   exit "$rc"
 }
 trap cleanup EXIT
+phase create
 sandbox create --name "$name" --from "$(cat "$root/policies/installer-image")" \
   --policy "$dir/policy.yaml" --no-auto-providers --no-tty --detach -- /bin/sleep 600 >/dev/null
 login
+phase upload
 sandbox upload --no-git-ignore "$name" "$dir/task" /sandbox >/dev/null
+phase inference
 (ulimit -f 128; sandbox exec --no-login-shell --no-tty --workdir /sandbox/task --timeout 180 "$name" -- \
   python3 -I native_agent.py > "$dir/decision")
+phase decision
 if [ "$1" = fix ]; then
   python3 -I "$root/scripts/native_agent.py" patch "$2" < "$dir/decision"
 else

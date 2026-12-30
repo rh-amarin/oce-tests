@@ -110,10 +110,10 @@ directly. The cluster and reusable gateway remain in place.
   deployments and verifies the exact reply to a new random challenge.
   Reports include the challenge hash and tested SHA. The later results
   commit changes only `results/index.json`.
-* On missing-resource or template failures the agent compares service and
-  variable references in the failed stage with local declarations. The model
-  sees only the category, symbol kinds, similarity and usage counts. The
-  runner reconstructs the selected edit, applies the patch guards, commits
+* On missing-resource, template or unclassified installer failures the
+  agent sends only the public candidate installer, stage and category to
+  EnMaaS. It may propose one single-line literal replacement, or stop.
+  The runner reconstructs the edit, applies the patch guards, commits
   and tests from scratch with pinned images. Other defects need investigation
   by a maintainer. There are at most three installations (45 minutes each
   for sandbox execution), eight minutes per decision sandbox, and 185 minutes

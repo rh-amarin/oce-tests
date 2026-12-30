@@ -38,13 +38,12 @@ with tempfile.TemporaryDirectory() as temp:
     source = installer.read_text()
 
     def model(prompt):
-        assert 'postgress' not in prompt and 'PRIVATE' not in prompt and 'postgres' not in prompt
-        assert '"kind": "service"' in prompt
-        return {'action': 'repair', 'index': 0}
+        assert 'postgress' in prompt and 'PRIVATE' not in prompt
+        return {'action': 'repair', 'old': 'get svc postgress', 'new': 'get svc postgres'}
 
     assert agent.decide('', '', lambda _: {'action': 'install'}) == {'action': 'install'}
-    for bad in (True, -1, 200, '0', None):
-        response = {'action': 'repair', 'index': bad}
+    for bad in (True, '', 'not in source', 'postgres', None, 'x\ny'):
+        response = {'action': 'repair', 'old': bad, 'new': 'replacement'}
         assert agent.decide(source, failure, lambda _: response)['action'] == 'stop'
         agent.patch(d, response)
         assert not (d / 'out/patch.diff').exists()

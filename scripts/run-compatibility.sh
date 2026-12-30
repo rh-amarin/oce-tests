@@ -80,6 +80,9 @@ for round in 1 2 3; do
   category=$(jq -r '.failure_category // ""' "$WORK_DIR/agent-result.json" 2>/dev/null || true)
   case "$category" in ''|permission|missing-resource|template|timeout|network|unknown) ;; *) category=unknown ;; esac
   printf '%s\t%s\t%s\t%s\n' "$round" "$rc" "${step:--}" "$(($(date +%s)-round_started))" >> "$WORK_DIR/rounds.tsv"
+  if [ "$native" = true ] && [ "$rc" = 0 ] && ! grep -Eq '^[0-9a-f]{64}$' "$WORK_DIR/challenge.sha256"; then
+    reason='independent challenge evidence missing'; break
+  fi
   if [ "$rc" = 0 ] && jq -e --arg sha "$candidate" '.result == "PASS" and .exit_code == 0 and .candidate_sha == $sha' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
     result=PASS; reason="installation and agent challenge passed in attempt $round"; break
   fi
@@ -146,7 +149,7 @@ for round in 1 2 3; do
   if [ "$native" = true ]; then
     if [ "$result" != FAIL ] || [ -e "$WORK_DIR/gateway-provider-cleanup-failed" ]; then break; fi
     case "$category" in
-      missing-resource|template) ;;
+      missing-resource|template|unknown) ;;
       *) reason='no actionable installer diagnosis'; break ;;
     esac
     if ! OCE_INFERENCE_PROXY_HOST=$(python3 -I "$ROOT/scripts/oce_relay.py" start "$WORK_DIR" "$GITHUB_RUN_ID-fix-$round" "$upstream_key"); then
