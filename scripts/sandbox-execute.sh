@@ -14,7 +14,7 @@ candidate=${OCE_CANDIDATE_SHA:-$base}
 git -C "$ROOT" merge-base --is-ancestor "$base" "$candidate" || { echo 'candidate is not based on protected checkout' >&2; exit 1; }
 if [ "$candidate" != "$base" ]; then
   changed=$(git -C "$ROOT" diff --no-renames --name-only "$base" "$candidate")
-  [ "$changed" = install-oce.sh ] || { echo 'candidate must change only install-oce.sh' >&2; exit 1; }
+  [ "$changed" = install-oce.sh ] || { [ "${OCE_PLANT_BUG:-}" = yes ] && [ -z "$changed" ]; } || { echo 'candidate must change only install-oce.sh' >&2; exit 1; }
   old=$(git -C "$ROOT" ls-tree "$base" -- install-oce.sh | cut -d ' ' -f 1)
   new=$(git -C "$ROOT" ls-tree "$candidate" -- install-oce.sh | cut -d ' ' -f 1)
   [ "$old" = "$new" ] && [ "$new" = 100755 ] || { echo 'candidate changed installer file mode' >&2; exit 1; }
@@ -60,7 +60,7 @@ for f in gateway.json oidc.json callback-ca.pem; do cp "$OCE_INSTALL_INPUT/$f" "
 # Reject any symlink, including ones hidden in the baseline checkout.
 [ -z "$(find "$tmp/oce-workspace" -type l -print -quit)" ] || { echo 'source contains a symlink' >&2; exit 1; }
 installer_sha=$(shasum -a 256 "$tmp/oce-workspace/install-oce.sh" | cut -d ' ' -f 1)
-image=quay.io/amarin/hypershell-oce@sha256:d860fd1d5818925db0c80f9d95156fd25c0e2bd2622b332dd36af155ee250121
+image=$(cat "$ROOT/policies/installer-image")
 # A failed or interrupted create may have reached the server; attempt cleanup.
 created=yes
 phase sandbox-create

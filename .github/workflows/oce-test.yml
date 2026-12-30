@@ -1,7 +1,7 @@
 # OCE install test, started by an issue (docs/plan-fullsend-agent.md).
 #
-#   gate   who may start it: a human with write access adds agent/oce-test
-#   run    install in a Fullsend sandbox; always delete the install and post the report
+#   gate   who may start it: a human with write access adds agent/oce-test or oce/native
+#   run    install in an OpenShell sandbox; always delete the install and post the report
 #
 # Setup: docs/setup-credentials.md. Kill switch: repository variable OCE_TEST_ENABLED=false.
 name: OCE install test
@@ -14,6 +14,10 @@ on:
       issue_number:
         description: "Issue number (the gate still applies)"
         required: true
+      native_gate_only:
+        description: "Check native issue authorization only, without protected resources"
+        type: boolean
+        default: false
       validation_mode:
         description: "Validate the workflow branch using an already authorized issue"
         type: boolean
@@ -27,11 +31,15 @@ permissions:
   contents: read
   issues: read
 
+env:
+  OCE_NATIVE: ${{ (inputs.native_gate_only || (github.event_name == 'issues' && github.event.label.name == 'oce/native')) && 'true' || 'false' }}
+
 jobs:
   gate:
     if: >-
-      vars.OCE_TEST_ENABLED != 'false' && (vars.OCE_WORKFLOW_V2 == 'true' || (github.event_name == 'workflow_dispatch' && inputs.validation_mode == true)) && github.event_name != 'schedule' &&
-      (github.event_name != 'issues' || (github.event.label.name == 'agent/oce-test' &&
+      vars.OCE_TEST_ENABLED != 'false' && (inputs.native_gate_only || github.event.label.name == 'oce/native' || vars.OCE_WORKFLOW_V2 == 'true' || (github.event_name == 'workflow_dispatch' && inputs.validation_mode == true)) && github.event_name != 'schedule' &&
+      (github.event_name != 'issues' || (github.repository == 'rh-amarin/oce-tests' && github.event.label.name == 'oce/native') ||
+       (github.event.label.name == 'agent/oce-test' &&
        !contains(github.event.issue.labels.*.name, 'agent/oce-test-manual-only')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -63,7 +71,7 @@ jobs:
           [ "$rc" = 0 ] || [ "$rc" = 3 ]
 
       - name: Status comment (queued)
-        if: steps.gate.outputs.authorized == 'true' && github.event.inputs.silent_test != 'true'
+        if: inputs.native_gate_only != true && steps.gate.outputs.authorized == 'true' && github.event.inputs.silent_test != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -79,11 +87,11 @@ jobs:
           else
             msg="**OCE install test: starting** - the install begins in a moment."
           fi
-          bash scripts/status-comment.sh set "$msg"$'\n\n'"Started by the \`agent/oce-test\` label. Install prefix: \`fs$GITHUB_RUN_ID\`."
+          bash scripts/status-comment.sh set "$msg"$'\n\n'"Started by the approved label. Install prefix: \`fs$GITHUB_RUN_ID\`."
 
   run:
     needs: gate
-    if: needs.gate.outputs.authorized == 'true'
+    if: inputs.native_gate_only != true && needs.gate.outputs.authorized == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 240
     environment: oce-test
@@ -111,7 +119,7 @@ jobs:
       KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
       OCE_SOURCE_REPO: ${{ vars.OCE_SOURCE_REPO }}
       # Fullsend gateway: a throwaway hyp0 gateway where fullsend runs its agents (scripts/hosted/). OCE_FIXER_ON turns it on.
-      OCE_FIXER_ON: "true"
+      OCE_FIXER_ON: ${{ github.event.label.name == 'oce/native' && 'false' || 'true' }}
       OCE_SANDBOX_MODE: "yes"
       OCE_SAFE_CLEANUP: "yes"
       FULLSEND_VERSION: v0.59.0
@@ -165,9 +173,7 @@ jobs:
           OCE_TEST_TOKEN: ${{ secrets.OCE_TEST_TOKEN }}
           OCE_HYP0_PSA_JSON: ${{ secrets.OCE_HYP0_PSA_JSON }}
           ENMAAS_API_KEY: ${{ secrets.ENMAAS_API_KEY }}
-          OCE_AGENT_APP_ID: ${{ secrets.OCE_AGENT_APP_ID }}
-          OCE_AGENT_APP_KEY: ${{ secrets.OCE_AGENT_APP_KEY }}
-          OCE_VERTEX_SA_KEY: ${{ secrets.OCE_VERTEX_SA_KEY }}
+          OCE_VERTEX_SA_KEY: ${{ env.OCE_NATIVE != 'true' && secrets.OCE_VERTEX_SA_KEY || '' }}
         run: |
           set -euo pipefail
           umask 077
@@ -194,6 +200,10 @@ jobs:
           set -euo pipefail
           gh api "repos/$REPOSITORY/issues/$ISSUE" --jq .body > "$RUNNER_TEMP/body.md"
           python3 -I scripts/parse-issue.py "$RUNNER_TEMP/body.md" > "$RUNNER_TEMP/inputs.env"
+          if [ "$OCE_NATIVE" = true ]; then
+            python3 -I scripts/gate.py --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null
+            echo OCE_KEEP=no >> "$RUNNER_TEMP/inputs.env"
+          fi
           cat "$RUNNER_TEMP/inputs.env" >> "$GITHUB_ENV"
 
       - name: Check runner tools
@@ -202,7 +212,7 @@ jobs:
           for t in kubectl helm jq yq skopeo git go node python3 openssl perl; do command -v "$t" >/dev/null || { echo "::error::missing tool $t"; exit 1; }; done
 
       - name: Plant the test bug (fixer test only)
-        if: env.OCE_PLANT_BUG == 'yes'
+        if: env.OCE_PLANT_BUG == 'yes' && env.OCE_NATIVE != 'true'
         run: |
           set -euo pipefail
           echo "::error::planted fixer tests are not supported by the sandbox installer yet"
@@ -259,7 +269,7 @@ jobs:
             [ -e "$OCE_TEST_GW_DIR/ready" ] || [ -e "$OCE_TEST_GW_DIR/failed" ] && break
             sleep 10
           done
-          python3 -I scripts/redact.py < "$OCE_TEST_GW_DIR/up.log" | tail -n 30
+          if [ "$OCE_NATIVE" != true ]; then python3 -I scripts/redact.py < "$OCE_TEST_GW_DIR/up.log" | tail -n 30; fi
           if [ ! -e "$OCE_TEST_GW_DIR/ready" ]; then
             reason='external gateway was not ready'
             if grep -q 'CI token broker refused (403)' "$OCE_TEST_GW_DIR/failed" 2>/dev/null; then
@@ -273,6 +283,7 @@ jobs:
           [ -s "$SECRETS_DIR/sa.json" ] || { echo "::error::no service-account bundle for the external gateway"; exit 1; }
 
       - name: Fullsend Triage on the shared gateway
+        if: env.OCE_NATIVE != 'true'
         id: triage
         continue-on-error: true
         timeout-minutes: 25
@@ -301,6 +312,7 @@ jobs:
             { echo "::error::OpenShell version could not be verified"; exit 1; }
 
       - name: Test and repair in isolated sandboxes
+        timeout-minutes: 185
         id: install
         continue-on-error: true
         env:
@@ -366,6 +378,31 @@ jobs:
           sed -n '1,40p' "$OCE_GW_DIR/up.log" 2>/dev/null | python3 -I scripts/redact.py || true
           bash scripts/hosted/gateway-down.sh 2>&1 | python3 -I scripts/redact.py
 
+      - name: Verify native cleanup and publication prerequisites
+        if: always() && env.OCE_NATIVE == 'true'
+        id: native
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALL: ${{ steps.install.outcome }}
+          CLEANUP: ${{ steps.cleanup.outcome }}
+          GATEWAY: ${{ steps.external_gateway.outcome }}
+        run: |
+          set -euo pipefail
+          if [ -e "$WORK_DIR/relay.json" ]; then python3 -I scripts/oce_relay.py stop "$WORK_DIR"; fi
+          if [ "$CLEANUP/$GATEWAY" = success/success ] && [ -e "$OCE_TEST_GW_DIR/deleted" ] &&
+             [ ! -e "$WORK_DIR/relay.token" ] && jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null; then
+            touch "$WORK_DIR/native-clean"
+          fi
+          [ "$INSTALL" = success ] || exit 0
+          if [ ! -e "$WORK_DIR/native-clean" ]; then
+            jq '.result="INCONCLUSIVE" | .reason="cleanup could not be verified"' "$WORK_DIR/state.json" > "$WORK_DIR/tmp"
+            mv "$WORK_DIR/tmp" "$WORK_DIR/state.json"
+            exit 1
+          fi
+          grep -Eq '^[0-9a-f]{64}$' "$WORK_DIR/challenge.sha256"
+          python3 -I scripts/gate.py --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
       - name: Mint repository reporting token
         if: always() && env.OCE_SILENT_TEST != 'true'
         env:
@@ -379,7 +416,7 @@ jobs:
       - name: Open the learning pull request
         id: pr
         # A planted-bug run fixes a bug main does not have: no PR.
-        if: always() && env.OCE_PLANT_BUG != 'yes' && env.OCE_SILENT_TEST != 'true'
+        if: always() && (env.OCE_NATIVE != 'true' || steps.native.outputs.publish == 'true') && env.OCE_PLANT_BUG != 'yes' && env.OCE_SILENT_TEST != 'true'
         run: |
           set -euo pipefail
           GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") bash scripts/open-learning-pr.sh "$WORK_DIR" > "$RUNNER_TEMP/pr-url" || echo "::warning::learning PR failed"
@@ -419,6 +456,12 @@ jobs:
         run: |
           set -euo pipefail
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [ "$OCE_NATIVE" = true ]; then
+            bash scripts/native-report.sh "$WORK_DIR" > "$RUNNER_TEMP/comment.md"
+            GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue comment "$ISSUE" --repo "$REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+            GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue edit "$ISSUE" --repo "$REPOSITORY" --remove-label oce/native
+            exit 0
+          fi
           bash scripts/render-report.sh "$WORK_DIR" "$url" "$PR_URL" > "$RUNNER_TEMP/comment.md"
           GH_TOKEN=$(cat "$SECRETS_DIR/gh-token") gh issue comment "$ISSUE" --repo "$REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
           if jq -e .kept "$WORK_DIR/cleanup.json" >/dev/null 2>&1; then
@@ -462,5 +505,7 @@ jobs:
         run: rm -rf "$SECRETS_DIR" "$WORK_DIR" "$OCE_GW_DIR" "$OCE_TEST_GW_DIR" "$HOME/.config/openshell" "$HOME/.config/hypershell"
 
       - name: Fail an unsuccessful install
-        if: always() && steps.install.outputs.result != 'PASS'
+        if: >-
+          always() && (steps.install.outputs.result != 'PASS' || steps.install.outcome != 'success' ||
+          (env.OCE_NATIVE == 'true' && env.OCE_PLANT_BUG != 'yes' && steps.pr.outputs.url == ''))
         run: exit 1

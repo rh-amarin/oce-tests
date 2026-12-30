@@ -83,3 +83,45 @@ recorded result, exact PR head and base, required checks, issue authorization,
 and cleanup before merging. See [the workflow diagram](docs/fullsend-wiring.md)
 and [credential setup](docs/setup-credentials.md). A merged result PR is final
 for its issue; open a new issue for another test.
+
+### Native OpenShell agent
+
+Open the same issue form and have a human writer add **`oce/native`** alone.
+Use **OCE image channel** for a tag (default `latest`) or **OCE commit**
+for a revision. The run reads the actual server version from HyperShell.
+The two trigger labels are mutually exclusive. Removing authorization
+blocks subsequent attempts and merge. `OCE_TEST_ENABLED=false` stops both
+paths. Dispatch with `native_gate_only=true` tests authorization only.
+
+The native path uses the same protected `oce-test.yml` workflow on main,
+queue, CI Trust account and temporary gateway. It skips Fullsend installation,
+shared gateway setup, triage, Vertex and the Fullsend fixer. The historical
+`install-fullsend.sh` filename and the OpenShell policy/profile files under
+`.fullsend` are shared with the existing controller. They invoke OpenShell
+directly. The cluster and reusable gateway remain in place.
+
+* A Python standard-library agent in a provider-free OpenShell sandbox uses
+  EnMaaS `gpt-6-luna` via the existing short-lived relay. Its only allowed
+  request is a Responses POST to that relay. Only the relay holds the
+  upstream key outside the runner. The agent can request installation,
+  select one repair and retest, or stop. No free-form shell tool is exposed.
+* A separate sandbox runs the exact committed installer with a scoped
+  Kubernetes provider. The trusted checkout creates the OCE agent, checks
+  deployments and verifies the exact reply to a new random challenge.
+  Reports include the challenge hash and tested SHA. The later results
+  commit changes only `results/index.json`.
+* On missing-resource, template or unclassified installer failures the
+  agent sends only the public candidate installer, stage and category to
+  EnMaaS. It may propose one single-line literal replacement, or stop.
+  The runner reconstructs the edit, applies the patch guards, commits
+  and tests from scratch with pinned images. Other defects need investigation
+  by a maintainer. There are at most three installations (45 minutes each
+  for sandbox execution), eight minutes per decision sandbox, and 185 minutes
+  for the controller. Unverified cleanup blocks retries and publication.
+* The native run always requests deletion. A verified result uses the
+  existing one-PR branch and protected merge gate when `OCE_AUTO_MERGE=true`.
+  Installer changes additionally need human review because future runner
+  jobs execute the merged installer with privileged credentials. Use a new
+  issue after closing a result PR. For isolated validation set the form field
+  **Planted test bug** to `yes`. The fixture lives only in a local candidate
+  history and publication and merge are disabled.

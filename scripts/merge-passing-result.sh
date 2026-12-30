@@ -3,7 +3,9 @@
 set -euo pipefail
 set +x
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-fail() { printf "::warning::merge gate stopped at %s\n" "$1" >&2; exit 1; }
+fail() {
+  if [ "${OCE_NATIVE:-}" = true ]; then echo "$1" > "$W/merge-stop"; fi
+  printf "::warning::merge gate stopped at %s\n" "$1" >&2; exit 1; }
 W=${1:?usage: merge-passing-result.sh WORK_DIR PR_URL}
 PR=${2:?usage: merge-passing-result.sh WORK_DIR PR_URL}
 : "${GH_TOKEN:?}" "${GH_READ_TOKEN:?}" "${GH_PROTECTION_TOKEN:?}" "${REPOSITORY:?}" "${ISSUE:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_SHA:?}" "${GITHUB_REF:?}" "${GITHUB_WORKFLOW_REF:?}" "${OCE_TEST_GW_DIR:?}" "${OCE_GW_DIR:?}"
@@ -17,7 +19,15 @@ head=$(cat "$W/result-head") || fail result-head
 [[ "$head" =~ ^[0-9a-f]{40}$ ]] && [ "$GITHUB_SHA" = "$base" ] && [ "$(git -C "$ROOT" rev-parse HEAD)" = "$base" ] || fail tested-base
 jq -e --arg candidate "$candidate" '.result == "PASS" and .tested_sha == $candidate' "$W/state.json" >/dev/null || fail test-result
 jq -e '.gone == true and (.kept // false) == false' "$W/cleanup.json" >/dev/null || fail install-cleanup
-[ -e "$OCE_TEST_GW_DIR/deleted" ] && [ -e "$OCE_GW_DIR/shared" ] || fail gateway-cleanup
+[ -e "$OCE_TEST_GW_DIR/deleted" ] || fail gateway-cleanup
+if [ "${OCE_NATIVE:-}" = true ]; then
+  [ "${OCE_PLANT_BUG:-}" != yes ] && [ -e "$W/native-clean" ] || fail native-cleanup
+  grep -Eq '^[0-9a-f]{64}$' "$W/challenge.sha256" || fail native-challenge
+  # The installer also runs with runner credentials in future jobs.
+  [ "$candidate" = "$base" ] || fail installer-change-needs-human-review
+else
+  [ -e "$OCE_GW_DIR/shared" ] || fail gateway-cleanup
+fi
 git -C "$ROOT" merge-base --is-ancestor "$base" "$candidate" || fail candidate-ancestry
 git -C "$ROOT" merge-base --is-ancestor "$candidate" "$head" || fail result-ancestry
 changed=$(git -C "$ROOT" diff --no-renames --name-only "$base" "$candidate")
@@ -64,4 +74,5 @@ check_remote
 gh pr ready "$PR" --repo "$REPOSITORY" >/dev/null || fail mark-ready
 check_remote
 gh pr merge "$PR" --repo "$REPOSITORY" --merge --match-head-commit "$head" >/dev/null || fail merge
+touch "$W/merged"
 printf 'Merged the verified result pull request.\n'

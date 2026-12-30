@@ -79,7 +79,13 @@ if [ "${STUB_STOP_PHASE:-}" = gateway-cleanup ]; then
   : > "$WORK_DIR/gateway-provider-cleanup-failed"
   exit 1
 fi
-if [ "$OCE_ATTEMPT" = 1 ]; then
+if [ -n "${STUB_NATIVE:-}" ] && [ "$STUB_NATIVE" != evidence ]; then printf '%064d\n' 0 > "$WORK_DIR/challenge.sha256"; fi
+if [ "${STUB_NATIVE:-}" = repair ] && [ "$OCE_ATTEMPT" = 1 ]; then
+  jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"FAIL",failed_step:"render",failure_category:"missing-resource",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
+  : > "$WORK_DIR/owned-install"
+  exit 1
+fi
+if [ "$OCE_ATTEMPT" = 1 ] && [ "${STUB_NATIVE:-}" != pass ] && [ "${STUB_NATIVE:-}" != evidence ]; then
   jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"FAIL",failed_step:"render",failure_category:"permission",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
   : > "$WORK_DIR/owned-install"
   exit 1
@@ -179,3 +185,31 @@ rm -rf "$WORK_DIR"; mkdir -p "$WORK_DIR"
 if STUB_STOP_PHASE=model-source bash "$repo/scripts/run-compatibility.sh"; then echo 'failed model source accepted' >&2; exit 1; fi
 jq -e '.result == "INCONCLUSIVE" and .reason == "test setup stopped at model-source/template-create"' "$WORK_DIR/state.json" >/dev/null
 echo 'Compatibility retry checks passed.'
+
+# Exercise the native decision boundary and the shared candidate loop.
+cat > "$repo/scripts/native-agent.sh" <<'EOS'
+set -eu
+[ -s "$WORK_DIR/relay.token" ]
+echo "$1" >> "$WORK_DIR/actions"
+if [ "$1" = fix ]; then
+  printf '{"cause":"script","fresh":false}\n' > "$2/out/result.json"
+  printf '%s\n' '--- a/install-oce.sh' '+++ b/install-oce.sh' '@@ -1,2 +1,2 @@' ' #!/usr/bin/env bash' '-echo baseline' '+echo fixed' > "$2/out/patch.diff"
+fi
+EOS
+export OCE_NATIVE=true GITHUB_RUN_ID=99
+for scenario in pass repair permission evidence; do
+  WORK_DIR="$tmp/native-$scenario"
+  mkdir "$WORK_DIR"
+  rc=0
+  STUB_NATIVE=$scenario bash "$repo/scripts/run-compatibility.sh" || rc=$?
+  [ ! -e "$WORK_DIR/relay.token" ]
+  case "$scenario" in
+    pass) [ "$rc" = 0 ]; jq -e '.rounds==1 and .tested_sha==.base_sha' "$WORK_DIR/state.json" >/dev/null ;;
+    repair)
+      [ "$rc" = 0 ]
+      [ "$(cat "$WORK_DIR/actions")" = $'run\nfix' ]
+      jq -e '.rounds==2 and .candidate_sha==.tested_sha and .tested_sha!=.base_sha' "$WORK_DIR/state.json" >/dev/null ;;
+    evidence) [ "$rc" != 0 ]; jq -e '.result=="INCONCLUSIVE"' "$WORK_DIR/state.json" >/dev/null ;;
+    permission) [ "$rc" != 0 ]; [ "$(cat "$WORK_DIR/actions")" = run ] ;;
+  esac
+done

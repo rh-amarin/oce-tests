@@ -23,6 +23,10 @@ if [ "$result" = PASS ] && { [ "$tested" != "$candidate" ] || ! jq -e '.gone == 
   jq '.result = "INCONCLUSIVE" | .reason = "test verification or cleanup was uncertain"' "$W/state.json" > "$W/state.tmp"
   mv "$W/state.tmp" "$W/state.json"
 fi
+if [ "${OCE_NATIVE:-}" = true ]; then
+  [ "$result" = PASS ] && [ "${OCE_PLANT_BUG:-}" != yes ] && [ -e "$W/native-clean" ] || exit 1
+  grep -Eq '^[0-9a-f]{64}$' "$W/challenge.sha256" || exit 1
+fi
 if [ "$result" = PASS ]; then parent=$candidate; else parent=$base; fi
 branch="oce-agent/issue-$ISSUE"
 base_branch=${OCE_RESULT_BASE:-main}
@@ -100,10 +104,14 @@ git -C "$worktree" push -q "$remote" "$head:refs/heads/$branch"
 printf '%s\n' "$head" > "$W/result-head"
 body="$W/result-pr.md"
 {
+  if [ "${OCE_NATIVE:-}" = true ]; then
+    bash "$ROOT/scripts/native-report.sh" "$W"
+  else
   printf 'OCE compatibility result for #%s: **%s**.\n\n' "$ISSUE" "$result"
   printf 'Tested installer commit: `%s`.\n\n' "${tested:-not verified}"
   printf 'Run: https://github.com/%s/actions/runs/%s\n' "$REPOSITORY" "$GITHUB_RUN_ID"
   if [ -s "$W/proposed-url" ]; then printf '\nUnverified fix: %s\n' "$(cat "$W/proposed-url")"; fi
+  fi
 } > "$body"
 if [ -n "$pr_url" ]; then
   gh pr edit "$pr_url" --repo "$REPOSITORY" --body-file "$body" >/dev/null

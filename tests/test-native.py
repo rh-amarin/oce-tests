@@ -1,0 +1,56 @@
+"""Exercise the native agent's trust boundary without credentials."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root / 'scripts'))
+import native_agent as agent
+import gate
+
+label = 'oce/native'
+issue = {'state': 'open', 'labels': [label]}
+events = [{'event': 'labeled', 'label': {'name': label}, 'actor': {'type': 'User', 'login': 'writer'}}]
+write = lambda _: {'user': {'permissions': {'push': True}}}
+assert gate.decide(issue, events, write, label)[0] is None
+assert gate.decide(issue, events, write, 'agent/oce-test')[0]
+assert gate.decide(issue, events, lambda _: {}, label)[0]
+assert gate.decide(issue, events, write, label, [{'merged_at': None}])[0]
+events[0]['actor']['type'] = 'Bot'
+assert gate.decide(issue, events, write, label)[0]
+events[0]['actor']['type'] = 'User'
+issue['labels'].append('agent/oce-test')
+assert gate.decide(issue, events, write, label)[0]
+
+with tempfile.TemporaryDirectory() as temp:
+    d = Path(temp)
+    repo = d / 'input/repo'
+    repo.mkdir(parents=True)
+    (d / 'out').mkdir()
+    installer = repo / 'install-oce.sh'
+    original = (root / 'install-oce.sh').read_bytes()
+    installer.write_bytes(original)
+    installer.chmod(0o755)
+    subprocess.run(['git', 'apply', str(root / 'tests/fixtures/planted-bug.patch')], cwd=repo, check=True)
+    failure = 'Installer failed at the render stage. Failure category: missing-resource. PRIVATE'
+    (d / 'input/log.txt').write_text(failure)
+    source = installer.read_text()
+
+    def model(prompt):
+        assert 'postgress' in prompt and 'PRIVATE' not in prompt
+        return {'action': 'repair', 'old': 'get svc postgress', 'new': 'get svc postgres'}
+
+    assert agent.decide('', '', lambda _: {'action': 'install'}) == {'action': 'install'}
+    for bad in (True, '', 'not in source', 'postgres', None, 'x\ny'):
+        response = {'action': 'repair', 'old': bad, 'new': 'replacement'}
+        assert agent.decide(source, failure, lambda _: response)['action'] == 'stop'
+        agent.patch(d, response)
+        assert not (d / 'out/patch.diff').exists()
+    decision = agent.decide(source, failure, model)
+    agent.patch(d, decision)
+    patch = d / 'out/patch.diff'
+    subprocess.run(['bash', str(root / 'scripts/guard-patch.sh'), str(patch)], cwd=repo, check=True)
+    subprocess.run(['git', 'apply', str(patch)], cwd=repo, check=True)
+    assert installer.read_bytes() == original
+print('Native authorization, inference minimization and fixture restoration passed.')

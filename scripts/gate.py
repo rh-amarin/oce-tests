@@ -16,11 +16,12 @@ Modelled on hosted_dispatch.py gate() in openshift-online/hypershell.
 """
 import argparse
 import json
+import os
 import subprocess
 import sys
 from urllib.parse import quote
 
-LABEL = 'agent/oce-test'
+LABEL = 'oce/native' if os.getenv('OCE_NATIVE') == 'true' else 'agent/oce-test'
 
 
 def gh_api(path):
@@ -41,6 +42,10 @@ def decide(issue, events, permission_of, label=LABEL, merged_results=()):
     if any(pr.get('merged_at') for pr in merged_results):
         return 'this issue already has a merged result PR; open a new issue for another test', ''
     labels = {(lb.get('name') if isinstance(lb, dict) else lb) for lb in issue.get('labels') or []}
+    if {'oce/native', 'agent/oce-test'} <= labels:
+        return 'choose only one OCE workflow', ''
+    if label == 'oce/native' and merged_results:
+        return 'a result PR was already closed for this issue', ''
     if label not in labels:
         return f'{label} is not present', ''
     grants = [e for e in events if e.get('event') == 'labeled'

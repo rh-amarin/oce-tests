@@ -7,6 +7,19 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 : "${WORK_DIR:?}" "${ISSUE:?}" "${OCE_GW_DIR:?}" "${REPOSITORY:?}" "${GH_TOKEN:?}" "${ENMAAS_API_KEY_FILE:?}"
 base=$(git -C "$ROOT" rev-parse --verify 'HEAD^{commit}')
 candidate=$base
+native=${OCE_NATIVE:-false}
+fixer=Fullsend
+if [ "$native" = true ]; then
+  fixer=OpenShell
+  if [ "${OCE_PLANT_BUG:-}" = yes ]; then
+    # Validation only. Never touch the trusted checkout or publish this history.
+    export GIT_INDEX_FILE="$WORK_DIR/validation.index"
+    git -C "$ROOT" read-tree "$base"
+    git -C "$ROOT" apply --cached tests/fixtures/planted-bug.patch
+    candidate=$(git -C "$ROOT" -c user.name=validation -c user.email=test@invalid commit-tree "$(git -C "$ROOT" write-tree)" -p "$base" -m validation)
+    unset GIT_INDEX_FILE
+  fi
+fi
 tested_sha=
 mkdir -p "$WORK_DIR"; chmod 700 "$WORK_DIR"
 upstream_key=$ENMAAS_API_KEY_FILE
@@ -45,7 +58,12 @@ for round in 1 2 3; do
   fi
   export OCE_INFERENCE_PROXY_HOST ENMAAS_API_KEY_FILE="$WORK_DIR/relay.token"
   export OCE_REDACT_FILES="${OCE_REDACT_FILES:-}:$WORK_DIR/relay.token"
-  rm -f "$WORK_DIR/agent-result.json" "$WORK_DIR/owned-install" "$WORK_DIR/cleanup.json"
+  rm -f "$WORK_DIR/challenge.sha256" "$WORK_DIR/agent-result.json" "$WORK_DIR/owned-install" "$WORK_DIR/cleanup.json"
+  if [ "$native" = true ] && [ "$round" = 1 ]; then
+    if ! timeout 480 bash "$ROOT/scripts/native-agent.sh" run > "$WORK_DIR/native.log" 2>&1; then
+      reason='OpenShell agent sandbox or inference failed before installation'; break
+    fi
+  fi
   rc=0
   round_started=$(date +%s)
   bash "$ROOT/scripts/install-fullsend.sh" > "$WORK_DIR/attempt-$round.log" 2>&1 || rc=$?
@@ -62,6 +80,9 @@ for round in 1 2 3; do
   category=$(jq -r '.failure_category // ""' "$WORK_DIR/agent-result.json" 2>/dev/null || true)
   case "$category" in ''|permission|missing-resource|template|timeout|network|unknown) ;; *) category=unknown ;; esac
   printf '%s\t%s\t%s\t%s\n' "$round" "$rc" "${step:--}" "$(($(date +%s)-round_started))" >> "$WORK_DIR/rounds.tsv"
+  if [ "$native" = true ] && [ "$rc" = 0 ] && ! grep -Eq '^[0-9a-f]{64}$' "$WORK_DIR/challenge.sha256"; then
+    reason='independent challenge evidence missing'; break
+  fi
   if [ "$rc" = 0 ] && jq -e --arg sha "$candidate" '.result == "PASS" and .exit_code == 0 and .candidate_sha == $sha' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
     result=PASS; reason="installation and agent challenge passed in attempt $round"; break
   fi
@@ -125,7 +146,23 @@ for round in 1 2 3; do
   fi
   jq -n --arg step "$step" --argjson round "$round" '{failed_step:$step,round:$round,max_rounds:3}' > "$dir/input/meta.json"
   cp "$ROOT/skills/oce-install-test/SKILL.md" "$dir/input/SKILL.md"
-  if ! env -i PATH="$PATH" HOME="$HOME" GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
+  if [ "$native" = true ]; then
+    if [ "$result" != FAIL ] || [ -e "$WORK_DIR/gateway-provider-cleanup-failed" ]; then break; fi
+    case "$category" in
+      missing-resource|template|unknown) ;;
+      *) reason='no actionable installer diagnosis'; break ;;
+    esac
+    if ! OCE_INFERENCE_PROXY_HOST=$(python3 -I "$ROOT/scripts/oce_relay.py" start "$WORK_DIR" "$GITHUB_RUN_ID-fix-$round" "$upstream_key"); then
+      reason='repair relay setup failed'; break
+    fi
+    export OCE_INFERENCE_PROXY_HOST
+    if ! timeout 480 bash "$ROOT/scripts/native-agent.sh" fix "$dir" > "$dir/fixer.log" 2>&1; then
+      reason='OpenShell repair sandbox or inference failed'; break
+    fi
+    if ! python3 -I "$ROOT/scripts/oce_relay.py" stop "$WORK_DIR"; then
+      reason='repair relay cleanup uncertain'; break
+    fi
+  elif ! env -i PATH="$PATH" HOME="$HOME" GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
       ACTIONS_ID_TOKEN_REQUEST_URL="${ACTIONS_ID_TOKEN_REQUEST_URL:-}" \
       ACTIONS_ID_TOKEN_REQUEST_TOKEN="${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" \
       OCE_GW_DIR="$OCE_GW_DIR" HYPERSHELL_API_URL="${HYPERSHELL_API_URL:-}" \
@@ -151,14 +188,14 @@ for round in 1 2 3; do
     reason=$detail; break
   fi
   if ! jq -e '.cause == "script" and .fresh != true' "$dir/out/result.json" >/dev/null || [ ! -s "$dir/out/patch.diff" ]; then
-    reason='Fullsend did not propose a script fix'; break
+    reason="$fixer did not propose a script fix"; break
   fi
   patch="$dir/out/patch.diff"
   if [ "$(wc -c < "$patch")" -gt 60000 ] ||
       ! bash "$ROOT/scripts/guard-patch.sh" "$patch" >/dev/null 2>&1 ||
       ! python3 -I "$ROOT/scripts/redact.py" < "$patch" > "$dir/redacted.patch" ||
       ! cmp -s "$patch" "$dir/redacted.patch"; then
-    reason='Fullsend patch was rejected'; break
+    reason="$fixer patch was rejected"; break
   fi
   # Keep the protected checkout unchanged. A commit exists before it is tested.
   worktree="$WORK_DIR/candidate-$round"
@@ -166,7 +203,7 @@ for round in 1 2 3; do
   if ! git -C "$worktree" apply --check "$patch" || ! git -C "$worktree" apply "$patch" ||
       [ "$(git -C "$worktree" diff --name-only)" != install-oce.sh ] || ! bash -n "$worktree/install-oce.sh"; then
     git -C "$ROOT" worktree remove -f "$worktree" >/dev/null 2>&1 || true
-    reason='Fullsend patch did not apply safely'; break
+    reason="$fixer patch did not apply safely"; break
   fi
   git -C "$worktree" add -- install-oce.sh
   git -C "$worktree" -c user.name='OCE test' -c user.email='oce-test@invalid' commit -qm "Fix OCE installer for issue #$ISSUE"
