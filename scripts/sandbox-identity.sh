@@ -179,6 +179,7 @@ cmd_watch_envoy() {
   gc_uid=$(k get gatewayclass eg -o jsonpath='{.metadata.uid}')
   case "$gc_uid" in ''|*[!A-Za-z0-9-]*) die "invalid GatewayClass identity";; esac
   while [ "$attempt" -lt "${OCE_ENVOY_WATCH_ATTEMPTS:-600}" ]; do
+    [ -z "${OCE_WATCH_STOP:-}" ] || [ ! -e "$OCE_WATCH_STOP" ] || return 0
     items=$(k -n envoy-gateway-system get serviceaccounts \
       -l "app.kubernetes.io/component=proxy,app.kubernetes.io/managed-by=envoy-gateway,gateway.envoyproxy.io/owning-gateway-name=oce-agent-gateways,gateway.envoyproxy.io/owning-gateway-namespace=$NS" -o json) || die "could not inspect proxy identity"
     count=$(printf '%s' "$items" | jq -er '.items | length') || die "invalid proxy identity listing"

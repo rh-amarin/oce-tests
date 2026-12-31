@@ -34,6 +34,12 @@ git bundle create "$p/source.bundle" HEAD
 gzip -c "$(command -v openshell)" > "$p/openshell.gz"
 python3 -I scripts/trusted_control.py stage "$p" > "$dir/policy.yaml"
 phase create
+for i in 1 2 3 4; do
+  if box list --page-size 100 -o json 2>"$dir/list.log" |
+    jq -e '(.sandboxes | type == "array") and (.sandboxes | length == 0) and ((.next_page_token // "") == "")' >/dev/null; then break; fi
+  [ "$i" != 4 ] || exit 1
+  sleep 10
+done
 box create --name "$name" --from "$(cat policies/installer-image)" --policy "$dir/policy.yaml" \
   --no-auto-providers --no-tty --detach -- /bin/sleep 11400 > "$dir/create.log" 2>&1 || {
     if grep -Eiq 'policy|yaml|glob' "$dir/create.log"; then phase policy; fi

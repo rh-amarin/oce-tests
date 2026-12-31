@@ -95,6 +95,7 @@ cleanup_provider() {
   kill "$renew" 2>/dev/null || true
   wait "$renew" 2>/dev/null || true
   if [ -n "$watch_pid" ]; then
+    if [ -n "${OCE_WATCH_STOP:-}" ]; then touch "$OCE_WATCH_STOP"; fi
     kill -TERM -- "-$watch_pid" 2>/dev/null || true
     wait "$watch_pid" 2>/dev/null || true
   fi
@@ -136,7 +137,8 @@ export OCE_EXEC_GATEWAY="$gw" OCE_EXEC_NAME="oce-a-${GITHUB_RUN_ID:-local}-${OCE
 unset KEYCLOAK_ADMIN_CLIENT_ID KEYCLOAK_ADMIN_CLIENT_SECRET ENMAAS_API_KEY_FILE SA_FILE
 phase sandbox
 export ENVOY_READY_FILE="$WORK_DIR/envoy-ready"
-rm -f "$ENVOY_READY_FILE"
+export OCE_WATCH_STOP="$WORK_DIR/stop-envoy"
+rm -f "$ENVOY_READY_FILE" "$OCE_WATCH_STOP"
 command -v setsid >/dev/null || { echo 'setsid is required for watcher cleanup' >&2; exit 1; }
 setsid bash "$ROOT/scripts/sandbox-identity.sh" watch-envoy > "$WORK_DIR/envoy-watch.log" 2>&1 &
 watch_pid=$!
