@@ -99,6 +99,9 @@ cleanup_provider() {
     wait "$watch_pid" 2>/dev/null || true
   fi
   rm -f "$INSTALLER_TOKEN_FILE"
+  if [ "${remote_provider:-}" = yes ]; then
+    python3 -I "$ROOT/scripts/trusted_control.py" revoke || gateway_cleanup_failed=yes
+  fi
   if [ "$provider_created" = yes ]; then
     openshell -g "$gw" provider delete oce-test-kube >/dev/null 2>&1 || gateway_cleanup_failed=yes
   fi
@@ -112,15 +115,21 @@ cleanup_provider() {
   exit "$rc"
 }
 trap cleanup_provider EXIT
-phase gateway-login-profile
-openshell -g "$gw" provider profile import --file "$ROOT/.fullsend/profiles/oce-test-kube.yaml"
-profile_created=yes
-KUBE_TOKEN=$(cat "$INSTALLER_TOKEN_FILE")
-export KUBE_TOKEN
-provider_created=yes
-phase gateway-login-provider
-openshell -g "$gw" provider create --name oce-test-kube --type oce-test-kube --credential KUBE_TOKEN
-unset KUBE_TOKEN
+if [ "${OCE_TRUSTED_JOB:-}" = yes ]; then
+  phase gateway-login-provider
+  python3 -I "$ROOT/scripts/trusted_control.py" provision
+  remote_provider=yes
+else
+  phase gateway-login-profile
+  openshell -g "$gw" provider profile import --file "$ROOT/.fullsend/profiles/oce-test-kube.yaml"
+  profile_created=yes
+  KUBE_TOKEN=$(cat "$INSTALLER_TOKEN_FILE")
+  export KUBE_TOKEN
+  provider_created=yes
+  phase gateway-login-provider
+  openshell -g "$gw" provider create --name oce-test-kube --type oce-test-kube --credential KUBE_TOKEN
+  unset KUBE_TOKEN
+fi
 export OCE_INSTALL_INPUT="$WORK_DIR/input" OCE_INSTALL_OUTPUT="$WORK_DIR/agent-result.json"
 export OCE_EXEC_GATEWAY="$gw" OCE_EXEC_NAME="oce-a-${GITHUB_RUN_ID:-local}-${OCE_ATTEMPT:-1}"
 # This fixed command, not the Fullsend model, chooses the installer and verifies its hash.

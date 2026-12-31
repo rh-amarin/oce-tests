@@ -63,7 +63,7 @@ progress() { # progress START_EPOCH -> status text from the controller's files
       text="$text"$'\n'"- Round $(basename "$d" | sed 's/round-//') failed; the fixer is working on it"
     fi
   done
-  if [ -n "${OCE_GW_DIR:-}" ] && [ -s "$OCE_GW_DIR/name" ]; then
+  if [ "${OCE_NATIVE:-}" != true ] && [ -n "${OCE_GW_DIR:-}" ] && [ -s "$OCE_GW_DIR/name" ]; then
     gw=$(head -n1 "$OCE_GW_DIR/name")
     if [ -e "$OCE_GW_DIR/ready" ]; then text="$text"$'\n'"- Fullsend gateway \`$gw\`: ready"
     elif [ -e "$OCE_GW_DIR/failed" ]; then text="$text"$'\n'"- Fullsend gateway \`$gw\`: failed"

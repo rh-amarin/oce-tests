@@ -8,28 +8,6 @@ name="trusted-$GITHUB_RUN_ID"
 gw="oce-test-$ISSUE-$GITHUB_RUN_ID-trusted"
 mkdir -p "$dir"
 phase() { echo "$1" > "$WORK_DIR/launch-phase"; echo "Trusted OpenShell launch - $1"; }
-# One-time recovery for the failed clean run in #100. Never select by prefix.
-if [ "$ISSUE" = 100 ]; then
-  phase recovery
-  (
-    export OCE_GW_DIR="$dir/previous" HYPERSHELL_CONFIG="$dir/previous.yaml"
-    mkdir "$OCE_GW_DIR"
-    BROKER_AUDIENCE=hypershell-api bash scripts/hosted/ci-broker-exchange.sh "$dir/previous-token"
-    hsctl login --url "$HYPERSHELL_API_URL" --token-file "$dir/previous-token"
-    rm -f "$dir/previous-token"
-    previous=oce-test-100-52959203733-external
-    printf '%s\n' "$previous" > "$OCE_GW_DIR/name"
-    hsctl list gateways -o json | jq -er --arg n "$previous" 'select((.metadata.continue // "")=="") |
-      [.items[] | select(.name==$n)] | if length==0 then "absent" elif length==1 then .[0].id else error("duplicate") end' > "$OCE_GW_DIR/id"
-    [ "$(cat "$OCE_GW_DIR/id")" != absent ] || exit 0
-    [ "$(sha256sum "$OCE_GW_DIR/id" | cut -d ' ' -f1)" = "351630f817c0184320201d46df24a86d5dc69f2495546099dfadae2873b75b2e" ]
-    [ -z "$(kubectl get namespace fs52959203733-system fs52959203733-db fs52959203733-bridge --ignore-not-found -o name || echo uncertain)" ]
-    [ -z "$(kubectl get namespace -l oce-test-install=fs52959203733 -o name || echo uncertain)" ]
-    bash scripts/hosted/gateway-down.sh
-    test -e "$OCE_GW_DIR/deleted"
-  ) > "$dir/recovery.log" 2>&1
-  echo "Previous test gateway absence verified"
-fi
 phase gateway
 export HYPERSHELL_CONFIG=$dir/hsctl-config.yaml
 OCE_GW_MODE=trusted OCE_GW_NAME=$gw bash scripts/hosted/gateway-up.sh > "$dir/up.log" 2>&1
@@ -72,15 +50,40 @@ snapshot() {
     > "$dir/response" 2>"$dir/snapshot.log" &&
     python3 -I scripts/trusted_control.py receive "$1" < "$dir/response" 2>>"$dir/snapshot.log"
 }
+# Only the CI owner provisions the installer credential. The remote job
+# selects neither the account nor the gateway, token lifetime or profile.
+provider() {
+  local test_gw
+  test_gw=$(cat "$OCE_TEST_GW_DIR/name") || return 1
+  python3 -I scripts/hosted/gateway_login.py --gateway "$test_gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" || return 1
+  if [ "$1" = revoke ]; then
+    openshell -g "$test_gw" provider delete oce-test-kube &&
+      openshell -g "$test_gw" provider profile delete oce-test-kube
+  else
+    openshell -g "$test_gw" provider profile import --file .fullsend/profiles/oce-test-kube.yaml || return 1
+    local KUBE_TOKEN
+    KUBE_TOKEN=$(kubectl -n "$OCE_TEST_PREFIX-system" create token "$OCE_TEST_PREFIX-installer" --duration=2h) || return 1
+    export KUBE_TOKEN
+    openshell -g "$test_gw" provider create --name oce-test-kube --type oce-test-kube --credential KUBE_TOKEN
+  fi
+}
 answered=
 while kill -0 "$pid" 2>/dev/null; do
   sleep 15
   snapshot live || continue
   nonce=$(cat "$WORK_DIR/request" 2>/dev/null || true)
-  if [[ "$nonce" =~ ^[0-9a-f]{32}$ && "$nonce" != "$answered" ]]; then
+  if [[ "$nonce" =~ ^(authorize|provision|revoke)-[0-9a-f]{32}$ && "$nonce" != "$answered" ]]; then
     answer=deny
-    if python3 -I scripts/gate.py --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null; then answer=ok; fi
-    if remote 30 touch "/sandbox/trusted/work/$answer-$nonce" > "$dir/answer.log" 2>&1; then answered=$nonce; fi
+    op=${nonce%%-*}
+    if [ "$op" = revoke ]; then
+      if provider revoke > "$dir/provider.log" 2>&1; then answer=ok; fi
+    elif python3 -I scripts/gate.py --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null; then
+      if [ "$op" = authorize ] || provider provision > "$dir/provider.log" 2>&1; then answer=ok; fi
+    fi
+    answered=$nonce
+    for _ in 1 2 3; do
+      if remote 30 touch "/sandbox/trusted/work/$answer-$nonce" > "$dir/answer.log" 2>&1; then break; fi
+    done
   fi
 done
 rc=0
