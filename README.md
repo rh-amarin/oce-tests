@@ -100,33 +100,19 @@ shared gateway setup, triage, Vertex and the Fullsend fixer. The historical
 `.fullsend` are shared with the existing controller. They invoke OpenShell
 directly. The cluster and reusable gateway remain in place.
 
-[Execution swimlanes](docs/native-swimlanes.svg)
+The GitHub-hosted runner starts the installer sandbox directly. Only an
+eligible installer failure triggers the repair agent. A successful install
+must still pass two real OCE agent turns, including a fresh challenge.
 
-* The GitHub-hosted runner starts the installer sandbox directly. There is
-  no initial model call or repair sandbox. The installer uses a scoped
-  Kubernetes provider. After installation, the trusted runner creates the
-  OCE test agent, checks readiness and deployments, then verifies an exact
-  reply to a fresh random challenge. These two test turns use the model
-  through a temporary relay on OpenShift.
-* The runner starts the Python repair agent only after an eligible installer
-  failure and verified cleanup, with authorization and a retry remaining.
-  Its separate OpenShell sandbox has no providers. It can only POST to the
-  repair relay's Responses endpoint for EnMaaS `gpt-6-luna`. The upstream
-  key stays outside the sandboxes.
-* On missing-resource, template or unclassified installer failures the
-  agent sends only the public candidate installer, stage and category to
-  EnMaaS. It may propose one single-line literal replacement, or stop.
-  The runner reconstructs the edit, applies the patch guards, commits
-  and tests from scratch with pinned images. Other defects need investigation
-  by a maintainer. There are at most three installations (45 minutes each
-  for sandbox execution), eight minutes per repair sandbox, and 185 minutes
-  for the controller. Unverified cleanup blocks retries and publication.
-* The native run always requests deletion. A verified result uses the
-  existing one-PR branch and protected merge gate when `OCE_AUTO_MERGE=true`.
-  Reports include the challenge hash and tested SHA. The later results
-  commit changes only `results/index.json`.
-  Installer changes additionally need human review because future runner
-  jobs execute the merged installer with privileged credentials. Use a new
-  issue after closing a result PR. For isolated validation set the form field
-  **Planted test bug** to `yes`. The fixture lives only in a local candidate
-  history and publication and merge are disabled.
+[Read the native workflow guide and swimlane diagram](docs/native-automation.md)
+for execution locations, identities, permissions, retry limits and merge rules.
+
+The native run always requests deletion. A verified result uses the
+existing one-PR branch and protected merge gate when `OCE_AUTO_MERGE=true`.
+Reports include the challenge hash and tested SHA. The later results
+commit changes only `results/index.json`.
+Installer changes additionally need human review because future runner
+jobs execute the merged installer with privileged credentials. Use a new
+issue after closing a result PR. For isolated validation set the form field
+**Planted test bug** to `yes`. The fixture lives only in a local candidate
+history and publication and merge are disabled.
