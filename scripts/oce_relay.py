@@ -58,12 +58,21 @@ def start(directory, execution, upstream_path):
     if (not root.is_absolute() or root.is_symlink() or not stat.S_ISDIR(info.st_mode) or
             info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077 or state.exists() or token_file.exists()):
         raise ValueError('relay directory is not private or state already exists')
+    def phase(value):
+        if os.getenv('OCE_TRUSTED_JOB') == 'yes':
+            (root/'relay-phase').write_text(value)
+    phase('cluster')
     check_cluster()
     domain = k('get', 'ingresses.config.openshift.io', 'cluster', '-o', 'jsonpath={.spec.domain}').decode().strip()
     dns = k('-n', 'openshift-dns', 'get', 'service', 'dns-default', '-o', 'jsonpath={.spec.clusterIP}').decode().strip()
-    ips = sorted({item[4][0] for item in socket.getaddrinfo(proxy.UPSTREAM, 443, socket.AF_INET, socket.SOCK_STREAM)})
+    phase('dns')
+    if os.getenv('OCE_TRUSTED_JOB') == 'yes':
+        ips = Path(os.environ['OCE_MODEL_IP_FILE']).read_text().splitlines()
+    else:
+        ips = sorted({item[4][0] for item in socket.getaddrinfo(proxy.UPSTREAM, 443, socket.AF_INET, socket.SOCK_STREAM)})
     source = (Path(__file__).resolve().parent / 'oce_inference_proxy.py').read_text(encoding='utf-8')
     plan = resources.build(execution, domain, dns, ips, source, hashlib.sha256(source.encode()).hexdigest(), int(time.time()) + 3600)
+    phase('namespace')
     name, host = plan['namespace'], plan['host']
     if namespace(name) is not None:
         raise ValueError('relay namespace already exists')
@@ -80,6 +89,7 @@ def start(directory, execution, upstream_path):
         fd = os.open(token_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(fd, 'w') as stream:
             stream.write(token)
+        phase('resources')
         objects = plan['objects']['items']
         create(objects[0])  # NetworkPolicy must exist before the secret or pod.
         secret = {'apiVersion': 'v1', 'kind': 'Secret', 'metadata': {'name': 'relay-secrets', 'namespace': name},
@@ -87,7 +97,9 @@ def start(directory, execution, upstream_path):
                                              'upstream': base64.b64encode(key.encode()).decode()}}
         create(secret)
         create({'apiVersion': 'v1', 'kind': 'List', 'items': objects[1:]})
+        phase('rollout')
         k('-n', name, 'rollout', 'status', 'deployment/relay', '--timeout=120s')
+        phase('health')
         for _ in range(12):
             try:
                 with urllib.request.urlopen('https://' + host + '/healthz', timeout=10) as response:

@@ -29,8 +29,7 @@ os.environ.update(ISSUE='99',GITHUB_RUN_ID='123',OCE_TEST_PREFIX='fs123',
                   KEYCLOAK_URL='https://login.example.com',KEYCLOAK_REALM='sandbox',
                   OCE_TEST_API_URL='https://cluster.example.com:31195')
 os.chdir(root)
-policy = control.policy(dict(gateway_endpoint='https://gateway.example.com',
-                             token_endpoint='https://login.example.com/token'))
+policy = control.policy()
 assert all(s['host'] != '*' for s in policy['network_policies']['trusted']['endpoints'])
 with tempfile.TemporaryDirectory() as tmp:
     os.chdir(tmp)

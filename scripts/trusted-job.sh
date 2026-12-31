@@ -18,6 +18,7 @@ while IFS= read -r -d '' pair; do export "$pair"; done < environment
 [ "$OCE_TEST_PREFIX" = "fs$GITHUB_RUN_ID" ]
 jq -er .gateway_name "$SA_FILE" > "$OCE_TEST_GW_DIR/name"
 touch "$OCE_TEST_GW_DIR/ready"
+export OCE_MODEL_IP_FILE=$PWD/model-ips
 export OCE_GATEWAY_IP=$(cat gateway-ip)
 phase tools
 gzip -dc gh.gz > bin/gh

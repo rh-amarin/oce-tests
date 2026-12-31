@@ -186,7 +186,10 @@ for round in 1 2 3; do
       esac
     fi
     if ! OCE_INFERENCE_PROXY_HOST=$(python3 -I "$ROOT/scripts/oce_relay.py" start "$WORK_DIR" "$GITHUB_RUN_ID-fix-$round" "$upstream_key"); then
-      reason='repair relay setup failed'; break
+      reason='repair relay setup failed'
+      relay_phase=$(cat "$WORK_DIR/relay-phase" 2>/dev/null || true)
+      case "$relay_phase" in cluster|dns|namespace|resources|rollout|health) reason="$reason ($relay_phase)" ;; esac
+      break
     fi
     export OCE_REDACT_FILES="${OCE_REDACT_FILES:-}:$WORK_DIR/relay.token"
     if ! OCE_INFERENCE_PROXY_HOST="$OCE_INFERENCE_PROXY_HOST" timeout 480 bash "$ROOT/scripts/native-agent.sh" fix "$dir" > "$dir/fixer.log" 2>&1; then

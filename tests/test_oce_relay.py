@@ -58,6 +58,21 @@ class RelayLifecycleTests(unittest.TestCase):
         self.assertFalse((self.root / 'relay.token').exists())
         self.assertTrue(any(x[:2] == ('delete', '--raw') for x in self.calls))
 
+    def test_trusted_job_has_no_direct_dns_dependency(self):
+        ips = self.root / 'ips'
+        ips.write_text('8.8.8.8\n')
+        with mock.patch.dict(relay.os.environ, OCE_TRUSTED_JOB='yes', OCE_MODEL_IP_FILE=str(ips)), \
+             mock.patch.object(relay, 'k', side_effect=self.kubectl), \
+             mock.patch.object(relay.socket, 'getaddrinfo', side_effect=AssertionError), \
+             mock.patch.object(relay.urllib.request, 'urlopen') as fetch, mock.patch('builtins.print'):
+            fetch.return_value.__enter__.return_value.status = 200
+            relay.start(str(self.root), 'run-2', str(self.key))
+            relay.stop(str(self.root))
+            ips.write_text('127.0.0.1\n')
+            with self.assertRaises(relay.resources.RelayResourcesError):
+                relay.start(str(self.root), 'run-3', str(self.key))
+            self.assertIsNone(self.state)
+
     def test_replaced_namespace_is_never_deleted(self):
         name = 'oce-relay-0123456789abcdef'
         (self.root / 'relay.json').write_text(json.dumps({'namespace': name, 'uid': self.uid}))

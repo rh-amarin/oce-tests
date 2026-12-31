@@ -12,7 +12,7 @@ import secrets
 
 # No environment dump, raw logs, sandbox output, credential directories or hooks.
 LIVE = ('owned-install', 'install-phase', 'rounds.tsv', 'run-dir/keycloak/client.json',
-        'relay.json', 'run-dir/agent-diagnostic-phase', 'request', 'native-phase', 'trusted-phase')
+        'relay.json', 'run-dir/agent-diagnostic-phase', 'request', 'native-phase', 'trusted-phase', 'trusted-exit')
 FINAL = LIVE + ('state.json', 'cleanup.json', 'versions.json', 'candidates.tsv',
                 'verification.tsv', 'verification-repaired', 'challenge.sha256',
                 'direct-model-ready', 'fixes.jsonl', 'trusted-execution')
@@ -22,7 +22,7 @@ ENV = ('ISSUE', 'REPOSITORY', 'OCE_TEST_PREFIX', 'GITHUB_RUN_ID', 'OCE_CHANNEL',
        'KEYCLOAK_ADMIN_CLIENT_ID', 'KEYCLOAK_ADMIN_CLIENT_SECRET')
 
 
-def policy(credential):
+def policy():
     endpoints = []
     for address in [os.environ['OCE_TEST_API_URL'], os.environ['KEYCLOAK_URL'],
                     'https://github.com', 'https://api.github.com', 'https://ghcr.io',
@@ -240,7 +240,7 @@ if __name__ == '__main__':
     if mode == 'stage':
         root = Path(sys.argv[2])
         (root/'environment').write_text(''.join(f'{k}={os.environ.get(k,"")}\0' for k in ENV))
-        print(json.dumps(policy(json.loads((root/'sa.json').read_text())['credential'])))
+        print(json.dumps(policy()))
     elif mode == 'dispatch':
         dispatch(work,sys.argv[2],Path(sys.argv[3]),json.load(sys.stdin))
     elif mode in ('refresh','provision','revoke','install','repair'):

@@ -47,7 +47,9 @@ separate OpenShell sandboxes. **A clean run goes from D to B and back to D for t
 The [launcher](../scripts/trusted-launch.sh) creates a separate, temporary
 gateway for D. Only the CI owner controls this gateway. OCE has admin rights
 on the other gateway, where B, A and C run. D starts from the pinned image
-with automatic providers disabled. The runner uploads a Git bundle of the
+with automatic providers disabled. Its [entrypoint](../scripts/trusted-entrypoint.sh)
+waits for the upload, validates the manifest and starts D automatically.
+The runner uploads a Git bundle of the
 protected revision, the GitHub CLI and an explicit set of credentials over OpenShell.
 It keeps GitHub OIDC and reporting tokens on the VM.
 
@@ -100,7 +102,7 @@ fixtures. D never forwards the key to the installer sandbox.
 **The repair agent gets temporary access.** Only repair sandbox A uses the
 [proxy](../scripts/oce_inference_proxy.py) shown in the Relay lane. The proxy
 holds the upstream key and accepts a temporary token from A. The sandbox
-policy permits only Responses requests. The [trusted script](../scripts/oce_relay.py)
+policy permits only Responses requests. The runner resolves the public model addresses for the relay network policy. D validates the addresses before using them. The [trusted script](../scripts/oce_relay.py)
 sets a one-hour deadline. The proxy limits calls to 100 per process and four
 in flight. D tears it down before retesting.
 
