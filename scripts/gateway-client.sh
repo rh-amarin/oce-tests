@@ -15,7 +15,13 @@ printf "%s\n" "$(cat /task/base)" > .git/shallow
 git checkout -q --detach "$(cat /task/base)"
 rc=0
 if [ "$1" = install ]; then
-  export OCE_INSTALL_INPUT=/task OCE_INSTALL_OUTPUT=$WORK_DIR/agent-result.json
+  # Projected Secret entries are symlinks. Materialize only B's public inputs
+  # in a private directory and retain sandbox-execute's symlink rejection.
+  export OCE_INSTALL_INPUT=$WORK_DIR/input OCE_INSTALL_OUTPUT=$WORK_DIR/agent-result.json
+  mkdir -m 700 "$OCE_INSTALL_INPUT"
+  for input in gateway.json oidc.json callback-ca.pem; do
+    cat "/task/$input" > "$OCE_INSTALL_INPUT/$input"
+  done
   export OCE_PREFIX=$OCE_TEST_PREFIX OCE_EXEC_GATEWAY=$gw OCE_EXEC_NAME="oce-a-$GITHUB_RUN_ID-$OCE_ATTEMPT"
   clean=true
   echo gateway-login-profile > "$WORK_DIR/install-phase"
@@ -24,6 +30,7 @@ if [ "$1" = install ]; then
     export KUBE_TOKEN=$(cat /task/installer)
     if openshell -g "$gw" provider create --name oce-test-kube --type oce-test-kube --credential KUBE_TOKEN; then
       unset KUBE_TOKEN
+      echo sandbox > "$WORK_DIR/install-phase"
       bash scripts/sandbox-execute.sh || rc=$?
       openshell -g "$gw" provider delete oce-test-kube || clean=false
     else rc=1; fi

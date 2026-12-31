@@ -52,3 +52,19 @@ with tempfile.TemporaryDirectory() as tmp:
             raise AssertionError
         ns.assert_not_called()
 print('Gateway job transport, identity and cleanup checks passed.')
+
+# Kubernetes projects mounted Secret keys through symlinks. Only these three
+# materialized, public inputs may be handed to the installer launcher.
+with tempfile.TemporaryDirectory() as tmp:
+    path=Path(tmp)
+    (path/'data').mkdir()
+    public=['gateway.json','oidc.json','callback-ca.pem']
+    for name in public+['installer','environment']:
+        (path/'data'/name).write_text(name)
+        (path/name).symlink_to('data/'+name)
+    client=(root/'scripts/gateway-client.sh').read_text()
+    stage=client[client.index('  export OCE_INSTALL_INPUT='):client.index('  export OCE_PREFIX=')]
+    subprocess.run(['bash','-eu','-c',stage.replace('/task/','$WORK_DIR/')],env=dict(os.environ,WORK_DIR=tmp),check=True)
+    inputs=list((path/'input').iterdir())
+    assert sorted(x.name for x in inputs)==sorted(public)
+    assert all(not x.is_symlink() and x.read_text()==x.name for x in inputs)
