@@ -2,7 +2,7 @@
 
 The GitHub Actions runner starts the installer directly. On a clean run,
 **OCE uses its own EnMaaS credential source for model calls**. A separate
-repair agent runs only if the installer fails and the runner can safely retry.
+repair agent runs only after an eligible installation or verification failure and safe cleanup.
 
 ## Start a test
 
@@ -63,12 +63,23 @@ not revoke the real key stored in OCE. If cleanup is uncertain, investigate
 the remaining installation and rotate the key if exposure is suspected.
 The Fullsend path keeps its existing proxy configuration.
 
-## When does repair run?
+## How verification cycles back to installation
 
-The [controller](../scripts/run-compatibility.sh) requires a confirmed
-installer failure at a known step. Eligible categories are `missing-resource`,
-`template` and `unknown`. Permission, network, timeout and unverified setup
-failures do not trigger native repair.
+The [controller](../scripts/run-compatibility.sh) uses one repair loop for
+both stages. A clean run goes **02 → 04 → 05**. An eligible verification
+failure goes **04 → 03 → 02 → 04**.
+
+| Evidence | Decision |
+| --- | --- |
+| 02 · Installer fails at a known step with category `missing-resource`, `template` or `unknown` | Allow investigation in A. |
+| 04 · The live model configuration differs from the direct EnMaaS contract | Stop before creating the credential and allow repair. |
+| 04 · A recognized provisioning or deployment configuration code, or a successful turn with the wrong readiness or challenge text | Send a fixed diagnostic code to A. Omit raw replies, logs and keys. |
+| Credential errors, image integrity failures, timeouts, missing evidence, network or permission failures | Stop and report. Never infer a script fix from these alone. |
+
+The [step 04 checks](../scripts/native_verification.py) run on the trusted
+runner. Only a verified step 02 success for the current SHA can enter this
+path. A cannot edit the agent, challenge or verification stages. If the
+evidence does not establish an installer defect, A should stop.
 
 After verified cleanup, the runner rechecks authorization and starts A
 only if another attempt remains. The [repair agent](../scripts/native_agent.py)
@@ -101,7 +112,21 @@ requires `OCE_AUTO_MERGE=true`, current authorization, unchanged base and
 head, verified candidate ancestry, successful cleanup, required checks and
 branch protection. A blocked PR remains open.
 
-## Reproduce the two paths
+## Exercise the verification loop
+
+Select **verification** under **Planted test bug**, then have a human writer
+apply `oce/native`. A local-only candidate uses a mistyped model API path.
+Step 02 must install it successfully. Step 04 reads the deployed installation
+configuration and rejects the mismatch before OCE receives the key.
+
+The runner requires verified cleanup and an agent edit that restores
+`install-oce.sh` byte for byte. It commits the edit, runs step 02 again
+in a fresh sandbox, and repeats all step 04 checks. The issue shows both
+candidate SHAs, the failure code and the fresh challenge hash. Validation
+cannot publish or merge a PR. The fixture file never modifies the installer
+on main.
+
+## Earlier examples
 
 The examples below tested the original failure-only repair change in [#90](https://github.com/rh-amarin/oce-tests/pull/90),
 before the direct OCE credential change.

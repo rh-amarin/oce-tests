@@ -101,7 +101,7 @@ shared gateway setup, triage, Vertex and the Fullsend fixer. The historical
 directly. The cluster and reusable gateway remain in place.
 
 The GitHub-hosted runner starts the installer sandbox directly. Only an
-eligible installer failure triggers the repair agent. A successful install
+eligible installation or verification failure triggers the repair agent. A successful install
 must still pass two real OCE agent turns, including a fresh challenge.
 The runner configures the real EnMaaS key in OCE on every native run,
 including validation and repair candidates. Only the repair agent uses
@@ -117,5 +117,5 @@ commit changes only `results/index.json`.
 Installer changes additionally need human review because future runner
 jobs execute the merged installer with privileged credentials. Use a new
 issue after closing a result PR. For isolated validation set the form field
-**Planted test bug** to `yes`. The fixture lives only in a local candidate
+**Planted test bug** to `yes` for render or `verification` for step 04. The fixture lives only in a local candidate
 history and publication and merge are disabled.

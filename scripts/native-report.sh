@@ -15,7 +15,16 @@ if [ -s "$w/native-phase" ]; then
 fi
 jq -r 'select(.failure_category != null and .failure_category != "") | "Failure category: \(.failure_category)."' "$state"
 if [ -s "$w/rounds.tsv" ]; then
-  awk -F '\t' '{printf "\n- Attempt %d took %d s, exit %d, failed step %s.\n",$1,$4,$2,$3}' "$w/rounds.tsv"
+  awk -F '\t' '
+    FILENAME==ARGV[1] {sha[$1]=$2; next}
+    FILENAME==ARGV[2] {failure[$1]=$2; next}
+    {printf "\n- Attempt %d · step 02 candidate `%s` · %d s · exit %d", $1, sha[$1], $4, $2
+     if ($1 in failure) printf " · step 04 failed (`%s`)", failure[$1]
+     else if ($3 != "-") printf " · failed step %s", $3
+     printf "\n"}' "$w/candidates.tsv" "$w/verification.tsv" "$w/rounds.tsv"
+fi
+if [ -e "$w/verification-repaired" ]; then
+  echo "Step 04 → 03 → 02. After verified cleanup, the agent edit restored the original installer byte for byte."
 fi
 if [ -s "$w/challenge.sha256" ] && grep -Eq '^[0-9a-f]{64}$' "$w/challenge.sha256"; then
   printf '\nRunner verified deployment and exact fresh OCE agent reply. Challenge SHA-256 `%s`.\n' "$(cat "$w/challenge.sha256")"

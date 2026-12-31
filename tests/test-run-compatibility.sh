@@ -229,3 +229,48 @@ for scenario in pass repair permission evidence; do
     permission) [ "$rc" != 0 ] ;;
   esac
 done
+
+# Exercise the exact validation fixture, actual Git commits and guard. Stub
+# only the sandbox installation, external calls and the model's response.
+mkdir -p "$repo/tests/fixtures"
+cp "$ROOT/tests/fixtures/verification-model.patch" "$repo/tests/fixtures/"
+cp "$ROOT/install-oce.sh" "$repo/"
+cp "$ROOT/scripts/"{native_agent.py,native_verification.py,guard-patch.sh,native-report.sh} "$repo/scripts/"
+cat > "$repo/scripts/install-fullsend.sh" <<'EOS'
+set -eu
+mkdir -p "$WORK_DIR/run-dir"
+echo "$OCE_CANDIDATE_SHA" >> "$WORK_DIR/installs"
+touch "$WORK_DIR/owned-install"
+jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"PASS",exit_code:0,candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
+if [ "$OCE_ATTEMPT" = 1 ]; then
+  git -C "$(dirname "$0")" show "$OCE_CANDIDATE_SHA:install-oce.sh" | grep -F 'model_host/v11' >/dev/null
+  echo "${STUB_PHASE:-verify-model-mismatch}" > "$WORK_DIR/install-phase"
+  exit 1
+fi
+git -C "$(dirname "$0")" show "$OCE_CANDIDATE_SHA:install-oce.sh" | cmp - "$(dirname "$0")/../install-oce.sh"
+printf '%064d\n' 0 > "$WORK_DIR/challenge.sha256"
+EOS
+cat > "$repo/scripts/native-agent.sh" <<'EOS'
+set -eu
+jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null
+grep -qx 'Verification failed: model-config' "$2/input/log.txt"
+printf '%s\n' '{"action":"repair","old":"$model_host/v11","new":"$model_host/v1"}' |
+  python3 -I "$(dirname "$0")/native_agent.py" patch "$2"
+EOS
+git -C "$repo" add .
+git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm verification
+export OCE_PLANT_BUG=yes OCE_VERIFY_FIXTURE=yes RUN_URL=https://example.invalid
+WORK_DIR="$tmp/verification"
+bash "$repo/scripts/run-compatibility.sh"
+jq -e '.rounds==2 and .result=="PASS" and .candidate_sha==.tested_sha and .tested_sha!=.base_sha' "$WORK_DIR/state.json" >/dev/null
+[ "$(sort -u "$WORK_DIR/installs" | wc -l)" -eq 2 ]
+bash "$repo/scripts/native-report.sh" "$WORK_DIR" > "$tmp/verification.md"
+grep -q 'step 04 failed' "$tmp/verification.md"
+grep -q 'restored the original installer' "$tmp/verification.md"
+grep -q 'No PR or merge' "$tmp/verification.md"
+for phase in verify-deployments model-source verify-agent; do
+  WORK_DIR="$tmp/negative-$phase"
+  if STUB_PHASE=$phase bash "$repo/scripts/run-compatibility.sh"; then exit 1; fi
+  [ ! -e "$WORK_DIR/relay-starts" ]
+done
+echo 'Step 04 repair and fresh step 02 install passed.'

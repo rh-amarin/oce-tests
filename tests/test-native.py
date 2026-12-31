@@ -97,3 +97,37 @@ esac
     subprocess.run(launch + ['fix', str(d)], env=env, check=True)
     assert 'get svc postgres ' in (d / 'out/patch.diff').read_text()
     assert (d / 'deleted').exists()
+
+import json
+import native_verification as verify
+
+provider = {'baseUrl': 'https://api.enmaas.devshift.net/v1', 'protocol': 'openai-responses'}
+document = {'drivers': {'compute': {'configuration': {'runtime': {'modelProvider': provider}}}}}
+assert verify.model_status(document) == 'ok'
+provider['baseUrl'] += '1'
+assert verify.model_status(document) == 'model-config'
+for bad_phase in ('verify-deployments', 'model-source', 'verify-model', 'identity'):
+    assert not verify.diagnosis(bad_phase, {}, root)
+for code in ('AGENT_GATEWAY_UNAVAILABLE', 'RUNTIME_AUTHENTICATION_FAILED', 'REVISION_IMAGE_PULL_FAILED'):
+    assert not verify.diagnosis('agent', {'deployment_status':'failed','deployment_code':code}, root)
+assert verify.diagnosis('agent', {'provision_status':'failed', 'provision_code':'COMPUTE_DRIVER_MISMATCH'}, root)
+with tempfile.TemporaryDirectory() as temp:
+    d = Path(temp)
+    turn = d / 'agent-result.json'
+    turn.write_text(json.dumps({'outcome': {'status':'ok','terminalReply':{'text':'private reply'}}}))
+    assert verify.diagnosis('verify-agent', {}, d) == 'challenge-mismatch'
+    assert verify.diagnosis('agent', {'phase':'verify_reply'}, d) == 'readiness-mismatch'
+    turn.write_text(json.dumps({'outcome': {'status':'error','terminalReply':{'text':'private error'}}}))
+    assert not verify.diagnosis('verify-agent', {}, d)
+    form = d / 'issue'
+    form.write_text('### Planted test bug\n\nverification\n')
+    env = subprocess.check_output([sys.executable, '-I', str(root/'scripts/parse-issue.py'), str(form)], text=True)
+    assert 'OCE_PLANT_BUG=yes' in env and 'OCE_VERIFY_FIXTURE=yes' in env
+    bad = original.decode().replace('$model_host/v1"', '$model_host/v11"', 1)
+    def repair(prompt):
+        assert 'Step 02 returned success' in prompt and 'stage_model' in prompt
+        return {'action':'repair','old':'$model_host/v11','new':'$model_host/v1'}
+    edit = agent.decide(bad, 'Verification failed: model-config\n', repair)
+    assert bad.replace(edit['old'],edit['new']).encode() == original
+    for target in ('stage_agent() {', 'agent answered the challenge', 'model_source_body() {'):
+        assert not agent.safe_edit(bad, dict(edit, old=target))

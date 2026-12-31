@@ -6,6 +6,7 @@ set +x
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 : "${WORK_DIR:?}" "${ISSUE:?}" "${OCE_GW_DIR:?}" "${REPOSITORY:?}" "${GH_TOKEN:?}" "${ENMAAS_API_KEY_FILE:?}"
 base=$(git -C "$ROOT" rev-parse --verify 'HEAD^{commit}')
+mkdir -p "$WORK_DIR"; chmod 700 "$WORK_DIR"
 candidate=$base
 native=${OCE_NATIVE:-false}
 fixer=Fullsend
@@ -15,13 +16,14 @@ if [ "$native" = true ]; then
     # Validation only. Never touch the trusted checkout or publish this history.
     export GIT_INDEX_FILE="$WORK_DIR/validation.index"
     git -C "$ROOT" read-tree "$base"
-    git -C "$ROOT" apply --cached tests/fixtures/planted-bug.patch
+    fixture=planted-bug
+    if [ "${OCE_VERIFY_FIXTURE:-}" = yes ]; then fixture=verification-model; fi
+    git -C "$ROOT" apply --cached "tests/fixtures/$fixture.patch"
     candidate=$(git -C "$ROOT" -c user.name=validation -c user.email=test@invalid commit-tree "$(git -C "$ROOT" write-tree)" -p "$base" -m validation)
     unset GIT_INDEX_FILE
   fi
 fi
 tested_sha=
-mkdir -p "$WORK_DIR"; chmod 700 "$WORK_DIR"
 upstream_key=$ENMAAS_API_KEY_FILE
 relay_cleanup() {
   rc=$?
@@ -33,6 +35,8 @@ relay_cleanup() {
 trap relay_cleanup EXIT
 : > "$WORK_DIR/fixes.jsonl"
 : > "$WORK_DIR/rounds.tsv"
+: > "$WORK_DIR/candidates.tsv"
+: > "$WORK_DIR/verification.tsv"
 started=$(date +%s)
 if [ -n "${OCE_COMMIT:-}" ]; then
   [[ "$OCE_COMMIT" =~ ^[0-9a-f]{7,40}$ ]] || { echo 'invalid OCE commit' >&2; exit 1; }
@@ -52,6 +56,7 @@ for round in 1 2 3; do
   fi
   result=INCONCLUSIVE
   agent_diag=null
+  diagnosis=
   export OCE_CANDIDATE_SHA=$candidate OCE_ATTEMPT=$round
   # Native OCE uses its own static EnMaaS credential source on every attempt.
   # Never reuse a previous repair sandbox's relay host with the upstream key.
@@ -64,7 +69,7 @@ for round in 1 2 3; do
     export OCE_INFERENCE_PROXY_HOST ENMAAS_API_KEY_FILE="$WORK_DIR/relay.token"
     export OCE_REDACT_FILES="${OCE_REDACT_FILES:-}:$WORK_DIR/relay.token"
   fi
-  rm -f "$WORK_DIR/challenge.sha256" "$WORK_DIR/agent-result.json" "$WORK_DIR/owned-install" "$WORK_DIR/cleanup.json"
+  rm -f "$WORK_DIR/install-phase" "$WORK_DIR/direct-model-ready" "$WORK_DIR/challenge.sha256" "$WORK_DIR/agent-result.json" "$WORK_DIR/owned-install" "$WORK_DIR/cleanup.json"
   rc=0
   round_started=$(date +%s)
   bash "$ROOT/scripts/install-fullsend.sh" > "$WORK_DIR/attempt-$round.log" 2>&1 || rc=$?
@@ -80,11 +85,17 @@ for round in 1 2 3; do
   case "$step" in ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;; *) step=unknown ;; esac
   category=$(jq -r '.failure_category // ""' "$WORK_DIR/agent-result.json" 2>/dev/null || true)
   case "$category" in ''|permission|missing-resource|template|timeout|network|unknown) ;; *) category=unknown ;; esac
+  if [ "$native" = true ]; then
+    printf '%s\t%s\n' "$round" "$candidate" >> "$WORK_DIR/candidates.tsv"
+  fi
   printf '%s\t%s\t%s\t%s\n' "$round" "$rc" "${step:--}" "$(($(date +%s)-round_started))" >> "$WORK_DIR/rounds.tsv"
   if [ "$native" = true ] && [ "$rc" = 0 ] && ! grep -Eq '^[0-9a-f]{64}$' "$WORK_DIR/challenge.sha256"; then
     reason='independent challenge evidence missing'; break
   fi
   if [ "$rc" = 0 ] && jq -e --arg sha "$candidate" '.result == "PASS" and .exit_code == 0 and .candidate_sha == $sha' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
+    if [ "${OCE_VERIFY_FIXTURE:-}" = yes ] && { [ "$round" = 1 ] || [ ! -e "$WORK_DIR/verification-repaired" ]; }; then
+      reason='verification fixture did not exercise the repair loop'; break
+    fi
     result=PASS; reason="installation and agent challenge passed in attempt $round"; break
   fi
   if jq -e --arg sha "$candidate" '.result == "FAIL" and .candidate_sha == $sha' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
@@ -93,7 +104,7 @@ for round in 1 2 3; do
     reason='test outcome could not be verified'
     phase=$(cat "$WORK_DIR/install-phase" 2>/dev/null || true)
     case "$phase" in
-      preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|gateway-login-auth|gateway-login-profile|gateway-login-provider|sandbox|sandbox-source|sandbox-create|sandbox-create-cli|sandbox-create-auth|sandbox-create-image|sandbox-create-policy|sandbox-create-timeout|sandbox-create-conflict|sandbox-create-provider|sandbox-create-unknown|sandbox-upload-source|sandbox-upload-input|sandbox-exec|sandbox-exec-credential|sandbox-exec-environment|sandbox-exec-entry|sandbox-exec-cli|sandbox-exec-auth|sandbox-exec-timeout|sandbox-exec-workspace|sandbox-exec-source|sandbox-exec-hash-tool|sandbox-exec-hash-mismatch|sandbox-exec-verify|sandbox-exec-setup|sandbox-exec-preflight|sandbox-exec-installer|sandbox-result|sandbox-cleanup|sandbox-cleanup-delete|sandbox-cleanup-unverified|sandbox-envoy-ready|post-sandbox|model-source|agent|verify|verify-deployments|verify-agent)
+      preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|gateway-login-auth|gateway-login-profile|gateway-login-provider|sandbox|sandbox-source|sandbox-create|sandbox-create-cli|sandbox-create-auth|sandbox-create-image|sandbox-create-policy|sandbox-create-timeout|sandbox-create-conflict|sandbox-create-provider|sandbox-create-unknown|sandbox-upload-source|sandbox-upload-input|sandbox-exec|sandbox-exec-credential|sandbox-exec-environment|sandbox-exec-entry|sandbox-exec-cli|sandbox-exec-auth|sandbox-exec-timeout|sandbox-exec-workspace|sandbox-exec-source|sandbox-exec-hash-tool|sandbox-exec-hash-mismatch|sandbox-exec-verify|sandbox-exec-setup|sandbox-exec-preflight|sandbox-exec-installer|sandbox-result|sandbox-cleanup|sandbox-cleanup-delete|sandbox-cleanup-unverified|sandbox-envoy-ready|post-sandbox|model-source|agent|verify|verify-deployments|verify-model|verify-model-mismatch|verify-agent)
         reason="test setup or verification stopped at $phase" ;;
     esac
     if [ "$phase" = model-source ]; then
@@ -105,6 +116,15 @@ for round in 1 2 3; do
     if [ "$phase" = agent ]; then
       step=agent
       agent_diag=$(python3 -I "$ROOT/scripts/agent-diagnostics.py" from-run "$WORK_DIR/run-dir" 2>/dev/null || echo null)
+    fi
+    if [ "$native" = true ] && [ "$rc" != 0 ] && jq -e --arg sha "$candidate" \
+        '.result=="PASS" and .exit_code==0 and .candidate_sha==$sha' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
+      diagnosis=$(printf '%s' "$agent_diag" | python3 -I "$ROOT/scripts/native_verification.py" "$phase" "$WORK_DIR/run-dir") || diagnosis=
+      if [ -n "$diagnosis" ]; then
+        step=$phase
+        reason="step 04 verification failed ($diagnosis)"
+        printf '%s\t%s\n' "$round" "$diagnosis" >> "$WORK_DIR/verification.tsv"
+      fi
     fi
   fi
   # Preserve the resolved pair across repair attempts even if latest moves.
@@ -126,7 +146,7 @@ for round in 1 2 3; do
   # overall test remains inconclusive. The fixer must classify it and may only
   # propose an installer patch; an uncertain setup failure never reaches it.
   actionable=no
-  if [ "$result" = FAIL ]; then actionable=yes
+  if [ "$result" = FAIL ] || [ -n "$diagnosis" ]; then actionable=yes
   elif [ "$step" = agent ] && printf '%s' "$agent_diag" | jq -e '
       (.deployment_status == "failed" and .deployment_code != "unknown") or
       (.provision_status == "failed" and .provision_code != "unknown")' >/dev/null; then
@@ -148,11 +168,15 @@ for round in 1 2 3; do
   jq -n --arg step "$step" --argjson round "$round" '{failed_step:$step,round:$round,max_rounds:3}' > "$dir/input/meta.json"
   cp "$ROOT/skills/oce-install-test/SKILL.md" "$dir/input/SKILL.md"
   if [ "$native" = true ]; then
-    if [ "$result" != FAIL ] || [ -e "$WORK_DIR/gateway-provider-cleanup-failed" ]; then break; fi
-    case "$category" in
-      missing-resource|template|unknown) ;;
-      *) reason='no actionable installer diagnosis'; break ;;
-    esac
+    if [ -n "$diagnosis" ]; then
+      printf 'Verification failed: %s\n' "$diagnosis" > "$dir/input/log.txt"
+    else
+      [ "$result" = FAIL ] || break
+      case "$category" in
+        missing-resource|template|unknown) ;;
+        *) reason='no actionable installer diagnosis'; break ;;
+      esac
+    fi
     if ! OCE_INFERENCE_PROXY_HOST=$(python3 -I "$ROOT/scripts/oce_relay.py" start "$WORK_DIR" "$GITHUB_RUN_ID-fix-$round" "$upstream_key"); then
       reason='repair relay setup failed'; break
     fi
@@ -205,6 +229,14 @@ for round in 1 2 3; do
       [ "$(git -C "$worktree" diff --name-only)" != install-oce.sh ] || ! bash -n "$worktree/install-oce.sh"; then
     git -C "$ROOT" worktree remove -f "$worktree" >/dev/null 2>&1 || true
     reason="$fixer patch did not apply safely"; break
+  fi
+  if [ "${OCE_VERIFY_FIXTURE:-}" = yes ]; then
+    # Never retest a validation edit unless it restores the baseline exactly.
+    if [ "$diagnosis" != model-config ] || ! git -C "$worktree" diff --quiet "$base" -- install-oce.sh; then
+      git -C "$ROOT" worktree remove -f "$worktree"
+      reason='validation edit did not restore the original installer'; break
+    fi
+    touch "$WORK_DIR/verification-repaired"
   fi
   git -C "$worktree" add -- install-oce.sh
   git -C "$worktree" -c user.name='OCE test' -c user.email='oce-test@invalid' commit -qm "Fix OCE installer for issue #$ISSUE"
