@@ -8,6 +8,7 @@ version=$(jq -er '.version | select(test("^[A-Za-z0-9._+-]{1,80}$"))' "$w/opensh
 printf '### OpenShell compatibility test for #%s\n\n' "$ISSUE"
 jq -r '"**\(.result)** — \(.reason)\n\nAttempts: \(.rounds)/3. Tested commit: `\(if .tested_sha == "" then "unverified" else .tested_sha end)`."' "$state"
 printf '\nOCE `%s` (%s), HyperShell OpenShell `%s`.\n' "$revision" "${OCE_CHANNEL:-latest}" "$version"
+if [ -e "$w/direct-model-ready" ]; then echo "OCE verified its direct EnMaaS credential source."; fi
 if [ -s "$w/native-phase" ]; then
   phase=$(cat "$w/native-phase")
   case "$phase" in login|create|name-limit|policy|authorization|image|provider|upload|inference|decision|deletion) echo "Last repair agent phase: $phase." ;; esac
@@ -21,7 +22,7 @@ if [ -s "$w/challenge.sha256" ] && grep -Eq '^[0-9a-f]{64}$' "$w/challenge.sha25
 else
   printf '\nIndependent agent challenge unverified.\n'
 fi
-if [ -e "$w/native-clean" ]; then echo "Cleanup verified for install, relay and temporary gateway."
+if [ -e "$w/native-clean" ]; then echo "Cleanup verified for install, temporary gateway and any repair relay."
 else echo "Cleanup unverified. Automatic merge blocked."; fi
 if [ "${OCE_PLANT_BUG:-}" = yes ]; then echo "Validation only. No PR or merge."; fi
 printf '\n[Actions run](%s)\n' "$RUN_URL"

@@ -53,11 +53,17 @@ for round in 1 2 3; do
   result=INCONCLUSIVE
   agent_diag=null
   export OCE_CANDIDATE_SHA=$candidate OCE_ATTEMPT=$round
-  if ! OCE_INFERENCE_PROXY_HOST=$(python3 -I "$ROOT/scripts/oce_relay.py" start "$WORK_DIR" "${GITHUB_RUN_ID:-local}-$round" "$upstream_key"); then
-    reason='inference relay setup failed'; break
+  # Native OCE uses its own static EnMaaS credential source on every attempt.
+  # Never reuse a previous repair sandbox's relay host with the upstream key.
+  unset OCE_INFERENCE_PROXY_HOST
+  export ENMAAS_API_KEY_FILE=$upstream_key
+  if [ "$native" != true ]; then
+    if ! OCE_INFERENCE_PROXY_HOST=$(python3 -I "$ROOT/scripts/oce_relay.py" start "$WORK_DIR" "${GITHUB_RUN_ID:-local}-$round" "$upstream_key"); then
+      reason='inference relay setup failed'; break
+    fi
+    export OCE_INFERENCE_PROXY_HOST ENMAAS_API_KEY_FILE="$WORK_DIR/relay.token"
+    export OCE_REDACT_FILES="${OCE_REDACT_FILES:-}:$WORK_DIR/relay.token"
   fi
-  export OCE_INFERENCE_PROXY_HOST ENMAAS_API_KEY_FILE="$WORK_DIR/relay.token"
-  export OCE_REDACT_FILES="${OCE_REDACT_FILES:-}:$WORK_DIR/relay.token"
   rm -f "$WORK_DIR/challenge.sha256" "$WORK_DIR/agent-result.json" "$WORK_DIR/owned-install" "$WORK_DIR/cleanup.json"
   rc=0
   round_started=$(date +%s)
@@ -65,7 +71,7 @@ for round in 1 2 3; do
   if jq -e --arg sha "$candidate" '.candidate_sha == $sha and (.result == "PASS" or .result == "FAIL")' "$WORK_DIR/agent-result.json" >/dev/null 2>&1; then
     tested_sha=$candidate
   fi
-  if ! python3 -I "$ROOT/scripts/oce_relay.py" stop "$WORK_DIR"; then
+  if [ "$native" != true ] && ! python3 -I "$ROOT/scripts/oce_relay.py" stop "$WORK_DIR"; then
     reason='inference relay cleanup is uncertain'; break
   fi
   unset OCE_INFERENCE_PROXY_HOST
@@ -150,8 +156,8 @@ for round in 1 2 3; do
     if ! OCE_INFERENCE_PROXY_HOST=$(python3 -I "$ROOT/scripts/oce_relay.py" start "$WORK_DIR" "$GITHUB_RUN_ID-fix-$round" "$upstream_key"); then
       reason='repair relay setup failed'; break
     fi
-    export OCE_INFERENCE_PROXY_HOST
-    if ! timeout 480 bash "$ROOT/scripts/native-agent.sh" fix "$dir" > "$dir/fixer.log" 2>&1; then
+    export OCE_REDACT_FILES="${OCE_REDACT_FILES:-}:$WORK_DIR/relay.token"
+    if ! OCE_INFERENCE_PROXY_HOST="$OCE_INFERENCE_PROXY_HOST" timeout 480 bash "$ROOT/scripts/native-agent.sh" fix "$dir" > "$dir/fixer.log" 2>&1; then
       reason='OpenShell repair sandbox or inference failed'; break
     fi
     if ! python3 -I "$ROOT/scripts/oce_relay.py" stop "$WORK_DIR"; then

@@ -16,6 +16,8 @@ cat > "$repo/scripts/oce_relay.py" <<'EOS'
 import pathlib, sys
 root = pathlib.Path(sys.argv[2])
 if sys.argv[1] == 'start':
+    with (root / 'relay-starts').open('a') as starts:
+        print(sys.argv[3], file=starts)
     (root / 'relay.token').write_text('temporary-token')
     (root / 'relay.json').write_text('{}')
     print('oce-relay-0123456789abcdef.apps.example.test')
@@ -26,6 +28,12 @@ EOS
 printf 'upstream-key' > "$tmp/upstream"
 cat > "$repo/scripts/install-fullsend.sh" <<'EOS'
 #!/usr/bin/env bash
+if [ "${OCE_NATIVE:-}" = true ]; then
+  [ -z "${OCE_INFERENCE_PROXY_HOST:-}" ] && [ ! -e "$WORK_DIR/relay.token" ] || exit 2
+  [ "$(cat "$ENMAAS_API_KEY_FILE")" = upstream-key ] || exit 2
+else
+  [ -n "${OCE_INFERENCE_PROXY_HOST:-}" ] && [ "$(cat "$ENMAAS_API_KEY_FILE")" = temporary-token ] || exit 2
+fi
 if [ "${STUB_STOP_PHASE:-}" = model-source ]; then
   printf 'model-source\n' > "$WORK_DIR/install-phase"
   mkdir -p "$WORK_DIR/run-dir"
@@ -190,6 +198,7 @@ echo 'Compatibility retry checks passed.'
 cat > "$repo/scripts/native-agent.sh" <<'EOS'
 set -eu
 [ -s "$WORK_DIR/relay.token" ]
+[ "$OCE_INFERENCE_PROXY_HOST" = oce-relay-0123456789abcdef.apps.example.test ]
 echo "$1" >> "$WORK_DIR/actions"
 jq -e '.result == "FAIL" and .failure_category == "missing-resource"' "$WORK_DIR/agent-result.json" >/dev/null
 jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null
@@ -198,14 +207,18 @@ if [ "$1" = fix ]; then
   printf '%s\n' '--- a/install-oce.sh' '+++ b/install-oce.sh' '@@ -1,2 +1,2 @@' ' #!/usr/bin/env bash' '-echo baseline' '+echo fixed' > "$2/out/patch.diff"
 fi
 EOS
-export OCE_NATIVE=true GITHUB_RUN_ID=99
+export OCE_NATIVE=true GITHUB_RUN_ID=99 OCE_INFERENCE_PROXY_HOST=stale.invalid
 for scenario in pass repair permission evidence; do
   WORK_DIR="$tmp/native-$scenario"
   mkdir "$WORK_DIR"
   rc=0
   STUB_NATIVE=$scenario bash "$repo/scripts/run-compatibility.sh" || rc=$?
   [ ! -e "$WORK_DIR/relay.token" ]
-  if [ "$scenario" != repair ]; then [ ! -e "$WORK_DIR/actions" ]; fi
+  if [ "$scenario" != repair ]; then
+    [ ! -e "$WORK_DIR/actions" ] && [ ! -e "$WORK_DIR/relay-starts" ] || exit 1
+  else
+    [ "$(cat "$WORK_DIR/relay-starts")" = 99-fix-1 ]
+  fi
   case "$scenario" in
     pass) [ "$rc" = 0 ]; jq -e '.rounds==1 and .tested_sha==.base_sha' "$WORK_DIR/state.json" >/dev/null ;;
     repair)

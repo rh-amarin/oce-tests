@@ -145,8 +145,18 @@ rm -f "$INSTALLER_TOKEN_FILE"
 export ENMAAS_API_KEY_FILE=$RUNNER_ENMAAS_KEY_FILE SA_FILE=$RUNNER_SA_FILE OCE_SANDBOX_MODE=no
 phase post-sandbox
 bash "$ROOT/install-oce.sh" post-sandbox
+if [ "${OCE_NATIVE:-}" = true ]; then
+  # Verify the running API and worker pins before creating the credential.
+  phase verify-deployments
+  [ -z "${OCE_INFERENCE_PROXY_HOST:-}" ] || exit 1
+  python3 -I "$ROOT/scripts/oce_verify_deployments.py"
+fi
 phase model-source
 bash "$ROOT/install-oce.sh" model-source
+if [ "${OCE_NATIVE:-}" = true ]; then
+  touch "$WORK_DIR/direct-model-ready"
+  unset ENMAAS_API_KEY_FILE
+fi
 phase agent
 bash "$ROOT/install-oce.sh" agent
 # The agent result is not sufficient by itself: check the real deployment state.

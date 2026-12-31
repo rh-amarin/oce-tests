@@ -103,6 +103,9 @@ directly. The cluster and reusable gateway remain in place.
 The GitHub-hosted runner starts the installer sandbox directly. Only an
 eligible installer failure triggers the repair agent. A successful install
 must still pass two real OCE agent turns, including a fresh challenge.
+The runner configures the real EnMaaS key in OCE on every native run,
+including validation and repair candidates. Only the repair agent uses
+a temporary inference proxy.
 
 [Read the native workflow guide and swimlane diagram](docs/native-automation.md)
 for execution locations, identities, permissions, retry limits and merge rules.

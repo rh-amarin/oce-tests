@@ -1,7 +1,7 @@
 # How the native OCE compatibility test runs
 
 The GitHub Actions runner starts the installer directly. On a clean run,
-**the first model call comes from the OCE agent under test**. A separate
+**OCE uses its own EnMaaS credential source for model calls**. A separate
 repair agent runs only if the installer fails and the runner can safely retry.
 
 ## Start a test
@@ -36,25 +36,32 @@ separate OpenShell sandboxes. **A clean run goes from B to C and skips A.**
 | HyperShell control plane | CI Trust exchanges GitHub OIDC for short-lived `oce-fixer` tokens. A separate OCE platform account gets admin access on the temporary gateway. | Provision the run gateway and let OCE create sandbox C. The shared gateway stays in place. |
 | OpenShell B · installer | A scoped Kubernetes service account behind an OpenShell provider. No Secret reads or pod exec. | Check the installer hash and run `install-oce.sh` against the test namespaces. |
 | OpenShell A · repair | A temporary relay token, no automatic providers, and network access only to the repair relay's Responses endpoint. | Send the public candidate installer, failed stage and category to EnMaaS. Propose a single-line edit or stop. |
-| OpenShell C · OCE test agent | The deployed agent's model connection and namespace. | Answer two real prompts. The trusted runner decides whether they pass. |
-| IBM Cloud OpenShift | OCE workloads run in test namespaces. A temporary Python relay pod runs in its own `oce-relay-…` namespace with the upstream EnMaaS key. | Forward authorized requests to EnMaaS. Preparing this relay does not call the model. |
-| EnMaaS | Remote model service accessed through the relay. | Generate OCE replies and, only on the repair path, diagnose a failed installation. |
+| OpenShell C · OCE test agent | OCE's model connection, backed by a static EnMaaS credential source. | Answer two real prompts. The trusted runner decides whether they pass. |
+| IBM Cloud OpenShift | OCE workloads run in test namespaces. Only during repair, a temporary Python proxy pod runs in its own `oce-relay-…` namespace with the upstream EnMaaS key. | Run OCE and forward only repair requests through the proxy. |
+| EnMaaS | OCE connects directly. A connects via the repair proxy. | Generate OCE replies and, only on the repair path, diagnose a failed installation. |
 | GitHub reporting App | A repository-scoped token can write issues, contents and PRs. A separate token reads branch protection. | Report on the issue, publish a verified result and request a protected merge when eligible. |
 
-## Why give each run its own inference proxy?
+## Which component holds the EnMaaS key?
 
-The goal is to **grant temporary model access without sharing the long-lived
-EnMaaS API key with either agent**. The box called *Relay* in the diagram is
-the [inference proxy](../scripts/oce_inference_proxy.py). It runs as a Python
-pod in a separate OpenShift namespace. It authenticates calls with a temporary
-token, uses the shared key upstream and returns the model response.
+**OCE uses the real key.** After installer B exits, the trusted runner checks
+the running API and worker image pins. It then uses the protected environment's
+`ENMAAS_API_KEY` to create a static credential source through the
+[OCE API](../install-oce.sh). The connection template permits POST requests
+to EnMaaS Responses and Chat Completions. This tests OCE's own model
+integration on every native run, including repaired candidates and validation
+fixtures. The runner never uploads the key to the installer sandbox.
 
-The [runner](../scripts/oce_relay.py) gives each proxy a one-hour deadline.
-The proxy allows only the Responses and Chat Completions endpoints, with
-a limit of 100 requests per process and four in flight at once. The repair
-sandbox policy further restricts A to Responses. Removing the proxy ends
-access through that token without rotating the shared key. The installer
-in B needs no model access.
+**The repair agent gets temporary access.** Only repair sandbox A uses the
+[proxy](../scripts/oce_inference_proxy.py) shown in the Relay lane. The proxy
+holds the upstream key and accepts a temporary token from A. The sandbox
+policy permits only Responses requests. The [runner](../scripts/oce_relay.py)
+sets a one-hour deadline. The proxy limits calls to 100 per process and four
+in flight. The runner tears it down before retesting.
+
+Deleting the repair proxy invalidates access through its token. It does
+not revoke the real key stored in OCE. If cleanup is uncertain, investigate
+the remaining installation and rotate the key if exposure is suspected.
+The Fullsend path keeps its existing proxy configuration.
 
 ## When does repair run?
 
@@ -95,6 +102,9 @@ head, verified candidate ancestry, successful cleanup, required checks and
 branch protection. A blocked PR remains open.
 
 ## Reproduce the two paths
+
+The examples below tested the original failure-only repair change in [#90](https://github.com/rh-amarin/oce-tests/pull/90),
+before the direct OCE credential change.
 
 - [Direct installation · issue #91](https://github.com/rh-amarin/oce-tests/issues/91)
   uses the default latest release. Look for one attempt, a challenge hash and
