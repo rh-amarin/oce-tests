@@ -68,3 +68,26 @@ with tempfile.TemporaryDirectory() as tmp:
     inputs=list((path/'input').iterdir())
     assert sorted(x.name for x in inputs)==sorted(public)
     assert all(not x.is_symlink() and x.read_text()==x.name for x in inputs)
+
+# Exercise the launcher from a reconstructed checkout on a minimal CLI image.
+with tempfile.TemporaryDirectory() as tmp:
+    target=Path(tmp)/'repo'
+    sha=git('rev-parse','HEAD')
+    git('init','-q',str(target))
+    subprocess.run(['git','-C',str(target),'unpack-objects'],input=job.pack(sha,sha),check=True)
+    (target/'.git/shallow').write_text(sha+'\n')
+    git('-C',str(target),'checkout','-q','--detach',sha)
+    for name in public:
+        (Path(tmp)/name).write_text('fixture')
+    for tool,body in [('shasum','exit 127'),('openshell',"""case "$*" in
+      *"sandbox list"*) echo '{"sandboxes":[]}' ;;
+      *"sandbox exec"*) echo 'OCE installation: PASS' ;;
+    esac""")]:
+        exe=Path(tmp)/tool
+        exe.write_text('#!/bin/sh\n'+body+'\n')
+        exe.chmod(0o700)
+    env=dict(os.environ,PATH=tmp+':'+os.environ['PATH'],OCE_INSTALL_INPUT=tmp,OCE_INSTALL_OUTPUT=tmp+'/result',
+             OCE_EXEC_GATEWAY='test',OCE_EXEC_NAME='oce-a-123-1',OCE_PREFIX='fs123',OCE_GATEWAY_IP='192.0.2.1',
+             OCE_TEST_API_URL='https://example.invalid',OCE_CANDIDATE_SHA=sha,WORK_DIR=tmp)
+    subprocess.run(['bash','scripts/sandbox-execute.sh'],cwd=target,check=True,env=env)
+    assert sha in (Path(tmp)/'result').read_text()
