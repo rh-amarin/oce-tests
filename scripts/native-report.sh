@@ -11,7 +11,7 @@ printf '\nOCE `%s` (%s), HyperShell OpenShell `%s`.\n' "$revision" "${OCE_CHANNE
 if [ -e "$w/trusted-execution" ]; then echo "The trusted OpenShell sandbox started the compatibility loop."
 elif [ -s "$w/launch-phase" ]; then
   phase=$(cat "$w/trusted-phase" 2>/dev/null || cat "$w/launch-phase")
-  case "$phase" in gateway|stage|create|policy|upload|execute|evidence|inputs|tools|checkout|test-gateway|gateway-permission|gateway-tls|gateway-network|gateway-config|gateway-cli|gateway-response|cluster|missing-[a-z]*) echo "Trusted sandbox stopped during $phase." ;; esac
+  case "$phase" in gateway|stage|create|policy|upload|monitor|startup|evidence|inputs|tools|checkout|cluster|missing-[a-z]*) echo "Trusted sandbox stopped during $phase." ;; esac
 fi
 if [ -e "$w/direct-model-ready" ]; then echo "OCE verified its direct EnMaaS credential source."; fi
 if [ -s "$w/native-phase" ]; then

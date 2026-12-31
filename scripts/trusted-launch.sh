@@ -31,10 +31,14 @@ sed 's|^    tokenFile: .*|    tokenFile: /sandbox/trusted/oce-test-token|' "$KUB
 host=$(jq -er '.credential.gateway_endpoint | sub("^https://"; "") | split(":")[0]' "$SA_FILE")
 getent ahostsv4 "x--y.$host" | awk 'NR==1 {print $1}' > "$p/gateway-ip"
 [ -s "$p/gateway-ip" ]
+# Public DNS for the repair pod egress policy. A proxy-only sandbox may
+# resolve destinations through CONNECT without local DNS answers.
+getent ahostsv4 api.enmaas.devshift.net | awk '{print $1}' | sort -u > "$p/model-ips" || true
 cp scripts/trusted-job.sh scripts/trusted_control.py "$p/"
 git bundle create "$p/source.bundle" HEAD
 gzip -c "$(command -v gh)" > "$p/gh.gz"
 python3 -I scripts/trusted_control.py stage "$p" > "$dir/policy.yaml"
+(cd "$p" && sha256sum -- * > checksums)
 phase create
 for i in 1 2 3 4; do
   if box list --page-size 100 -o json 2>"$dir/list.log" |
@@ -43,16 +47,15 @@ for i in 1 2 3 4; do
   sleep 10
 done
 box create --name "$name" --from "$(cat policies/installer-image)" --policy "$dir/policy.yaml" \
-  --no-auto-providers --no-tty --detach -- /bin/sleep 11400 > "$dir/create.log" 2>&1 || {
+  --no-auto-providers --no-tty --detach -- /bin/bash -c "$(cat scripts/trusted-entrypoint.sh)" \
+  trusted "$(git rev-parse HEAD)" "$(sha256sum "$p/checksums" | cut -d ' ' -f1)" > "$dir/create.log" 2>&1 || {
     if grep -Eiq 'policy|yaml|glob' "$dir/create.log"; then phase policy; fi
     exit 1
   }
 phase upload
 box upload --no-git-ignore "$name" "$p" /sandbox > "$dir/upload.log" 2>&1
 rm -rf "$p"
-phase execute
-remote 10800 bash /sandbox/trusted/trusted-job.sh "$(git rev-parse HEAD)" > "$dir/exec.log" 2>&1 &
-pid=$!
+phase monitor
 snapshot() {
   (ulimit -f 2048; remote 45 env WORK_DIR=/sandbox/trusted/work python3 -I /sandbox/trusted/trusted_control.py snapshot "$1") \
     > "$dir/response" 2>"$dir/snapshot.log" &&
@@ -91,9 +94,18 @@ transfer() (
   rm -rf "$reply"
 )
 answered=
-while kill -0 "$pid" 2>/dev/null; do
+failures=0
+started=$SECONDS
+while (( SECONDS - started < 10950 )); do
   sleep 15
-  snapshot live || continue
+  if ! snapshot live; then
+    failures=$((failures+1))
+    [ "$failures" -lt 8 ] || exit 1
+    continue
+  fi
+  failures=0
+  [ ! -s "$WORK_DIR/trusted-exit" ] || break
+  if [ ! -s "$WORK_DIR/trusted-phase" ] && (( SECONDS - started > 240 )); then phase startup; exit 1; fi
   nonce=$(cat "$WORK_DIR/request" 2>/dev/null || true)
   if [[ "$nonce" =~ ^(install|repair|refresh|provision|revoke)-[0-9a-f]{32}$ && "$nonce" != "$answered" ]]; then
     answer=deny
@@ -110,8 +122,7 @@ while kill -0 "$pid" 2>/dev/null; do
     done
   fi
 done
-rc=0
-wait "$pid" || rc=$?
+rc=$(cat "$WORK_DIR/trusted-exit")
 phase evidence
 snapshot live || true
 snapshot final || { sleep 5; snapshot final; }
