@@ -14,6 +14,10 @@ elif [ -s "$w/launch-phase" ]; then
   case "$phase" in gateway|stage|create|policy|upload|monitor|startup|evidence|inputs|tools|checkout|cluster|missing-[a-z]*) echo "Trusted sandbox stopped during $phase." ;; esac
 fi
 if [ -e "$w/direct-model-ready" ]; then echo "OCE verified its direct EnMaaS credential source."; fi
+if [ -e "$w/cli-phase" ]; then
+  phase=$(cat "$w/cli-phase")
+  case "$phase" in inputs|namespace|policy|login|job|waiting|image|cli|client|timeout) echo "Test gateway client stopped at $phase." ;; esac
+fi
 if [ -s "$w/native-phase" ]; then
   phase=$(cat "$w/native-phase")
   case "$phase" in login|create|name-limit|policy|authorization|image|provider|upload|inference|decision|deletion) echo "Last repair agent phase: $phase." ;; esac

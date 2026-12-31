@@ -12,7 +12,7 @@ import secrets
 
 # No environment dump, raw logs, sandbox output, credential directories or hooks.
 LIVE = ('owned-install', 'install-phase', 'rounds.tsv', 'run-dir/keycloak/client.json',
-        'relay.json', 'run-dir/agent-diagnostic-phase', 'request', 'native-phase', 'trusted-phase', 'trusted-exit')
+        'relay.json', 'cli-owner.json', 'cli-phase', 'run-dir/agent-diagnostic-phase', 'request', 'native-phase', 'trusted-phase', 'trusted-exit')
 FINAL = LIVE + ('state.json', 'cleanup.json', 'versions.json', 'candidates.tsv',
                 'verification.tsv', 'verification-repaired', 'challenge.sha256',
                 'direct-model-ready', 'fixes.jsonl', 'trusted-execution')
@@ -22,9 +22,9 @@ ENV = ('ISSUE', 'REPOSITORY', 'OCE_TEST_PREFIX', 'GITHUB_RUN_ID', 'OCE_CHANNEL',
        'KEYCLOAK_ADMIN_CLIENT_ID', 'KEYCLOAK_ADMIN_CLIENT_SECRET')
 
 
-def policy():
+def policy(token_endpoint):
     endpoints = []
-    for address in [os.environ['OCE_TEST_API_URL'], os.environ['KEYCLOAK_URL'],
+    for address in [token_endpoint,os.environ['OCE_TEST_API_URL'], os.environ['KEYCLOAK_URL'],
                     'https://github.com', 'https://api.github.com', 'https://ghcr.io',
                     'https://pkg-containers.githubusercontent.com',
                     'https://api.enmaas.devshift.net']:
@@ -46,10 +46,6 @@ def policy():
                     'kubectl','helm','python3*','gh','getent','node')])))
 
 
-INPUT = ('gateway.json', 'oidc.json', 'callback-ca.pem')
-PINS = ('OCE_COMMIT','OCE_CONTROLLER_IMAGE','OCE_RUNTIME_IMAGE','OCE_EXCLUDED_CIDRS','OCE_GATEWAY_IP')
-
-
 def candidate_pack(repo, base, sha):
     if not re.fullmatch('[a-f0-9]{40}', sha):
         raise ValueError
@@ -58,46 +54,18 @@ def candidate_pack(repo, base, sha):
     return base64.b64encode(pack).decode()
 
 
-def request_task(work, operation):
-    # The job chooses a fixed sandbox operation. Never send a command line.
-    nonce = operation + '-' + secrets.token_hex(16)
+def refresh(work):
+    token = work / 'gate-token'
+    if token.exists() and time.time() - token.stat().st_mtime < 2400:
+        return True
+    nonce = 'refresh-' + secrets.token_hex(16)
     request = work / 'request'
-    payload = work / (nonce + '.json')
-    reply = work / nonce
-    if operation == 'refresh':
-        token = work / 'gate-token'
-        if token.exists() and time.time() - token.stat().st_mtime < 2400:
-            return True
-    if operation in ('install', 'repair'):
-        task = dict(attempt=os.environ['OCE_ATTEMPT'], sha=os.environ['OCE_CANDIDATE_SHA'])
-        if operation == 'install':
-            base = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-            if task['sha'] != base:
-                task['pack'] = candidate_pack('.',base,task['sha'])
-            task['inputs'] = {name:(work/'input'/name).read_text() for name in INPUT}
-            task['pins'] = {key:os.environ.get(key,'') for key in PINS}
-        else:
-            task['failure'] = (work/'fix'/('round-'+task['attempt'])/'input/log.txt').read_text()
-            task['host'] = os.environ['OCE_INFERENCE_PROXY_HOST']
-            task['token'] = (work/'relay.token').read_text()
-        payload.write_text(json.dumps(task))
     request.write_text(nonce)
     try:
-        for _ in range({'install':1650, 'repair':225}.get(operation,90)):
+        for _ in range(90):
             if (work / ('ok-' + nonce)).exists():
-                if operation == 'refresh':
-                    (reply/'gate-token').replace(token)
-                    os.utime(token)
-                elif operation == 'install':
-                    (reply/'install-phase').replace(work/'install-phase')
-                    if (reply/'agent-result.json').exists():
-                        (reply/'agent-result.json').replace(work/'agent-result.json')
-                    return (reply/'exit').read_text() == '0'
-                elif operation == 'repair':
-                    (reply/'native-phase').replace(work/'native-phase')
-                    if not (reply/'decision').is_file():
-                        return False
-                    (reply/'decision').replace(work/'decision')
+                (work/nonce/'gate-token').replace(token)
+                os.utime(token)
                 return True
             if (work / ('deny-' + nonce)).exists():
                 return False
@@ -105,59 +73,6 @@ def request_task(work, operation):
         return False
     finally:
         request.unlink(missing_ok=True)
-        payload.unlink(missing_ok=True)
-
-
-def dispatch(work, op, reply, task):
-    # Runner transport for exactly two fixed OpenShell clients. No candidate
-    # shell code, verifier, prompt interpretation or patch application here.
-    attempt, sha = task['attempt'], task['sha']
-    if attempt not in ('1','2','3') or not re.fullmatch('[a-f0-9]{40}',sha):
-        raise ValueError
-    run = os.environ['GITHUB_RUN_ID']
-    env = dict(os.environ, OCE_ATTEMPT=attempt, OCE_CANDIDATE_SHA=sha)
-    for key in ('GH_TOKEN','KEYCLOAK_ADMIN_CLIENT_SECRET','OCE_AGENT_APP_KEY'):
-        env.pop(key,None)
-    if op == 'install':
-        if 'pack' in task:
-            subprocess.run(['git','index-pack','--stdin','--strict'], check=True,
-                           input=base64.b64decode(task['pack'],validate=True), stdout=subprocess.DEVNULL)
-        inputs = reply.parent / ('installer-'+attempt)
-        inputs.mkdir()
-        for name in INPUT:
-            (inputs/name).write_text(task['inputs'][name])
-        env.update({key: task['pins'][key] for key in PINS})
-        gwdir = Path(env['OCE_TEST_GW_DIR'])
-        gw = (gwdir/'name').read_text().strip()
-        env.update(OCE_INSTALL_INPUT=str(inputs), OCE_INSTALL_OUTPUT=str(reply/'agent-result.json'),
-                   OCE_PREFIX=env['OCE_TEST_PREFIX'],OCE_EXEC_GATEWAY=gw,OCE_EXEC_NAME=f'oce-a-{run}-{attempt}')
-        renew = subprocess.Popen([sys.executable,'-I','scripts/hosted/gateway_login.py',
-                                  '--gateway',gw,'--gateway-file',str(gwdir/'gateway.json'),'--loop','100'],env=env)
-        try:
-            rc = subprocess.call(['timeout','-k','10','3150','bash','scripts/sandbox-execute.sh'],env=env)
-        finally:
-            renew.terminate()
-            renew.wait(timeout=45)
-        (reply/'exit').write_text(str(rc))
-        (reply/'install-phase').write_text((work/'install-phase').read_text())
-    elif op == 'repair':
-        directory = reply.parent / ('repair-'+attempt)
-        repo = directory/'input/repo'
-        repo.mkdir(parents=True)
-        (repo/'install-oce.sh').write_bytes(subprocess.check_output(['git','show',sha+':install-oce.sh']))
-        (directory/'input/log.txt').write_text(task['failure'])
-        (directory/'relay.token').write_text(task['token'])
-        env.update(WORK_DIR=str(directory),OCE_INFERENCE_PROXY_HOST=task['host'],
-                   OCE_DECISION_FILE=str(reply/'decision'))
-        try:
-            rc = subprocess.call(['timeout','-k','10','400','bash','scripts/native-agent.sh','fix',str(directory)],env=env)
-            if rc:
-                (reply/'decision').unlink(missing_ok=True)
-            (reply/'native-phase').write_text((directory/'native-phase').read_text())
-        finally:
-            (directory/'relay.token').unlink(missing_ok=True)
-    else:
-        raise ValueError
 
 
 def snapshot(work, final):
@@ -240,11 +155,9 @@ if __name__ == '__main__':
     if mode == 'stage':
         root = Path(sys.argv[2])
         (root/'environment').write_text(''.join(f'{k}={os.environ.get(k,"")}\0' for k in ENV))
-        print(json.dumps(policy()))
-    elif mode == 'dispatch':
-        dispatch(work,sys.argv[2],Path(sys.argv[3]),json.load(sys.stdin))
-    elif mode in ('refresh','provision','revoke','install','repair'):
-        sys.exit(0 if request_task(work, mode) else 1)
+        print(json.dumps(policy(json.loads((root/'sa.json').read_text())['credential']['token_endpoint'])))
+    elif mode == 'refresh':
+        sys.exit(0 if refresh(work) else 1)
     elif mode == 'snapshot':
         print(json.dumps(snapshot(work,sys.argv[2]=='final')))
     elif mode == 'receive':

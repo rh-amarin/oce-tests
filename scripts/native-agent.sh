@@ -5,7 +5,7 @@ umask 077
 [ "$#" = 2 ] && [ "$1" = fix ] && [ -s "$2/input/log.txt" ] && [ -s "$2/input/repo/install-oce.sh" ] || exit 2
 root=$(cd "$(dirname "$0")/.." && pwd)
 if [ "${OCE_TRUSTED_JOB:-}" = yes ]; then
-  python3 -I "$root/scripts/trusted_control.py" repair
+  python3 -I "$root/scripts/gateway_job.py" repair
   python3 -I "$root/scripts/native_agent.py" patch "$2" < "$WORK_DIR/decision"
   exit
 fi
@@ -43,6 +43,7 @@ network_policies:
       - {path: "**/python3*"}
 EOF
 login() {
+  [ "${OCE_CLI_JOB:-}" != yes ] || return 0
   python3 -I "$root/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" >/dev/null
 }
 sandbox() { openshell -g "$gw" --workspace default sandbox "$@"; }
