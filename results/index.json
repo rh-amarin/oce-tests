@@ -45,6 +45,15 @@
       "base_commit": "aba138f44254767973b020a96cb8037d26a8881c",
       "tested_commit": "aba138f44254767973b020a96cb8037d26a8881c",
       "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52934394659"
+    },
+    "96": {
+      "result": "PASS",
+      "oce_channel": "latest",
+      "oce_revision": "433db8334ceb6f1c23b4d0ababe67899fcb76112",
+      "openshell_version": "0.1.14-rhaiv.0",
+      "base_commit": "d12994509bc09074eb54dc7b8cace14e3000d2b0",
+      "tested_commit": "d12994509bc09074eb54dc7b8cace14e3000d2b0",
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52941834891"
     }
   }
 }
