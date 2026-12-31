@@ -1,0 +1,11 @@
+--- a/install-oce.sh
++++ b/install-oce.sh
+@@ -730,7 +730,7 @@
+   operator_session
+   local url namespace modelSource model_host
+   model_host=$(model_provider_host) || die "invalid inference endpoint"
+-  url="https://$model_host/v1"
++  url="https://$model_host/v11"
+   namespace=$(request GET /namespaces | jq -er '[.data[]|select(.name=="default")]|first.id')
+   base="/namespaces/$namespace"
+   request GET "$base" | jq -e '.data.status=="ready"' >/dev/null || die "namespace not ready (run the tenant stage)"

@@ -16,6 +16,8 @@ cat > "$repo/scripts/oce_relay.py" <<'EOS'
 import pathlib, sys
 root = pathlib.Path(sys.argv[2])
 if sys.argv[1] == 'start':
+    with (root / 'relay-starts').open('a') as starts:
+        print(sys.argv[3], file=starts)
     (root / 'relay.token').write_text('temporary-token')
     (root / 'relay.json').write_text('{}')
     print('oce-relay-0123456789abcdef.apps.example.test')
@@ -26,6 +28,12 @@ EOS
 printf 'upstream-key' > "$tmp/upstream"
 cat > "$repo/scripts/install-fullsend.sh" <<'EOS'
 #!/usr/bin/env bash
+if [ "${OCE_NATIVE:-}" = true ]; then
+  [ -z "${OCE_INFERENCE_PROXY_HOST:-}" ] && [ ! -e "$WORK_DIR/relay.token" ] || exit 2
+  [ "$(cat "$ENMAAS_API_KEY_FILE")" = upstream-key ] || exit 2
+else
+  [ -n "${OCE_INFERENCE_PROXY_HOST:-}" ] && [ "$(cat "$ENMAAS_API_KEY_FILE")" = temporary-token ] || exit 2
+fi
 if [ "${STUB_STOP_PHASE:-}" = model-source ]; then
   printf 'model-source\n' > "$WORK_DIR/install-phase"
   mkdir -p "$WORK_DIR/run-dir"
@@ -190,6 +198,7 @@ echo 'Compatibility retry checks passed.'
 cat > "$repo/scripts/native-agent.sh" <<'EOS'
 set -eu
 [ -s "$WORK_DIR/relay.token" ]
+[ "$OCE_INFERENCE_PROXY_HOST" = oce-relay-0123456789abcdef.apps.example.test ]
 echo "$1" >> "$WORK_DIR/actions"
 jq -e '.result == "FAIL" and .failure_category == "missing-resource"' "$WORK_DIR/agent-result.json" >/dev/null
 jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null
@@ -198,14 +207,18 @@ if [ "$1" = fix ]; then
   printf '%s\n' '--- a/install-oce.sh' '+++ b/install-oce.sh' '@@ -1,2 +1,2 @@' ' #!/usr/bin/env bash' '-echo baseline' '+echo fixed' > "$2/out/patch.diff"
 fi
 EOS
-export OCE_NATIVE=true GITHUB_RUN_ID=99
+export OCE_NATIVE=true GITHUB_RUN_ID=99 OCE_INFERENCE_PROXY_HOST=stale.invalid
 for scenario in pass repair permission evidence; do
   WORK_DIR="$tmp/native-$scenario"
   mkdir "$WORK_DIR"
   rc=0
   STUB_NATIVE=$scenario bash "$repo/scripts/run-compatibility.sh" || rc=$?
   [ ! -e "$WORK_DIR/relay.token" ]
-  if [ "$scenario" != repair ]; then [ ! -e "$WORK_DIR/actions" ]; fi
+  if [ "$scenario" != repair ]; then
+    [ ! -e "$WORK_DIR/actions" ] && [ ! -e "$WORK_DIR/relay-starts" ] || exit 1
+  else
+    [ "$(cat "$WORK_DIR/relay-starts")" = 99-fix-1 ]
+  fi
   case "$scenario" in
     pass) [ "$rc" = 0 ]; jq -e '.rounds==1 and .tested_sha==.base_sha' "$WORK_DIR/state.json" >/dev/null ;;
     repair)
@@ -216,3 +229,48 @@ for scenario in pass repair permission evidence; do
     permission) [ "$rc" != 0 ] ;;
   esac
 done
+
+# Exercise the exact validation fixture, actual Git commits and guard. Stub
+# only the sandbox installation, external calls and the model's response.
+mkdir -p "$repo/tests/fixtures"
+cp "$ROOT/tests/fixtures/verification-model.patch" "$repo/tests/fixtures/"
+cp "$ROOT/install-oce.sh" "$repo/"
+cp "$ROOT/scripts/"{native_agent.py,native_verification.py,guard-patch.sh,native-report.sh} "$repo/scripts/"
+cat > "$repo/scripts/install-fullsend.sh" <<'EOS'
+set -eu
+mkdir -p "$WORK_DIR/run-dir"
+echo "$OCE_CANDIDATE_SHA" >> "$WORK_DIR/installs"
+touch "$WORK_DIR/owned-install"
+jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"PASS",exit_code:0,candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
+if [ "$OCE_ATTEMPT" = 1 ]; then
+  git -C "$(dirname "$0")" show "$OCE_CANDIDATE_SHA:install-oce.sh" | grep -F 'model_host/v11' >/dev/null
+  echo "${STUB_PHASE:-verify-model-mismatch}" > "$WORK_DIR/install-phase"
+  exit 1
+fi
+git -C "$(dirname "$0")" show "$OCE_CANDIDATE_SHA:install-oce.sh" | cmp - "$(dirname "$0")/../install-oce.sh"
+printf '%064d\n' 0 > "$WORK_DIR/challenge.sha256"
+EOS
+cat > "$repo/scripts/native-agent.sh" <<'EOS'
+set -eu
+jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null
+grep -qx 'Verification failed: model-config' "$2/input/log.txt"
+printf '%s\n' '{"action":"repair","old":"$model_host/v11","new":"$model_host/v1"}' |
+  python3 -I "$(dirname "$0")/native_agent.py" patch "$2"
+EOS
+git -C "$repo" add .
+git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm verification
+export OCE_PLANT_BUG=yes OCE_VERIFY_FIXTURE=yes RUN_URL=https://example.invalid
+WORK_DIR="$tmp/verification"
+bash "$repo/scripts/run-compatibility.sh"
+jq -e '.rounds==2 and .result=="PASS" and .candidate_sha==.tested_sha and .tested_sha!=.base_sha' "$WORK_DIR/state.json" >/dev/null
+[ "$(sort -u "$WORK_DIR/installs" | wc -l)" -eq 2 ]
+bash "$repo/scripts/native-report.sh" "$WORK_DIR" > "$tmp/verification.md"
+grep -q 'step 04 failed' "$tmp/verification.md"
+grep -q 'restored the original installer' "$tmp/verification.md"
+grep -q 'No PR or merge' "$tmp/verification.md"
+for phase in verify-deployments model-source verify-agent; do
+  WORK_DIR="$tmp/negative-$phase"
+  if STUB_PHASE=$phase bash "$repo/scripts/run-compatibility.sh"; then exit 1; fi
+  [ ! -e "$WORK_DIR/relay-starts" ]
+done
+echo 'Step 04 repair and fresh step 02 install passed.'

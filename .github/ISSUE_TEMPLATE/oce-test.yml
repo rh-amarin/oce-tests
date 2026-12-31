@@ -33,8 +33,8 @@ body:
     id: planted
     attributes:
       label: Planted test bug
-      description: "yes = break the script on purpose (tests/fixtures/planted-bug.patch) to test the fixer. No learning pull request is opened."
-      options: ["no", "yes"]
+      description: "Native validation only. Choose yes for a render failure or verification for a deployed model configuration failure. Neither opens a PR."
+      options: ["no", "yes", "verification"]
   - type: dropdown
     id: keep
     attributes:

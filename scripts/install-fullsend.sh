@@ -145,8 +145,25 @@ rm -f "$INSTALLER_TOKEN_FILE"
 export ENMAAS_API_KEY_FILE=$RUNNER_ENMAAS_KEY_FILE SA_FILE=$RUNNER_SA_FILE OCE_SANDBOX_MODE=no
 phase post-sandbox
 bash "$ROOT/install-oce.sh" post-sandbox
+if [ "${OCE_NATIVE:-}" = true ]; then
+  # Verify the running API and worker pins before creating the credential.
+  phase verify-deployments
+  [ -z "${OCE_INFERENCE_PROXY_HOST:-}" ] || exit 1
+  python3 -I "$ROOT/scripts/oce_verify_deployments.py"
+  # Read the live installation only on the runner. A failed read or parse
+  # must never be treated as evidence of a configuration defect.
+  phase verify-model
+  model_status=$(kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" get secret occ-installation-startup \
+    -o json | jq -er '.data["installation.yaml"] | @base64d' | python3 -I "$ROOT/scripts/native_verification.py" model)
+  if [ "$model_status" = model-config ]; then phase verify-model-mismatch; exit 1; fi
+  [ "$model_status" = ok ] || exit 1
+fi
 phase model-source
 bash "$ROOT/install-oce.sh" model-source
+if [ "${OCE_NATIVE:-}" = true ]; then
+  touch "$WORK_DIR/direct-model-ready"
+  unset ENMAAS_API_KEY_FILE
+fi
 phase agent
 bash "$ROOT/install-oce.sh" agent
 # The agent result is not sufficient by itself: check the real deployment state.
@@ -156,6 +173,7 @@ kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" rollout status deploy
 python3 -I "$ROOT/scripts/oce_verify_deployments.py"
 # A second fresh turn runs only through the trusted runner's pinned helpers.
 phase verify-agent
+rm -f "$RUN_DIR/agent-result.json"
 challenge="OCE_READY_$(openssl rand -hex 24)"
 OCE_VERIFY_TOKEN="$challenge" bash "$ROOT/install-oce.sh" chat >/dev/null
 if [ "${OCE_NATIVE:-}" = true ]; then

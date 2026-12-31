@@ -17,7 +17,7 @@ FIELDS = {
     'envoy version': ('ENVOY_VERSION', r'latest|v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}', ''),
     'sso users': ('OCE_SSO_USERS', None, ''),
     # Test of the fixer itself: apply tests/fixtures/planted-bug.patch first.
-    'planted test bug': ('OCE_PLANT_BUG', r'yes|no', 'no'),
+    'planted test bug': ('OCE_PLANT_BUG', r'yes|no|verification', 'no'),
     # yes = do not delete the install after the test (label agent/keep-install).
     'keep the install': ('OCE_KEEP', r'yes|no', 'no'),
 }
@@ -61,6 +61,10 @@ def parse(body):
         settings[var] = value or default
     if settings.get('OCE_COMMIT') and settings.get('OCE_CHANNEL') not in ('', 'latest'):
         errors.append('give either an OCE commit or a channel, not both')
+    if settings.get('OCE_PLANT_BUG') == 'verification':
+        # Reuse every publication and merge veto for validation runs.
+        settings['OCE_PLANT_BUG'] = 'yes'
+        settings['OCE_VERIFY_FIXTURE'] = 'yes'
     return settings, errors
 
 
