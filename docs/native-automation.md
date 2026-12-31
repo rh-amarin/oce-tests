@@ -1,6 +1,6 @@
 # How the native OCE compatibility test runs
 
-GitHub Actions starts a trusted OpenShell sandbox (D). Its scripts launch the installer (B) directly. On a clean run,
+GitHub Actions starts a trusted OpenShell sandbox (D). Its scripts launch installer B through a short-lived CLI Job. On a clean run,
 **OCE uses its own EnMaaS credential source for model calls**. A separate
 repair agent runs only after an eligible installation or verification failure and safe cleanup.
 
@@ -32,9 +32,10 @@ separate OpenShell sandboxes. **A clean run goes from D to B and back to D for t
 
 | Execution environment | Identity and permissions | Actions |
 | --- | --- | --- |
-| GitHub-hosted Ubuntu VM | Per-job `GITHUB_TOKEN` reads repository data and writes issue status. Protected environment credentials give trusted scripts OpenShift and Keycloak access. | Check authorization, launch D, carry OpenShell launch requests for A and B, recover cleanup records, verify final deletion and publish results. |
+| GitHub-hosted Ubuntu VM | Per-job `GITHUB_TOKEN` reads repository data and writes issue status. Protected environment credentials give trusted scripts OpenShift and Keycloak access. | Check authorization, bootstrap D, recover cleanup records, verify final deletion and publish results. |
 | HyperShell control plane | CI Trust exchanges GitHub OIDC for short-lived `oce-fixer` tokens. A separate OCE platform account gets admin access on the test gateway only. | Provision two isolated gateways and let OCE create sandbox C. The shared gateway stays in place. |
 | OpenShell D · trusted scripts | Protected checkout, OpenShift, Keycloak, OCE gateway account and EnMaaS credentials. Read-only GitHub App token. No model provider. | Run the compatibility loop, prepare each installation, request A and B, validate edits, commit candidates and independently test C. |
+| OpenShift · temporary CLI Job | A short-lived test gateway token and either a scoped installer token or a temporary repair relay token. No mounted Kubernetes service account. | Invoke the OpenShell CLI for one launch, return its result and exit. |
 | OpenShell B · installer | A scoped Kubernetes service account behind an OpenShell provider. No Secret reads or pod exec. | Check the installer hash and run `install-oce.sh` against the test namespaces. |
 | OpenShell A · repair | A temporary relay token, no automatic providers, and network access only to the repair relay's Responses endpoint. | Send the public candidate installer, failed stage and category to EnMaaS. Propose a single-line edit or stop. |
 | OpenShell C · OCE test agent | OCE's model connection, backed by a static EnMaaS credential source. | Answer two real prompts. The trusted sandbox D decides whether they pass. |
@@ -58,16 +59,24 @@ checks cluster access, and runs
 [run-compatibility.sh](../scripts/run-compatibility.sh). D runs ordinary scripts.
 It never sources the proposed installer. B is the only sandbox that executes
 a candidate. D runs the original verification code from the protected checkout.
-D passes the OCE account to the installed platform. The runner authenticates
-its OpenShell CLI with CI Trust. In live testing D could reach the cluster but
-its direct sandbox API call to the other gateway failed. The runner therefore
-polls D for fixed launch requests and uses the existing OpenShell clients for
-A and B. It uploads their responses back to D. The runner accepts no arbitrary
-command from D. D chooses each candidate, evaluates the proposal and judges
-the agent reply.
-The CI owner imports the fixed provider profile and mints a two-hour token for
-the restricted installer account. D requests
-revocation when the attempt finishes. A failed operation blocks publication.
+
+### How does D start A and B?
+
+The direct sandbox API call from D to the test gateway failed in
+[the network preflight](https://github.com/rh-amarin/oce-tests/actions/runs/52964256833).
+D can reach OpenShift, so its [launch script](../scripts/gateway_job.py) creates
+a temporary Job for each launch. Actions never handles installer or repair
+requests. The [Job](../scripts/gateway-client.sh) runs the OpenShell CLI with
+a short-lived gateway token that D renews while the Job is active. Its network
+policy permits DNS and the test gateway. The Job has no GitHub token, upstream
+model key, cluster login or platform account secret.
+
+For installation D prepares the restricted Kubernetes identity. The Job
+configures the gateway provider with that token, launches B and removes the
+provider. For repair D supplies the relay token and fixed diagnosis. The Job
+launches A without providers. D reads the bounded result from the container
+termination message and deletes the temporary namespace by UID. D checks
+the proposal against the original script before committing any change.
 
 ### Who calls GitHub?
 

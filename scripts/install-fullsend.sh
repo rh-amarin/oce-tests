@@ -84,10 +84,10 @@ done
 gw=$(cat "$OCE_TEST_GW_DIR/name")
 renew=
 if [ "${OCE_TRUSTED_JOB:-}" != yes ]; then
-phase gateway-login-auth
-python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" >/dev/null
-python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" --loop 120 >/dev/null &
-renew=$!
+  phase gateway-login-auth
+  python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" >/dev/null
+  python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" --loop 120 >/dev/null &
+  renew=$!
 fi
 watch_pid=''
 provider_created=no
@@ -105,9 +105,6 @@ cleanup_provider() {
     wait "$watch_pid" 2>/dev/null || true
   fi
   rm -f "$INSTALLER_TOKEN_FILE"
-  if [ "${remote_provider:-}" = yes ]; then
-    python3 -I "$ROOT/scripts/trusted_control.py" revoke || gateway_cleanup_failed=yes
-  fi
   if [ "$provider_created" = yes ]; then
     openshell -g "$gw" provider delete oce-test-kube >/dev/null 2>&1 || gateway_cleanup_failed=yes
   fi
@@ -121,11 +118,7 @@ cleanup_provider() {
   exit "$rc"
 }
 trap cleanup_provider EXIT
-if [ "${OCE_TRUSTED_JOB:-}" = yes ]; then
-  phase gateway-login-provider
-  python3 -I "$ROOT/scripts/trusted_control.py" provision
-  remote_provider=yes
-else
+if [ "${OCE_TRUSTED_JOB:-}" != yes ]; then
   phase gateway-login-profile
   openshell -g "$gw" provider profile import --file "$ROOT/.fullsend/profiles/oce-test-kube.yaml"
   profile_created=yes
@@ -149,7 +142,7 @@ setsid bash "$ROOT/scripts/sandbox-identity.sh" watch-envoy > "$WORK_DIR/envoy-w
 watch_pid=$!
 if [ "${OCE_TRUSTED_JOB:-}" = yes ]; then
   phase sandbox-exec
-  python3 -I "$ROOT/scripts/trusted_control.py" install
+  SA_FILE="$RUNNER_SA_FILE" python3 -I "$ROOT/scripts/gateway_job.py" install
 else
   bash "$ROOT/scripts/sandbox-execute.sh"
 fi

@@ -407,6 +407,7 @@ jobs:
           GATEWAY: ${{ steps.external_gateway.outcome }}
         run: |
           set -euo pipefail
+          if [ -e "$WORK_DIR/cli-owner.json" ]; then python3 -I scripts/gateway_job.py cleanup; fi
           if [ -e "$WORK_DIR/relay.json" ]; then python3 -I scripts/oce_relay.py stop "$WORK_DIR"; fi
           if [ "$CLEANUP/$GATEWAY/$TRUSTED_CLEANUP" = success/success/success ] && [ -e "$OCE_GW_DIR/deleted" ] && [ -e "$OCE_TEST_GW_DIR/deleted" ] &&
              [ ! -e "$WORK_DIR/relay.token" ] && jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null; then

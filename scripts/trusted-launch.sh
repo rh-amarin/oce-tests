@@ -29,6 +29,8 @@ cp "$ENMAAS_API_KEY_FILE" "$p/enmaas"
 cp "$SECRETS_DIR/oce-test-token" "$p/"
 sed 's|^    tokenFile: .*|    tokenFile: /sandbox/trusted/oce-test-token|' "$KUBECONFIG" > "$p/kubeconfig"
 host=$(jq -er '.credential.gateway_endpoint | sub("^https://"; "") | split(":")[0]' "$SA_FILE")
+getent ahostsv4 "$host" | awk '{print $1}' | sort -u > "$p/cli-ips"
+[ -s "$p/cli-ips" ]
 getent ahostsv4 "x--y.$host" | awk 'NR==1 {print $1}' > "$p/gateway-ip"
 [ -s "$p/gateway-ip" ]
 # Public DNS for the repair pod egress policy. A proxy-only sandbox may
@@ -61,35 +63,11 @@ snapshot() {
     > "$dir/response" 2>"$dir/snapshot.log" &&
     python3 -I scripts/trusted_control.py receive "$1" < "$dir/response" 2>>"$dir/snapshot.log"
 }
-# Only the CI owner provisions the installer credential. The remote job
-# selects neither the account nor the gateway, token lifetime or profile.
-provider() {
-  local test_gw
-  test_gw=$(cat "$OCE_TEST_GW_DIR/name") || return 1
-  python3 -I scripts/hosted/gateway_login.py --gateway "$test_gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" || return 1
-  if [ "$1" = revoke ]; then
-    openshell -g "$test_gw" provider delete oce-test-kube &&
-      openshell -g "$test_gw" provider profile delete oce-test-kube
-  else
-    openshell -g "$test_gw" provider profile import --file .fullsend/profiles/oce-test-kube.yaml || return 1
-    local KUBE_TOKEN
-    KUBE_TOKEN=$(kubectl -n "$OCE_TEST_PREFIX-system" create token "$OCE_TEST_PREFIX-installer" --duration=2h) || return 1
-    export KUBE_TOKEN
-    openshell -g "$test_gw" provider create --name oce-test-kube --type oce-test-kube --credential KUBE_TOKEN
-  fi
-}
-transfer() (
-  set -e
+supply_read_token() (
   reply="$dir/$nonce"
   mkdir "$reply" || exit 1
-  if [ "$op" = refresh ]; then
-    OCE_AGENT_APP_KEY="$OCE_AGENT_APP_KEY" OCE_AGENT_APP_ID="$OCE_AGENT_APP_ID" OCE_APP_GATE_READ=yes \
-      bash scripts/app-token.sh "$reply/gate-token" || exit 1
-  else
-    (ulimit -f 2048; remote 45 cat "/sandbox/trusted/work/$nonce.json") > "$dir/task" || exit 1
-    python3 -I scripts/trusted_control.py dispatch "$op" "$reply" < "$dir/task" || exit 1
-    rm -f "$dir/task"
-  fi
+  OCE_AGENT_APP_KEY="$OCE_AGENT_APP_KEY" OCE_AGENT_APP_ID="$OCE_AGENT_APP_ID" OCE_APP_GATE_READ=yes \
+    bash scripts/app-token.sh "$reply/gate-token" || exit 1
   box upload --no-git-ignore "$name" "$reply" /sandbox/trusted/work || exit 1
   rm -rf "$reply"
 )
@@ -107,15 +85,9 @@ while (( SECONDS - started < 10950 )); do
   [ ! -s "$WORK_DIR/trusted-exit" ] || break
   if [ ! -s "$WORK_DIR/trusted-phase" ] && (( SECONDS - started > 240 )); then phase startup; exit 1; fi
   nonce=$(cat "$WORK_DIR/request" 2>/dev/null || true)
-  if [[ "$nonce" =~ ^(install|repair|refresh|provision|revoke)-[0-9a-f]{32}$ && "$nonce" != "$answered" ]]; then
+  if [[ "$nonce" =~ ^refresh-[0-9a-f]{32}$ && "$nonce" != "$answered" ]]; then
     answer=deny
-    op=${nonce%%-*}
-    case "$op" in
-      provision|revoke)
-        if provider "$op" > "$dir/provider.log" 2>&1; then answer=ok; fi ;;
-      install|repair|refresh)
-        if transfer > "$dir/transport.log" 2>&1; then answer=ok; fi ;;
-    esac
+    if supply_read_token > "$dir/token.log" 2>&1; then answer=ok; fi
     answered=$nonce
     for _ in 1 2 3; do
       if remote 30 touch "/sandbox/trusted/work/$answer-$nonce" > "$dir/answer.log" 2>&1; then break; fi

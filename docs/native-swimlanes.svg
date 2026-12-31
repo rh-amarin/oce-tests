@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1704" height="3411" viewBox="0 0 1704 3411" font-family="Arial, Helvetica, sans-serif" role="img" aria-labelledby="title desc"><title id="title">Native OCE compatibility workflow</title><desc id="desc">Actions launches trusted D on a separate gateway. D starts installer B and verifies C. Eligible failures in steps 02 and 04 launch repair sandbox A and return to 02. Successful installations verify OCE agent C using a direct EnMaaS connection.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1872" height="3391" viewBox="0 0 1872 3391" font-family="Arial, Helvetica, sans-serif" role="img" aria-labelledby="title desc"><title id="title">Native OCE compatibility workflow</title><desc id="desc">Actions launches trusted D on a separate gateway. D starts installer B and verifies C. Eligible failures in steps 02 and 04 launch repair sandbox A and return to 02. Successful installations verify OCE agent C using a direct EnMaaS connection.</desc>
 <metadata><![CDATA[Lucide icons
 ISC License
 
@@ -44,17 +44,18 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ]]></metadata>
-<rect width="1704" height="3411" fill="white"/>
-<rect x="13" y="145" width="166" height="3210" fill="#ffffff"/><path d="M96 145 V3355" stroke="#c1cdd8" stroke-width="1.5"/>
-<rect x="181" y="145" width="166" height="3210" fill="#f6f9fc"/><path d="M264 145 V3355" stroke="#c1cdd8" stroke-width="1.5"/>
-<rect x="349" y="145" width="166" height="3210" fill="#ffffff"/><path d="M432 145 V3355" stroke="#c1cdd8" stroke-width="1.5"/>
-<rect x="517" y="145" width="166" height="3210" fill="#f6f9fc"/><path d="M600 145 V3355" stroke="#c1cdd8" stroke-width="1.5"/>
-<rect x="685" y="145" width="166" height="3210" fill="#ffffff"/><path d="M768 145 V3355" stroke="#c1cdd8" stroke-width="1.5"/>
-<rect x="853" y="145" width="166" height="3210" fill="#f6f9fc"/><path d="M936 145 V3355" stroke="#c1cdd8" stroke-width="1.5"/>
-<rect x="1021" y="145" width="166" height="3210" fill="#ffffff"/><path d="M1104 145 V3355" stroke="#c1cdd8" stroke-width="1.5"/>
-<rect x="1189" y="145" width="166" height="3210" fill="#f6f9fc"/><path d="M1272 145 V3355" stroke="#c1cdd8" stroke-width="1.5"/>
-<rect x="1357" y="145" width="166" height="3210" fill="#ffffff"/><path d="M1440 145 V3355" stroke="#c1cdd8" stroke-width="1.5"/>
-<rect x="1525" y="145" width="166" height="3210" fill="#f6f9fc"/><path d="M1608 145 V3355" stroke="#c1cdd8" stroke-width="1.5"/>
+<rect width="1872" height="3391" fill="white"/>
+<rect x="13" y="145" width="166" height="3190" fill="#ffffff"/><path d="M96 145 V3335" stroke="#c1cdd8" stroke-width="1.5"/>
+<rect x="181" y="145" width="166" height="3190" fill="#f6f9fc"/><path d="M264 145 V3335" stroke="#c1cdd8" stroke-width="1.5"/>
+<rect x="349" y="145" width="166" height="3190" fill="#ffffff"/><path d="M432 145 V3335" stroke="#c1cdd8" stroke-width="1.5"/>
+<rect x="517" y="145" width="166" height="3190" fill="#f6f9fc"/><path d="M600 145 V3335" stroke="#c1cdd8" stroke-width="1.5"/>
+<rect x="685" y="145" width="166" height="3190" fill="#ffffff"/><path d="M768 145 V3335" stroke="#c1cdd8" stroke-width="1.5"/>
+<rect x="853" y="145" width="166" height="3190" fill="#f6f9fc"/><path d="M936 145 V3335" stroke="#c1cdd8" stroke-width="1.5"/>
+<rect x="1021" y="145" width="166" height="3190" fill="#ffffff"/><path d="M1104 145 V3335" stroke="#c1cdd8" stroke-width="1.5"/>
+<rect x="1189" y="145" width="166" height="3190" fill="#f6f9fc"/><path d="M1272 145 V3335" stroke="#c1cdd8" stroke-width="1.5"/>
+<rect x="1357" y="145" width="166" height="3190" fill="#ffffff"/><path d="M1440 145 V3335" stroke="#c1cdd8" stroke-width="1.5"/>
+<rect x="1525" y="145" width="166" height="3190" fill="#f6f9fc"/><path d="M1608 145 V3335" stroke="#c1cdd8" stroke-width="1.5"/>
+<rect x="1693" y="145" width="166" height="3190" fill="#ffffff"/><path d="M1776 145 V3335" stroke="#c1cdd8" stroke-width="1.5"/>
 <text x="20" y="45" text-anchor="start" fill="#172f45" font-size="32" font-weight="700">OCE compatibility  /  Trusted OpenShell orchestration</text>
 <text x="20" y="79" text-anchor="start" fill="#465e73" font-size="20" font-weight="400">Clean run   01 → 02 → 04 → 05        |        Verification repair   04 → 03 → 02 → 04        |        Three installation attempts total</text>
 <g transform="translate(20 105) scale(0.9166666666666666)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
@@ -86,7 +87,7 @@ SOFTWARE.
 <circle cx="9" cy="7" r="4"/>
 </g>
 <text x="567" y="122" text-anchor="start" fill="#027568" font-size="17" font-weight="600">Human approval</text>
-<text x="1679" y="122" text-anchor="end" fill="#465e73" font-size="17" font-weight="500">Solid arrows show requests   ·   Dashed arrows show replies</text>
+<text x="1847" y="122" text-anchor="end" fill="#465e73" font-size="17" font-weight="500">Solid arrows show requests   ·   Dashed arrows show replies</text>
 <rect x="13" y="145" width="334" height="33" rx="4" fill="#172f45"/>
 <text x="180" y="167" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">GitHub-hosted</text>
 <rect x="349" y="145" width="166" height="33" rx="4" fill="#172f45"/>
@@ -95,10 +96,10 @@ SOFTWARE.
 <text x="600" y="167" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">OpenShell · CI</text>
 <rect x="685" y="145" width="502" height="33" rx="4" fill="#135da8"/>
 <text x="936" y="167" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">OpenShell  /  test gateway</text>
-<rect x="1189" y="145" width="334" height="33" rx="4" fill="#027568"/>
-<text x="1356" y="167" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">IBM Cloud  /  OpenShift</text>
-<rect x="1525" y="145" width="166" height="33" rx="4" fill="#8336ac"/>
-<text x="1608" y="167" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">Inference</text>
+<rect x="1189" y="145" width="502" height="33" rx="4" fill="#027568"/>
+<text x="1440" y="167" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">IBM Cloud  /  OpenShift</text>
+<rect x="1693" y="145" width="166" height="33" rx="4" fill="#8336ac"/>
+<text x="1776" y="167" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">Inference</text>
 <rect x="13" y="180" width="166" height="83" rx="3" fill="#edf2f7"/>
 <g transform="translate(85 186) scale(0.9166666666666666)" stroke="#172f45" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <circle cx="18" cy="18" r="3"/>
@@ -175,8 +176,15 @@ SOFTWARE.
 </g>
 <text x="1440" y="227" text-anchor="middle" fill="#027568" font-size="19" font-weight="700">Relay</text>
 <text x="1440" y="249" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Repair only</text>
-<rect x="1525" y="180" width="166" height="83" rx="3" fill="#f3e7fb"/>
-<g transform="translate(1597 186) scale(0.9166666666666666)" stroke="#8336ac" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<rect x="1525" y="180" width="166" height="83" rx="3" fill="#dff4ef"/>
+<g transform="translate(1597 186) scale(0.9166666666666666)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M12 19h8"/>
+<path d="m4 17 6-6-6-6"/>
+</g>
+<text x="1608" y="227" text-anchor="middle" fill="#027568" font-size="19" font-weight="700">CLI Job</text>
+<text x="1608" y="249" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">OpenShift Job</text>
+<rect x="1693" y="180" width="166" height="83" rx="3" fill="#f3e7fb"/>
+<g transform="translate(1765 186) scale(0.9166666666666666)" stroke="#8336ac" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 18V5"/>
 <path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/>
 <path d="M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5"/>
@@ -186,11 +194,11 @@ SOFTWARE.
 <path d="M6 18a4 4 0 0 1-2-7.464"/>
 <path d="M6.003 5.125a4 4 0 0 0-2.526 5.77"/>
 </g>
-<text x="1608" y="227" text-anchor="middle" fill="#8336ac" font-size="19" font-weight="700">EnMaaS</text>
-<text x="1608" y="249" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Model service</text>
-<rect x="12" y="268" width="1680" height="42" rx="4" fill="#eaf0f6"/>
+<text x="1776" y="227" text-anchor="middle" fill="#8336ac" font-size="19" font-weight="700">EnMaaS</text>
+<text x="1776" y="249" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Model service</text>
+<rect x="12" y="268" width="1848" height="42" rx="4" fill="#eaf0f6"/>
 <text x="72" y="295" text-anchor="start" fill="#172f45" font-size="19" font-weight="700">01   Authorize and prepare</text>
-<text x="1674" y="295" text-anchor="end" fill="#465e73" font-size="16" font-weight="500">The protected job runs on a GitHub-hosted Ubuntu VM</text>
+<text x="1842" y="295" text-anchor="end" fill="#465e73" font-size="16" font-weight="500">The protected job runs on a GitHub-hosted Ubuntu VM</text>
 <rect x="49.30000000000001" y="316" width="261.4" height="26" rx="4" fill="#ffffff"/>
 <g transform="translate(54.69999999999999 320) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="m16 11 2 2 4-4"/>
@@ -251,9 +259,9 @@ SOFTWARE.
 </g>
 <text x="600" y="719" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Check base SHA</text>
 <text x="600" y="738" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Test access</text>
-<rect x="12" y="755" width="1680" height="42" rx="4" fill="#eaf0f6"/>
+<rect x="12" y="755" width="1848" height="42" rx="4" fill="#eaf0f6"/>
 <text x="72" y="782" text-anchor="start" fill="#135da8" font-size="19" font-weight="700">      02   Install directly</text>
-<text x="1674" y="782" text-anchor="end" fill="#465e73" font-size="16" font-weight="500">No decision sandbox or model call before installation</text>
+<text x="1842" y="782" text-anchor="end" fill="#465e73" font-size="16" font-weight="500">No decision sandbox or model call before installation</text>
 <rect x="247.95000000000002" y="803" width="368.09999999999997" height="26" rx="4" fill="#ffffff"/>
 <g transform="translate(255.54999999999995 807) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
@@ -286,134 +294,113 @@ SOFTWARE.
 </g>
 <text x="600" y="977" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Recheck existing</text>
 <text x="600" y="996" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">issue approval</text>
-<rect x="267.35" y="1013" width="329.29999999999995" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(274.15 1017) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<rect x="735.6500000000001" y="1013" width="736.6999999999999" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(750.8499999999999 1017) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="443" y="1032" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Request installer credentials</text>
-<path d="M600 1045 H272" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="1045" r="4.3" fill="#135da8"/><path d="M264 1045 l12 -6 v12 Z" fill="#135da8"/>
-<rect x="236.7" y="1057" width="222.6" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(241.3 1061) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1115" y="1032" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Start a temporary CLI Job with the candidate SHA and short-lived tokens</text>
+<path d="M600 1045 H1600" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="1045" r="4.3" fill="#135da8"/><path d="M1608 1045 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="952.1500000000001" y="1057" width="639.6999999999999" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(965.3499999999999 1061) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="359" y="1076" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Configure provider</text>
-<path d="M264 1089 H424" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="1089" r="4.3" fill="#135da8"/><path d="M432 1089 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="267.35" y="1101" width="329.29999999999995" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(274.15 1105) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1283" y="1076" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Configure provider and launch B with scoped Kubernetes access</text>
+<path d="M1608 1089 H944" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="1608" cy="1089" r="4.3" fill="#135da8"/><path d="M936 1089 l12 -6 v12 Z" fill="#135da8"/>
+<rect x="857" y="1101" width="158" height="72" rx="8" fill="#e4f0ff"/>
+<g transform="translate(926 1106) scale(0.8333333333333334)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="443" y="1120" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Poll D for the launch request</text>
-<path d="M264 1133 H592" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="1133" r="4.3" fill="#135da8"/><path d="M600 1133 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="218.85000000000002" y="1145" width="426.29999999999995" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(227.64999999999998 1149) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="936" y="1143" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Verify hash</text>
+<text x="936" y="1162" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Run install-oce.sh</text>
+<rect x="983" y="1179" width="242" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(988 1183) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="443" y="1164" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return candidate SHA and install inputs</text>
-<path d="M600 1177 H272" fill="none" stroke="#135da8" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="600" cy="1177" r="4.3" fill="#135da8"/><path d="M264 1177 l12 -6 v12 Z" fill="#135da8"/>
-<rect x="314.1" y="1189" width="571.8" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(325.9 1193) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1115" y="1198" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Deploy OCE workloads</text>
+<path d="M936 1211 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="936" cy="1211" r="4.3" fill="#135da8"/><path d="M1272 1211 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="1058.85" y="1223" width="426.29999999999995" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(1067.65 1227) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="611" y="1208" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">OpenShell CLI launches B with scoped Kubernetes access</text>
-<path d="M264 1221 H928" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="1221" r="4.3" fill="#135da8"/><path d="M936 1221 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="857" y="1233" width="158" height="72" rx="8" fill="#e4f0ff"/>
-<g transform="translate(926 1238) scale(0.8333333333333334)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1283" y="1242" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return status and sanitized diagnostics</text>
+<path d="M936 1255 H1600" fill="none" stroke="#135da8" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="936" cy="1255" r="4.3" fill="#135da8"/><path d="M1608 1255 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="895.7" y="1267" width="416.59999999999997" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(904.3 1271) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="936" y="1275" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Verify hash</text>
-<text x="936" y="1294" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Run install-oce.sh</text>
-<rect x="983" y="1311" width="242" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(988 1315) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1115" y="1286" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return result to D and remove provider</text>
+<path d="M1608 1299 H608" fill="none" stroke="#135da8" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="1608" cy="1299" r="4.3" fill="#135da8"/><path d="M600 1299 l12 -6 v12 Z" fill="#135da8"/>
+<rect x="521" y="1311" width="158" height="72" rx="8" fill="#e4f0ff"/>
+<g transform="translate(590 1316) scale(0.8333333333333334)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="1115" y="1330" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Deploy OCE workloads</text>
-<path d="M936 1343 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="936" cy="1343" r="4.3" fill="#135da8"/><path d="M1272 1343 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="386.85" y="1355" width="426.29999999999995" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(395.65 1359) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="600" y="1353" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Delete CLI Job</text>
+<text x="600" y="1372" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Check removal</text>
+<rect x="12" y="1389" width="1848" height="42" rx="4" fill="#eaf0f6"/>
+<text x="72" y="1416" text-anchor="start" fill="#135da8" font-size="19" font-weight="700">      03   Repair only after eligible failure in 02 or 04</text>
+<text x="1842" y="1416" text-anchor="end" fill="#465e73" font-size="16" font-weight="500">Stop on infrastructure errors or uncertain cleanup</text>
+<rect x="688.9" y="1437" width="494.2" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(699.1 1441) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="611" y="1374" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return status and sanitized diagnostics</text>
-<path d="M936 1387 H272" fill="none" stroke="#135da8" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="936" cy="1387" r="4.3" fill="#135da8"/><path d="M264 1387 l12 -6 v12 Z" fill="#135da8"/>
-<rect x="315.85" y="1399" width="232.29999999999998" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(320.65 1403) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-<path d="M12 19h8"/>
-<path d="m4 17 6-6-6-6"/>
-</g>
-<text x="443" y="1418" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Deliver result to D</text>
-<path d="M264 1431 H592" fill="none" stroke="#135da8" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="264" cy="1431" r="4.3" fill="#135da8"/><path d="M600 1431 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="12" y="1443" width="1680" height="42" rx="4" fill="#eaf0f6"/>
-<text x="72" y="1470" text-anchor="start" fill="#135da8" font-size="19" font-weight="700">      03   Repair only after eligible failure in 02 or 04</text>
-<text x="1674" y="1470" text-anchor="end" fill="#465e73" font-size="16" font-weight="500">Stop on infrastructure errors or uncertain cleanup</text>
-<rect x="688.9" y="1491" width="494.2" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(699.1 1495) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-<path d="M12 19h8"/>
-<path d="m4 17 6-6-6-6"/>
-</g>
-<text x="947" y="1510" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Clean up the failed attempt and verify removal</text>
-<path d="M600 1523 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="1523" r="4.3" fill="#135da8"/><path d="M1272 1523 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="91.20000000000005" y="1535" width="513.5999999999999" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(101.79999999999998 1539) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="947" y="1456" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Clean up the failed attempt and verify removal</text>
+<path d="M600 1469 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="1469" r="4.3" fill="#135da8"/><path d="M1272 1469 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="91.20000000000005" y="1481" width="513.5999999999999" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(101.79999999999998 1485) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>
 <rect width="20" height="8" x="2" y="14" rx="2" ry="2"/>
 <line x1="6" x2="6.01" y1="6" y2="6"/>
 <line x1="6" x2="6.01" y1="18" y2="18"/>
 </g>
-<text x="359" y="1554" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Recheck the label and writer role via GitHub API</text>
-<path d="M600 1567 H104" fill="none" stroke="#027568" stroke-width="2.5" /><circle cx="600" cy="1567" r="4.3" fill="#027568"/><path d="M96 1567 l12 -6 v12 Z" fill="#027568"/>
-<rect x="840.8" y="1579" width="358.4" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(848.2 1583) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="359" y="1500" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Recheck the label and writer role via GitHub API</text>
+<path d="M600 1513 H104" fill="none" stroke="#027568" stroke-width="2.5" /><circle cx="600" cy="1513" r="4.3" fill="#027568"/><path d="M96 1513 l12 -6 v12 Z" fill="#027568"/>
+<rect x="840.8" y="1525" width="358.4" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(848.2 1529) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="1031" y="1598" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Start a short-lived repair relay</text>
-<path d="M600 1611 H1432" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="1611" r="4.3" fill="#135da8"/><path d="M1440 1611 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="267.35" y="1623" width="329.29999999999995" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(274.15 1627) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1031" y="1544" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Start a short-lived repair relay</text>
+<path d="M600 1557 H1432" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="1557" r="4.3" fill="#135da8"/><path d="M1440 1557 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="789" y="1569" width="630" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(802 1573) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="443" y="1642" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Poll D for the repair request</text>
-<path d="M264 1655 H592" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="1655" r="4.3" fill="#135da8"/><path d="M600 1655 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="214" y="1667" width="436" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(223 1671) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1115" y="1588" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Start a new CLI Job with the repair task and temporary token</text>
+<path d="M600 1601 H1600" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="1601" r="4.3" fill="#135da8"/><path d="M1608 1601 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="936.05" y="1613" width="503.9" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(946.45 1617) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="443" y="1686" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return repair inputs and temporary token</text>
-<path d="M600 1699 H272" fill="none" stroke="#135da8" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="600" cy="1699" r="4.3" fill="#135da8"/><path d="M264 1699 l12 -6 v12 Z" fill="#135da8"/>
-<rect x="215.55" y="1711" width="600.9" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(227.95 1715) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1199" y="1632" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Launch A with installer and sanitized diagnosis</text>
+<path d="M1608 1645 H776" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="1608" cy="1645" r="4.3" fill="#135da8"/><path d="M768 1645 l12 -6 v12 Z" fill="#135da8"/>
+<rect x="881.15" y="1657" width="445.7" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(890.35 1661) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="527" y="1730" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">OpenShell CLI launches A with the installer and diagnosis</text>
-<path d="M264 1743 H760" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="1743" r="4.3" fill="#135da8"/><path d="M768 1743 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="881.15" y="1755" width="445.7" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(890.35 1759) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-<path d="M12 19h8"/>
-<path d="m4 17 6-6-6-6"/>
-</g>
-<text x="1115" y="1774" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Send repair prompt with a temporary token</text>
-<path d="M768 1787 H1432" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="768" cy="1787" r="4.3" fill="#135da8"/><path d="M1440 1787 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="1427.25" y="1799" width="193.5" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(1431.25 1803) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1115" y="1676" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Send repair prompt with a temporary token</text>
+<path d="M768 1689 H1432" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="768" cy="1689" r="4.3" fill="#135da8"/><path d="M1440 1689 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="1511.25" y="1701" width="193.5" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(1515.25 1705) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>
 <rect width="20" height="8" x="2" y="14" rx="2" ry="2"/>
 <line x1="6" x2="6.01" y1="6" y2="6"/>
 <line x1="6" x2="6.01" y1="18" y2="18"/>
 </g>
-<text x="1535" y="1818" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Forward request</text>
-<path d="M1440 1831 H1600" fill="none" stroke="#027568" stroke-width="2.5" /><circle cx="1440" cy="1831" r="4.3" fill="#027568"/><path d="M1608 1831 l-12 -6 v12 Z" fill="#027568"/>
-<rect x="1529" y="1843" width="158" height="91" rx="8" fill="#f2e5fc"/>
-<g transform="translate(1598 1848) scale(0.8333333333333334)" stroke="#8336ac" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1619" y="1720" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Forward request</text>
+<path d="M1440 1733 H1768" fill="none" stroke="#027568" stroke-width="2.5" /><circle cx="1440" cy="1733" r="4.3" fill="#027568"/><path d="M1776 1733 l-12 -6 v12 Z" fill="#027568"/>
+<rect x="1697" y="1745" width="158" height="91" rx="8" fill="#f2e5fc"/>
+<g transform="translate(1766 1750) scale(0.8333333333333334)" stroke="#8336ac" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 18V5"/>
 <path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/>
 <path d="M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5"/>
@@ -423,116 +410,123 @@ SOFTWARE.
 <path d="M6 18a4 4 0 0 1-2-7.464"/>
 <path d="M6.003 5.125a4 4 0 0 0-2.526 5.77"/>
 </g>
-<text x="1608" y="1885" text-anchor="middle" fill="#8336ac" font-size="16" font-weight="650">Diagnose failure</text>
-<text x="1608" y="1904" text-anchor="middle" fill="#8336ac" font-size="16" font-weight="650">Suggest edit</text>
-<text x="1608" y="1923" text-anchor="middle" fill="#8336ac" font-size="16" font-weight="650">or stop</text>
-<rect x="1432.1" y="1940" width="183.79999999999998" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(1436.1 1944) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1776" y="1787" text-anchor="middle" fill="#8336ac" font-size="16" font-weight="650">Diagnose failure</text>
+<text x="1776" y="1806" text-anchor="middle" fill="#8336ac" font-size="16" font-weight="650">Suggest edit</text>
+<text x="1776" y="1825" text-anchor="middle" fill="#8336ac" font-size="16" font-weight="650">or stop</text>
+<rect x="1516.1" y="1842" width="183.79999999999998" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(1520.1 1846) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>
 <rect width="20" height="8" x="2" y="14" rx="2" ry="2"/>
 <line x1="6" x2="6.01" y1="6" y2="6"/>
 <line x1="6" x2="6.01" y1="18" y2="18"/>
 </g>
-<text x="1535" y="1959" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Model response</text>
-<path d="M1608 1972 H1448" fill="none" stroke="#027568" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="1608" cy="1972" r="4.3" fill="#027568"/><path d="M1440 1972 l12 -6 v12 Z" fill="#027568"/>
-<rect x="924.8" y="1984" width="358.4" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(932.2 1988) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1619" y="1861" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Model response</text>
+<path d="M1776 1874 H1448" fill="none" stroke="#027568" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="1776" cy="1874" r="4.3" fill="#027568"/><path d="M1440 1874 l12 -6 v12 Z" fill="#027568"/>
+<rect x="924.8" y="1886" width="358.4" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(932.2 1890) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>
 <rect width="20" height="8" x="2" y="14" rx="2" ry="2"/>
 <line x1="6" x2="6.01" y1="6" y2="6"/>
 <line x1="6" x2="6.01" y1="18" y2="18"/>
 </g>
-<text x="1115" y="2003" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return one proposed edit or stop</text>
-<path d="M1440 2016 H776" fill="none" stroke="#027568" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="1440" cy="2016" r="4.3" fill="#027568"/><path d="M768 2016 l12 -6 v12 Z" fill="#027568"/>
-<rect x="395" y="2028" width="242" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(400 2032) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1115" y="1905" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return one proposed edit or stop</text>
+<path d="M1440 1918 H776" fill="none" stroke="#027568" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="1440" cy="1918" r="4.3" fill="#027568"/><path d="M768 1918 l12 -6 v12 Z" fill="#027568"/>
+<rect x="1067" y="1930" width="242" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(1072 1934) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="527" y="2047" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return proposed edit</text>
-<path d="M768 2060 H272" fill="none" stroke="#135da8" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="768" cy="2060" r="4.3" fill="#135da8"/><path d="M264 2060 l12 -6 v12 Z" fill="#135da8"/>
-<rect x="306.15" y="2072" width="251.7" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(311.35 2076) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1199" y="1949" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return proposed edit</text>
+<path d="M768 1962 H1600" fill="none" stroke="#135da8" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="768" cy="1962" r="4.3" fill="#135da8"/><path d="M1608 1962 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="910.25" y="1974" width="387.5" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(918.25 1978) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="443" y="2091" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Deliver proposal to D</text>
-<path d="M264 2104 H592" fill="none" stroke="#135da8" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="264" cy="2104" r="4.3" fill="#135da8"/><path d="M600 2104 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="792.3" y="2116" width="455.4" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(801.7 2120) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1115" y="1993" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return proposal to D for validation</text>
+<path d="M1608 2006 H608" fill="none" stroke="#135da8" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="1608" cy="2006" r="4.3" fill="#135da8"/><path d="M600 2006 l12 -6 v12 Z" fill="#135da8"/>
+<rect x="521" y="2018" width="158" height="72" rx="8" fill="#e4f0ff"/>
+<g transform="translate(590 2023) scale(0.8333333333333334)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="1031" y="2135" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Remove the repair proxy and verify cleanup</text>
-<path d="M600 2148 H1432" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="2148" r="4.3" fill="#135da8"/><path d="M1440 2148 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="521" y="2160" width="158" height="91" rx="8" fill="#e4f0ff"/>
-<g transform="translate(590 2165) scale(0.8333333333333334)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="600" y="2060" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Delete CLI Job</text>
+<text x="600" y="2079" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Check removal</text>
+<rect x="792.3" y="2096" width="455.4" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(801.7 2100) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="600" y="2202" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Check patch</text>
-<text x="600" y="2221" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Commit locally</text>
-<text x="600" y="2240" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Retry step 02</text>
-<rect x="13" y="2257" width="334" height="33" rx="4" fill="#172f45"/>
-<text x="180" y="2279" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">GitHub-hosted</text>
-<rect x="349" y="2257" width="166" height="33" rx="4" fill="#172f45"/>
-<text x="432" y="2279" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">Control plane</text>
-<rect x="517" y="2257" width="166" height="33" rx="4" fill="#135da8"/>
-<text x="600" y="2279" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">OpenShell · CI</text>
-<rect x="685" y="2257" width="502" height="33" rx="4" fill="#135da8"/>
-<text x="936" y="2279" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">OpenShell  /  test gateway</text>
-<rect x="1189" y="2257" width="334" height="33" rx="4" fill="#027568"/>
-<text x="1356" y="2279" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">IBM Cloud  /  OpenShift</text>
-<rect x="1525" y="2257" width="166" height="33" rx="4" fill="#8336ac"/>
-<text x="1608" y="2279" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">Inference</text>
-<rect x="13" y="2292" width="166" height="83" rx="3" fill="#edf2f7"/>
-<g transform="translate(85 2298) scale(0.9166666666666666)" stroke="#172f45" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1031" y="2115" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Remove the repair proxy and verify cleanup</text>
+<path d="M600 2128 H1432" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="2128" r="4.3" fill="#135da8"/><path d="M1440 2128 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="521" y="2140" width="158" height="91" rx="8" fill="#e4f0ff"/>
+<g transform="translate(590 2145) scale(0.8333333333333334)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M12 19h8"/>
+<path d="m4 17 6-6-6-6"/>
+</g>
+<text x="600" y="2182" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Check patch</text>
+<text x="600" y="2201" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Commit locally</text>
+<text x="600" y="2220" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Retry step 02</text>
+<rect x="13" y="2237" width="334" height="33" rx="4" fill="#172f45"/>
+<text x="180" y="2259" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">GitHub-hosted</text>
+<rect x="349" y="2237" width="166" height="33" rx="4" fill="#172f45"/>
+<text x="432" y="2259" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">Control plane</text>
+<rect x="517" y="2237" width="166" height="33" rx="4" fill="#135da8"/>
+<text x="600" y="2259" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">OpenShell · CI</text>
+<rect x="685" y="2237" width="502" height="33" rx="4" fill="#135da8"/>
+<text x="936" y="2259" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">OpenShell  /  test gateway</text>
+<rect x="1189" y="2237" width="502" height="33" rx="4" fill="#027568"/>
+<text x="1440" y="2259" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">IBM Cloud  /  OpenShift</text>
+<rect x="1693" y="2237" width="166" height="33" rx="4" fill="#8336ac"/>
+<text x="1776" y="2259" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="600">Inference</text>
+<rect x="13" y="2272" width="166" height="83" rx="3" fill="#edf2f7"/>
+<g transform="translate(85 2278) scale(0.9166666666666666)" stroke="#172f45" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <circle cx="18" cy="18" r="3"/>
 <circle cx="6" cy="6" r="3"/>
 <path d="M13 6h3a2 2 0 0 1 2 2v7"/>
 <line x1="6" x2="6" y1="9" y2="21"/>
 </g>
-<text x="96" y="2339" text-anchor="middle" fill="#172f45" font-size="19" font-weight="700">GitHub</text>
-<text x="96" y="2361" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Issues &amp; PRs</text>
-<rect x="181" y="2292" width="166" height="83" rx="3" fill="#edf2f7"/>
-<g transform="translate(253 2298) scale(0.9166666666666666)" stroke="#172f45" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="96" y="2319" text-anchor="middle" fill="#172f45" font-size="19" font-weight="700">GitHub</text>
+<text x="96" y="2341" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Issues &amp; PRs</text>
+<rect x="181" y="2272" width="166" height="83" rx="3" fill="#edf2f7"/>
+<g transform="translate(253 2278) scale(0.9166666666666666)" stroke="#172f45" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <rect width="20" height="14" x="2" y="3" rx="2"/>
 <line x1="8" x2="16" y1="21" y2="21"/>
 <line x1="12" x2="12" y1="17" y2="21"/>
 </g>
-<text x="264" y="2339" text-anchor="middle" fill="#172f45" font-size="19" font-weight="700">Runner</text>
-<text x="264" y="2361" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Ubuntu VM</text>
-<rect x="349" y="2292" width="166" height="83" rx="3" fill="#edf2f7"/>
-<g transform="translate(421 2298) scale(0.9166666666666666)" stroke="#172f45" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="264" y="2319" text-anchor="middle" fill="#172f45" font-size="19" font-weight="700">Runner</text>
+<text x="264" y="2341" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Ubuntu VM</text>
+<rect x="349" y="2272" width="166" height="83" rx="3" fill="#edf2f7"/>
+<g transform="translate(421 2278) scale(0.9166666666666666)" stroke="#172f45" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
 </g>
-<text x="432" y="2339" text-anchor="middle" fill="#172f45" font-size="19" font-weight="700">HyperShell</text>
-<text x="432" y="2361" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">CI Trust &amp; API</text>
-<rect x="517" y="2292" width="166" height="83" rx="3" fill="#e7f1ff"/>
-<g transform="translate(589 2298) scale(0.9166666666666666)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="432" y="2319" text-anchor="middle" fill="#172f45" font-size="19" font-weight="700">HyperShell</text>
+<text x="432" y="2341" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">CI Trust &amp; API</text>
+<rect x="517" y="2272" width="166" height="83" rx="3" fill="#e7f1ff"/>
+<g transform="translate(589 2278) scale(0.9166666666666666)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>
 <path d="m9 12 2 2 4-4"/>
 </g>
-<text x="600" y="2339" text-anchor="middle" fill="#135da8" font-size="19" font-weight="700">D · Trusted</text>
-<text x="600" y="2361" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Bash &amp; Python</text>
-<rect x="685" y="2292" width="166" height="83" rx="3" fill="#e7f1ff"/>
-<g transform="translate(757 2298) scale(0.9166666666666666)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="600" y="2319" text-anchor="middle" fill="#135da8" font-size="19" font-weight="700">D · Trusted</text>
+<text x="600" y="2341" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Bash &amp; Python</text>
+<rect x="685" y="2272" width="166" height="83" rx="3" fill="#e7f1ff"/>
+<g transform="translate(757 2278) scale(0.9166666666666666)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/>
 <path d="M14 2v5a1 1 0 0 0 1 1h5"/>
 <path d="M10 12.5 8 15l2 2.5"/>
 <path d="m14 12.5 2 2.5-2 2.5"/>
 </g>
-<text x="768" y="2339" text-anchor="middle" fill="#135da8" font-size="19" font-weight="700">A · Repair</text>
-<text x="768" y="2361" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Python agent</text>
-<rect x="853" y="2292" width="166" height="83" rx="3" fill="#e7f1ff"/>
-<g transform="translate(925 2298) scale(0.9166666666666666)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="768" y="2319" text-anchor="middle" fill="#135da8" font-size="19" font-weight="700">A · Repair</text>
+<text x="768" y="2341" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Python agent</text>
+<rect x="853" y="2272" width="166" height="83" rx="3" fill="#e7f1ff"/>
+<g transform="translate(925 2278) scale(0.9166666666666666)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="936" y="2339" text-anchor="middle" fill="#135da8" font-size="19" font-weight="700">B · Install</text>
-<text x="936" y="2361" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Bash installer</text>
-<rect x="1021" y="2292" width="166" height="83" rx="3" fill="#e7f1ff"/>
-<g transform="translate(1093 2298) scale(0.9166666666666666)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="936" y="2319" text-anchor="middle" fill="#135da8" font-size="19" font-weight="700">B · Install</text>
+<text x="936" y="2341" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Bash installer</text>
+<rect x="1021" y="2272" width="166" height="83" rx="3" fill="#e7f1ff"/>
+<g transform="translate(1093 2278) scale(0.9166666666666666)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 8V4H8"/>
 <rect width="16" height="12" x="4" y="8" rx="2"/>
 <path d="M2 14h2"/>
@@ -540,29 +534,36 @@ SOFTWARE.
 <path d="M15 13v2"/>
 <path d="M9 13v2"/>
 </g>
-<text x="1104" y="2339" text-anchor="middle" fill="#135da8" font-size="19" font-weight="700">C · Test</text>
-<text x="1104" y="2361" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">OCE agent</text>
-<rect x="1189" y="2292" width="166" height="83" rx="3" fill="#dff4ef"/>
-<g transform="translate(1261 2298) scale(0.9166666666666666)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1104" y="2319" text-anchor="middle" fill="#135da8" font-size="19" font-weight="700">C · Test</text>
+<text x="1104" y="2341" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">OCE agent</text>
+<rect x="1189" y="2272" width="166" height="83" rx="3" fill="#dff4ef"/>
+<g transform="translate(1261 2278) scale(0.9166666666666666)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>
 <rect width="20" height="8" x="2" y="14" rx="2" ry="2"/>
 <line x1="6" x2="6.01" y1="6" y2="6"/>
 <line x1="6" x2="6.01" y1="18" y2="18"/>
 </g>
-<text x="1272" y="2339" text-anchor="middle" fill="#027568" font-size="19" font-weight="700">OCE</text>
-<text x="1272" y="2361" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">API &amp; services</text>
-<rect x="1357" y="2292" width="166" height="83" rx="3" fill="#dff4ef"/>
-<g transform="translate(1429 2298) scale(0.9166666666666666)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1272" y="2319" text-anchor="middle" fill="#027568" font-size="19" font-weight="700">OCE</text>
+<text x="1272" y="2341" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">API &amp; services</text>
+<rect x="1357" y="2272" width="166" height="83" rx="3" fill="#dff4ef"/>
+<g transform="translate(1429 2278) scale(0.9166666666666666)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <rect x="16" y="16" width="6" height="6" rx="1"/>
 <rect x="2" y="16" width="6" height="6" rx="1"/>
 <rect x="9" y="2" width="6" height="6" rx="1"/>
 <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/>
 <path d="M12 12V8"/>
 </g>
-<text x="1440" y="2339" text-anchor="middle" fill="#027568" font-size="19" font-weight="700">Relay</text>
-<text x="1440" y="2361" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Repair only</text>
-<rect x="1525" y="2292" width="166" height="83" rx="3" fill="#f3e7fb"/>
-<g transform="translate(1597 2298) scale(0.9166666666666666)" stroke="#8336ac" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1440" y="2319" text-anchor="middle" fill="#027568" font-size="19" font-weight="700">Relay</text>
+<text x="1440" y="2341" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Repair only</text>
+<rect x="1525" y="2272" width="166" height="83" rx="3" fill="#dff4ef"/>
+<g transform="translate(1597 2278) scale(0.9166666666666666)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M12 19h8"/>
+<path d="m4 17 6-6-6-6"/>
+</g>
+<text x="1608" y="2319" text-anchor="middle" fill="#027568" font-size="19" font-weight="700">CLI Job</text>
+<text x="1608" y="2341" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">OpenShift Job</text>
+<rect x="1693" y="2272" width="166" height="83" rx="3" fill="#f3e7fb"/>
+<g transform="translate(1765 2278) scale(0.9166666666666666)" stroke="#8336ac" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 18V5"/>
 <path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/>
 <path d="M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5"/>
@@ -572,59 +573,59 @@ SOFTWARE.
 <path d="M6 18a4 4 0 0 1-2-7.464"/>
 <path d="M6.003 5.125a4 4 0 0 0-2.526 5.77"/>
 </g>
-<text x="1608" y="2339" text-anchor="middle" fill="#8336ac" font-size="19" font-weight="700">EnMaaS</text>
-<text x="1608" y="2361" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Model service</text>
-<rect x="12" y="2380" width="1680" height="42" rx="4" fill="#eaf0f6"/>
-<text x="72" y="2407" text-anchor="start" fill="#172f45" font-size="19" font-weight="700">04   Verify the installed OCE agent</text>
-<text x="1674" y="2407" text-anchor="end" fill="#465e73" font-size="16" font-weight="500">Two real turns    •    Readiness, then a fresh challenge</text>
-<rect x="548.25" y="2428" width="775.5" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(564.25 2432) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1776" y="2319" text-anchor="middle" fill="#8336ac" font-size="19" font-weight="700">EnMaaS</text>
+<text x="1776" y="2341" text-anchor="middle" fill="#465e73" font-size="16" font-weight="500">Model service</text>
+<rect x="12" y="2360" width="1848" height="42" rx="4" fill="#eaf0f6"/>
+<text x="72" y="2387" text-anchor="start" fill="#172f45" font-size="19" font-weight="700">04   Verify the installed OCE agent</text>
+<text x="1842" y="2387" text-anchor="end" fill="#465e73" font-size="16" font-weight="500">Two real turns    •    Readiness, then a fresh challenge</text>
+<rect x="548.25" y="2408" width="775.5" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(564.25 2412) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="947" y="2447" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Verify image pins and the live model configuration before supplying the key</text>
-<path d="M600 2460 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="2460" r="4.3" fill="#135da8"/><path d="M1272 2460 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="591.9000000000001" y="2472" width="688.1999999999999" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(606.0999999999999 2476) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="947" y="2427" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Verify image pins and the live model configuration before supplying the key</text>
+<path d="M600 2440 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="2440" r="4.3" fill="#135da8"/><path d="M1272 2440 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="591.9000000000001" y="2452" width="688.1999999999999" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(606.0999999999999 2456) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="947" y="2491" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Create the direct EnMaaS credential source only after verification</text>
-<path d="M600 2504 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="2504" r="4.3" fill="#135da8"/><path d="M1272 2504 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="718" y="2516" width="436" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(727 2520) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="947" y="2471" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Create the direct EnMaaS credential source only after verification</text>
+<path d="M600 2484 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="2484" r="4.3" fill="#135da8"/><path d="M1272 2484 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="718" y="2496" width="436" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(727 2500) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="947" y="2535" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Create the OCE agent through the OCE API</text>
-<path d="M600 2548 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="2548" r="4.3" fill="#135da8"/><path d="M1272 2548 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="1110" y="2560" width="156" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(1114 2564) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="947" y="2515" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Create the OCE agent through the OCE API</text>
+<path d="M600 2528 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="2528" r="4.3" fill="#135da8"/><path d="M1272 2528 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="1110" y="2540" width="156" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(1114 2544) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>
 <rect width="20" height="8" x="2" y="14" rx="2" ry="2"/>
 <line x1="6" x2="6.01" y1="6" y2="6"/>
 <line x1="6" x2="6.01" y1="18" y2="18"/>
 </g>
-<text x="1199" y="2579" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Provision C</text>
-<path d="M1272 2592 H1112" fill="none" stroke="#027568" stroke-width="2.5" /><circle cx="1272" cy="2592" r="4.3" fill="#027568"/><path d="M1104 2592 l12 -6 v12 Z" fill="#027568"/>
-<rect x="776.2" y="2604" width="319.59999999999997" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(782.8 2608) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1199" y="2559" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Provision C</text>
+<path d="M1272 2572 H1112" fill="none" stroke="#027568" stroke-width="2.5" /><circle cx="1272" cy="2572" r="4.3" fill="#027568"/><path d="M1104 2572 l12 -6 v12 Z" fill="#027568"/>
+<rect x="776.2" y="2584" width="319.59999999999997" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(782.8 2588) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="947" y="2623" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Send each prompt through OCE</text>
-<path d="M600 2636 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="2636" r="4.3" fill="#135da8"/><path d="M1272 2636 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="1096.1" y="2648" width="183.79999999999998" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(1100.1 2652) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="947" y="2603" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Send each prompt through OCE</text>
+<path d="M600 2616 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="600" cy="2616" r="4.3" fill="#135da8"/><path d="M1272 2616 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="1096.1" y="2628" width="183.79999999999998" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(1100.1 2632) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>
 <rect width="20" height="8" x="2" y="14" rx="2" ry="2"/>
 <line x1="6" x2="6.01" y1="6" y2="6"/>
 <line x1="6" x2="6.01" y1="18" y2="18"/>
 </g>
-<text x="1199" y="2667" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Deliver prompt</text>
-<path d="M1272 2680 H1112" fill="none" stroke="#027568" stroke-width="2.5" /><circle cx="1272" cy="2680" r="4.3" fill="#027568"/><path d="M1104 2680 l12 -6 v12 Z" fill="#027568"/>
-<rect x="1162.25" y="2692" width="387.5" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(1170.25 2696) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1199" y="2647" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Deliver prompt</text>
+<path d="M1272 2660 H1112" fill="none" stroke="#027568" stroke-width="2.5" /><circle cx="1272" cy="2660" r="4.3" fill="#027568"/><path d="M1104 2660 l12 -6 v12 Z" fill="#027568"/>
+<rect x="1246.25" y="2672" width="387.5" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(1254.25 2676) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 8V4H8"/>
 <rect width="16" height="12" x="4" y="8" rx="2"/>
 <path d="M2 14h2"/>
@@ -632,10 +633,10 @@ SOFTWARE.
 <path d="M15 13v2"/>
 <path d="M9 13v2"/>
 </g>
-<text x="1367" y="2711" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Use the direct OCE model connection</text>
-<path d="M1104 2724 H1600" fill="none" stroke="#027568" stroke-width="2.5" /><circle cx="1104" cy="2724" r="4.3" fill="#027568"/><path d="M1608 2724 l-12 -6 v12 Z" fill="#027568"/>
-<rect x="1529" y="2736" width="158" height="72" rx="8" fill="#f2e5fc"/>
-<g transform="translate(1598 2741) scale(0.8333333333333334)" stroke="#8336ac" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1451" y="2691" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Use the direct OCE model connection</text>
+<path d="M1104 2704 H1768" fill="none" stroke="#027568" stroke-width="2.5" /><circle cx="1104" cy="2704" r="4.3" fill="#027568"/><path d="M1776 2704 l-12 -6 v12 Z" fill="#027568"/>
+<rect x="1697" y="2716" width="158" height="72" rx="8" fill="#f2e5fc"/>
+<g transform="translate(1766 2721) scale(0.8333333333333334)" stroke="#8336ac" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 18V5"/>
 <path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/>
 <path d="M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5"/>
@@ -645,19 +646,19 @@ SOFTWARE.
 <path d="M6 18a4 4 0 0 1-2-7.464"/>
 <path d="M6.003 5.125a4 4 0 0 0-2.526 5.77"/>
 </g>
-<text x="1608" y="2778" text-anchor="middle" fill="#8336ac" font-size="16" font-weight="650">Generate reply</text>
-<text x="1608" y="2797" text-anchor="middle" fill="#8336ac" font-size="16" font-weight="650">for each turn</text>
-<rect x="1254.4" y="2814" width="203.2" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(1258.6 2818) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1776" y="2758" text-anchor="middle" fill="#8336ac" font-size="16" font-weight="650">Generate reply</text>
+<text x="1776" y="2777" text-anchor="middle" fill="#8336ac" font-size="16" font-weight="650">for each turn</text>
+<rect x="1338.4" y="2794" width="203.2" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(1342.6 2798) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>
 <rect width="20" height="8" x="2" y="14" rx="2" ry="2"/>
 <line x1="6" x2="6.01" y1="6" y2="6"/>
 <line x1="6" x2="6.01" y1="18" y2="18"/>
 </g>
-<text x="1367" y="2833" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Model reply to C</text>
-<path d="M1608 2846 H1112" fill="none" stroke="#027568" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="1608" cy="2846" r="4.3" fill="#027568"/><path d="M1104 2846 l12 -6 v12 Z" fill="#027568"/>
-<rect x="1110" y="2858" width="156" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(1114 2862) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1451" y="2813" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Model reply to C</text>
+<path d="M1776 2826 H1112" fill="none" stroke="#027568" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="1776" cy="2826" r="4.3" fill="#027568"/><path d="M1104 2826 l12 -6 v12 Z" fill="#027568"/>
+<rect x="1110" y="2838" width="156" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(1114 2842) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 8V4H8"/>
 <rect width="16" height="12" x="4" y="8" rx="2"/>
 <path d="M2 14h2"/>
@@ -665,79 +666,79 @@ SOFTWARE.
 <path d="M15 13v2"/>
 <path d="M9 13v2"/>
 </g>
-<text x="1199" y="2877" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Turn result</text>
-<path d="M1104 2890 H1264" fill="none" stroke="#027568" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="1104" cy="2890" r="4.3" fill="#027568"/><path d="M1272 2890 l-12 -6 v12 Z" fill="#027568"/>
-<rect x="708.3" y="2902" width="455.4" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(717.7 2906) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="1199" y="2857" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Turn result</text>
+<path d="M1104 2870 H1264" fill="none" stroke="#027568" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="1104" cy="2870" r="4.3" fill="#027568"/><path d="M1272 2870 l-12 -6 v12 Z" fill="#027568"/>
+<rect x="708.3" y="2882" width="455.4" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(717.7 2886) scale(0.75)" stroke="#027568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>
 <rect width="20" height="8" x="2" y="14" rx="2" ry="2"/>
 <line x1="6" x2="6.01" y1="6" y2="6"/>
 <line x1="6" x2="6.01" y1="18" y2="18"/>
 </g>
-<text x="947" y="2921" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return turn result to the trusted verifier</text>
-<path d="M1272 2934 H608" fill="none" stroke="#027568" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="1272" cy="2934" r="4.3" fill="#027568"/><path d="M600 2934 l12 -6 v12 Z" fill="#027568"/>
-<rect x="521" y="2946" width="158" height="91" rx="8" fill="#e4f0ff"/>
-<g transform="translate(590 2951) scale(0.8333333333333334)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="947" y="2901" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return turn result to the trusted verifier</text>
+<path d="M1272 2914 H608" fill="none" stroke="#027568" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="1272" cy="2914" r="4.3" fill="#027568"/><path d="M600 2914 l12 -6 v12 Z" fill="#027568"/>
+<rect x="521" y="2926" width="158" height="91" rx="8" fill="#e4f0ff"/>
+<g transform="translate(590 2931) scale(0.8333333333333334)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="600" y="2988" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Check rollout</text>
-<text x="600" y="3007" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Require exact</text>
-<text x="600" y="3026" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">challenge reply</text>
-<path d="M519 2209 H52 V776 H60" fill="none" stroke="#a65210" stroke-width="3"/><path d="M68 776 l-11 -7 v14 Z" fill="#a65210"/>
-<g transform="translate(52 1492.5) rotate(-90)">
+<text x="600" y="2968" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Check rollout</text>
+<text x="600" y="2987" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">Require exact</text>
+<text x="600" y="3006" text-anchor="middle" fill="#135da8" font-size="16" font-weight="650">challenge reply</text>
+<path d="M519 2189 H52 V776 H60" fill="none" stroke="#a65210" stroke-width="3"/><path d="M68 776 l-11 -7 v14 Z" fill="#a65210"/>
+<g transform="translate(52 1482.5) rotate(-90)">
 <rect x="-147" y="-14" width="294" height="28" rx="6" fill="#fff1de"/>
 <text x="0" y="6" text-anchor="middle" fill="#86410c" font-size="16" font-weight="650">03 → 02   Fresh installation</text>
 </g>
-<path d="M519 2995 H17 V1464 H60" fill="none" stroke="#a65210" stroke-width="3"/><path d="M68 1464 l-11 -7 v14 Z" fill="#a65210"/>
-<g transform="translate(17 2750) rotate(-90)">
+<path d="M519 2975 H17 V1410 H60" fill="none" stroke="#a65210" stroke-width="3"/><path d="M68 1410 l-11 -7 v14 Z" fill="#a65210"/>
+<g transform="translate(17 2730) rotate(-90)">
 <rect x="-147" y="-14" width="294" height="28" rx="6" fill="#fff1de"/>
 <text x="0" y="6" text-anchor="middle" fill="#86410c" font-size="16" font-weight="650">04 → 03   Eligible failure</text>
 </g>
-<rect x="12" y="3043" width="1680" height="42" rx="4" fill="#eaf0f6"/>
-<text x="72" y="3070" text-anchor="start" fill="#172f45" font-size="19" font-weight="700">05   Clean up and report</text>
-<text x="1674" y="3070" text-anchor="end" fill="#465e73" font-size="16" font-weight="500">Retain the shared cluster and reusable gateway</text>
-<rect x="150.95000000000005" y="3091" width="562.0999999999999" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(162.54999999999998 3095) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<rect x="12" y="3023" width="1848" height="42" rx="4" fill="#eaf0f6"/>
+<text x="72" y="3050" text-anchor="start" fill="#172f45" font-size="19" font-weight="700">05   Clean up and report</text>
+<text x="1842" y="3050" text-anchor="end" fill="#465e73" font-size="16" font-weight="500">Retain the shared cluster and reusable gateway</text>
+<rect x="150.95000000000005" y="3071" width="562.0999999999999" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(162.54999999999998 3075) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="443" y="3110" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return tested SHA, challenge hash and cleanup records</text>
-<path d="M600 3123 H272" fill="none" stroke="#135da8" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="600" cy="3123" r="4.3" fill="#135da8"/><path d="M264 3123 l12 -6 v12 Z" fill="#135da8"/>
-<rect x="241.55" y="3135" width="212.89999999999998" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(245.95 3139) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="443" y="3090" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Return tested SHA, challenge hash and cleanup records</text>
+<path d="M600 3103 H272" fill="none" stroke="#135da8" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="600" cy="3103" r="4.3" fill="#135da8"/><path d="M264 3103 l12 -6 v12 Z" fill="#135da8"/>
+<rect x="241.55" y="3115" width="212.89999999999998" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(245.95 3119) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="359" y="3154" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Delete CI gateway</text>
-<path d="M264 3167 H424" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="3167" r="4.3" fill="#135da8"/><path d="M432 3167 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="540.3" y="3179" width="455.4" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(549.7 3183) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="359" y="3134" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Delete CI gateway</text>
+<path d="M264 3147 H424" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="3147" r="4.3" fill="#135da8"/><path d="M432 3147 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="540.3" y="3159" width="455.4" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(549.7 3163) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="779" y="3198" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Revoke installer access and verify cleanup</text>
-<path d="M264 3211 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="3211" r="4.3" fill="#135da8"/><path d="M1272 3211 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="231.85000000000002" y="3223" width="232.29999999999998" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(236.64999999999998 3227) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="779" y="3178" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Revoke installer access and verify cleanup</text>
+<path d="M264 3191 H1264" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="3191" r="4.3" fill="#135da8"/><path d="M1272 3191 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="231.85000000000002" y="3203" width="232.29999999999998" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(236.64999999999998 3207) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="359" y="3242" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Delete test gateway</text>
-<path d="M264 3255 H424" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="3255" r="4.3" fill="#135da8"/><path d="M432 3255 l-12 -6 v12 Z" fill="#135da8"/>
-<rect x="63.85000000000001" y="3267" width="232.29999999999998" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(68.64999999999999 3271) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="359" y="3222" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Delete test gateway</text>
+<path d="M264 3235 H424" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="3235" r="4.3" fill="#135da8"/><path d="M432 3235 l-12 -6 v12 Z" fill="#135da8"/>
+<rect x="63.85000000000001" y="3247" width="232.29999999999998" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(68.64999999999999 3251) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="191" y="3286" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Post report via App</text>
-<path d="M264 3299 H104" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="3299" r="4.3" fill="#135da8"/><path d="M96 3299 l12 -6 v12 Z" fill="#135da8"/>
-<rect x="78.4" y="3311" width="203.2" height="26" rx="4" fill="#ffffff"/>
-<g transform="translate(82.6 3315) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<text x="191" y="3266" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Post report via App</text>
+<path d="M264 3279 H104" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="3279" r="4.3" fill="#135da8"/><path d="M96 3279 l12 -6 v12 Z" fill="#135da8"/>
+<rect x="78.4" y="3291" width="203.2" height="26" rx="4" fill="#ffffff"/>
+<g transform="translate(82.6 3295) scale(0.75)" stroke="#135da8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
 <path d="M12 19h8"/>
 <path d="m4 17 6-6-6-6"/>
 </g>
-<text x="191" y="3330" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Open eligible PR</text>
-<path d="M264 3343 H104" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="3343" r="4.3" fill="#135da8"/><path d="M96 3343 l12 -6 v12 Z" fill="#135da8"/>
-<text x="24" y="3386" text-anchor="start" fill="#172f45" font-size="18" font-weight="550">Results-only PRs may merge after all checks pass. Installer changes require human review. Validation runs never publish a PR.</text>
+<text x="191" y="3310" text-anchor="middle" fill="#172f45" font-size="17" font-weight="500">Open eligible PR</text>
+<path d="M264 3323 H104" fill="none" stroke="#135da8" stroke-width="2.5" /><circle cx="264" cy="3323" r="4.3" fill="#135da8"/><path d="M96 3323 l12 -6 v12 Z" fill="#135da8"/>
+<text x="24" y="3366" text-anchor="start" fill="#172f45" font-size="18" font-weight="550">Results-only PRs may merge after all checks pass. Installer changes require human review. Validation runs never publish a PR.</text>
 </svg>

@@ -21,6 +21,7 @@ jobs:
         run: |
           python3 -I tests/test-native.py
           python3 -I tests/test-trusted-control.py
+          python3 -I tests/test-gateway-job.py
           bash tests/run.sh
           bash tests/test-sandbox-install.sh
           bash tests/test-sandbox-execute.sh
