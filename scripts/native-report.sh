@@ -8,7 +8,7 @@ version=$(jq -er '.version | select(test("^[A-Za-z0-9._+-]{1,80}$"))' "$w/opensh
 printf '### OpenShell compatibility test for #%s\n\n' "$ISSUE"
 jq -r '"**\(.result)** — \(.reason)\n\nAttempts: \(.rounds)/3. Tested commit: `\(if .tested_sha == "" then "unverified" else .tested_sha end)`."' "$state"
 printf '\nOCE `%s` (%s), HyperShell OpenShell `%s`.\n' "$revision" "${OCE_CHANNEL:-latest}" "$version"
-if [ -e "$w/trusted-execution" ]; then echo "Orchestration and verification ran in the trusted OpenShell sandbox."
+if [ -e "$w/trusted-execution" ]; then echo "The trusted OpenShell sandbox started the compatibility loop."
 elif [ -s "$w/launch-phase" ]; then
   phase=$(cat "$w/trusted-phase" 2>/dev/null || cat "$w/launch-phase")
   case "$phase" in gateway|stage|create|policy|upload|execute|evidence|inputs|tools|checkout|test-gateway|cluster|missing-[a-z]*) echo "Trusted sandbox stopped during $phase." ;; esac

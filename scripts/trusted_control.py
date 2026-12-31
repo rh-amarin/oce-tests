@@ -12,7 +12,7 @@ import secrets
 
 # No environment dump, raw logs, sandbox output, credential directories or hooks.
 LIVE = ('owned-install', 'install-phase', 'rounds.tsv', 'run-dir/keycloak/client.json',
-        'relay.json', 'request', 'native-phase', 'trusted-phase')
+        'relay.json', 'run-dir/agent-diagnostic-phase', 'request', 'native-phase', 'trusted-phase')
 FINAL = LIVE + ('state.json', 'cleanup.json', 'versions.json', 'candidates.tsv',
                 'verification.tsv', 'verification-repaired', 'challenge.sha256',
                 'direct-model-ready', 'fixes.jsonl', 'trusted-execution')
@@ -70,6 +70,21 @@ def snapshot(work, final):
         path = work / name
         if path.is_file() and not path.is_symlink() and path.stat().st_size < 65536:
             data[name] = path.read_text()
+    if final and 'state.json' in data:
+        state = json.loads(data['state.json'])
+        if state['result'] != 'PASS':
+            log = work / ('attempt-%d.log' % state['rounds'])
+            if log.is_file():
+                text = log.read_text(errors='replace')[-8192:]
+                for pattern,code in [('command not found|No such file','tool or file missing'),
+                        ('[Ff]orbidden|[Pp]ermission denied|[Uu]nauthorized','permission'),
+                        ('[Tt]imed out|[Tt]imeout','timeout'),('certificate|TLS','TLS'),
+                        ('failed to connect|[Cc]onnection refused|cannot reach','network'),
+                        ('[Pp]olicy','policy'),('HTTP [45][0-9][0-9]','HTTP error')]:
+                    if re.search(pattern,text):
+                        state['reason'] += ' (' + code + ')'
+                        data['state.json'] = json.dumps(state)
+                        break
     if final and 'state.json' in data:
         state = json.loads(data['state.json'])
         if state['result'] == 'PASS' and state['candidate_sha'] != state['base_sha']:

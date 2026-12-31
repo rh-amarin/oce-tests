@@ -23,7 +23,7 @@ phase tools
 gzip -dc openshell.gz > bin/openshell
 chmod 700 bin/openshell
 openshell --version
-for tool in jq helm skopeo yq git go node openssl kubectl setsid python3 curl; do
+for tool in jq helm skopeo yq git go node openssl kubectl setsid timeout python3 curl; do
   command -v "$tool" || { phase "missing-$tool"; exit 1; }
 done
 phase checkout
