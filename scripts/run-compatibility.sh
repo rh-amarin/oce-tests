@@ -7,7 +7,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 : "${WORK_DIR:?}" "${ISSUE:?}" "${OCE_GW_DIR:?}" "${REPOSITORY:?}" "${ENMAAS_API_KEY_FILE:?}"
 authorized() {
   if [ "${OCE_TRUSTED_JOB:-}" = yes ]; then
-    python3 -I "$ROOT/scripts/trusted_control.py" authorize
+    python3 -I "$ROOT/scripts/trusted_control.py" refresh || return 1
+    GH_TOKEN=$(cat "$WORK_DIR/gate-token") python3 -I "$ROOT/scripts/gate.py" --repo "$REPOSITORY" --issue "$ISSUE"
   else
     python3 -I "$ROOT/scripts/gate.py" --repo "$REPOSITORY" --issue "$ISSUE"
   fi

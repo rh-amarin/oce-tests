@@ -100,7 +100,7 @@ shared gateway setup, triage, Vertex and the Fullsend fixer. The historical
 `.fullsend` are shared with the existing controller. They invoke OpenShell
 directly. The cluster and reusable gateway remain in place.
 
-The GitHub-hosted runner launches a trusted OpenShell sandbox. Its scripts start the installer in a separate sandbox, coordinate retries and verify the OCE agent. Only an
+The GitHub-hosted runner launches a trusted OpenShell sandbox. Its scripts recheck GitHub approval directly, request isolated installation and repair, coordinate retries and verify the OCE agent. Actions carries the launch requests through its authenticated OpenShell CLI. Only an
 eligible installation or verification failure triggers the repair agent. A successful install
 must still pass two real OCE agent turns, including a fresh challenge.
 The trusted sandbox configures the real EnMaaS key in OCE on every native run,

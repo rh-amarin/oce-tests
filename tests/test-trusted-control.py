@@ -71,7 +71,33 @@ with tempfile.TemporaryDirectory() as tmp:
         (work/(value+'-'+(work/'request').read_text())).touch()
     for flag in ['ok','deny']:
         with patch.object(control.time,'sleep',side_effect=lambda _:answer(flag)):
-            assert control.authorize(work) == (flag == 'ok')
+            assert control.request_task(work,'provision') == (flag == 'ok')
     assert not (work/'request').exists()
     os.chdir(root)
 print('Trusted job authorization, candidate transport and evidence checks passed.')
+
+# Simulate fixed launch requests using the real request and reply file contract.
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    (work/'input').mkdir()
+    for name in control.INPUT:
+        (work/'input'/name).write_text('input')
+    sha = git('rev-parse','HEAD')
+    os.environ.update(OCE_ATTEMPT='1',OCE_CANDIDATE_SHA=sha,GH_TOKEN='PRIVATE')
+    (work/'gate-token').write_text('PRIVATE')
+    assert control.request_task(work,'refresh')
+    def simulate(_):
+        nonce = (work/'request').read_text()
+        payload = (work/(nonce+'.json')).read_text()
+        assert 'PRIVATE' not in payload and json.loads(payload)['sha']==sha
+        reply = work/nonce
+        reply.mkdir()
+        (reply/'install-phase').write_text('sandbox-cleanup')
+        (reply/'agent-result.json').write_text('result')
+        (reply/'exit').write_text('0')
+        (work/('ok-'+nonce)).touch()
+    with patch.object(control.time,'sleep',side_effect=simulate):
+        assert control.request_task(work,'install')
+    assert (work/'agent-result.json').read_text()=='result'
+    assert 'gate-token' not in control.snapshot(work,False)
+print('Fixed launch request and read-only credential isolation passed.')
