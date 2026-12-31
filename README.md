@@ -100,26 +100,31 @@ shared gateway setup, triage, Vertex and the Fullsend fixer. The historical
 `.fullsend` are shared with the existing controller. They invoke OpenShell
 directly. The cluster and reusable gateway remain in place.
 
-* A Python standard-library agent in a provider-free OpenShell sandbox uses
-  EnMaaS `gpt-6-luna` via the existing short-lived relay. Its only allowed
-  request is a Responses POST to that relay. Only the relay holds the
-  upstream key outside the runner. The agent can request installation,
-  select one repair and retest, or stop. No free-form shell tool is exposed.
-* A separate sandbox runs the exact committed installer with a scoped
-  Kubernetes provider. The trusted checkout creates the OCE agent, checks
-  deployments and verifies the exact reply to a new random challenge.
-  Reports include the challenge hash and tested SHA. The later results
-  commit changes only `results/index.json`.
+[Execution swimlanes](docs/native-swimlanes.svg)
+
+* The GitHub-hosted runner starts the installer sandbox directly. There is
+  no initial model call or repair sandbox. The installer uses a scoped
+  Kubernetes provider. After installation, the trusted runner creates the
+  OCE test agent, checks readiness and deployments, then verifies an exact
+  reply to a fresh random challenge. These two test turns use the model
+  through a temporary relay on OpenShift.
+* The runner starts the Python repair agent only after an eligible installer
+  failure and verified cleanup, with authorization and a retry remaining.
+  Its separate OpenShell sandbox has no providers. It can only POST to the
+  repair relay's Responses endpoint for EnMaaS `gpt-6-luna`. The upstream
+  key stays outside the sandboxes.
 * On missing-resource, template or unclassified installer failures the
   agent sends only the public candidate installer, stage and category to
   EnMaaS. It may propose one single-line literal replacement, or stop.
   The runner reconstructs the edit, applies the patch guards, commits
   and tests from scratch with pinned images. Other defects need investigation
   by a maintainer. There are at most three installations (45 minutes each
-  for sandbox execution), eight minutes per decision sandbox, and 185 minutes
+  for sandbox execution), eight minutes per repair sandbox, and 185 minutes
   for the controller. Unverified cleanup blocks retries and publication.
 * The native run always requests deletion. A verified result uses the
   existing one-PR branch and protected merge gate when `OCE_AUTO_MERGE=true`.
+  Reports include the challenge hash and tested SHA. The later results
+  commit changes only `results/index.json`.
   Installer changes additionally need human review because future runner
   jobs execute the merged installer with privileged credentials. Use a new
   issue after closing a result PR. For isolated validation set the form field

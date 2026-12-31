@@ -10,7 +10,7 @@ jq -r '"**\(.result)** — \(.reason)\n\nAttempts: \(.rounds)/3. Tested commit: 
 printf '\nOCE `%s` (%s), HyperShell OpenShell `%s`.\n' "$revision" "${OCE_CHANNEL:-latest}" "$version"
 if [ -s "$w/native-phase" ]; then
   phase=$(cat "$w/native-phase")
-  case "$phase" in login|create|name-limit|policy|authorization|image|provider|upload|inference|decision|deletion) echo "Last agent phase: $phase." ;; esac
+  case "$phase" in login|create|name-limit|policy|authorization|image|provider|upload|inference|decision|deletion) echo "Last repair agent phase: $phase." ;; esac
 fi
 jq -r 'select(.failure_category != null and .failure_category != "") | "Failure category: \(.failure_category)."' "$state"
 if [ -s "$w/rounds.tsv" ]; then
@@ -22,7 +22,6 @@ else
   printf '\nIndependent agent challenge unverified.\n'
 fi
 if [ -e "$w/native-clean" ]; then echo "Cleanup verified for install, relay and temporary gateway."
-elif [ -e "$w/native-no-install-clean" ]; then echo "Installation never started. Relay and temporary gateway deletion verified."
 else echo "Cleanup unverified. Automatic merge blocked."; fi
 if [ "${OCE_PLANT_BUG:-}" = yes ]; then echo "Validation only. No PR or merge."; fi
 printf '\n[Actions run](%s)\n' "$RUN_URL"
