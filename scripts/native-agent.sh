@@ -4,6 +4,11 @@ set -euo pipefail
 umask 077
 [ "$#" = 2 ] && [ "$1" = fix ] && [ -s "$2/input/log.txt" ] && [ -s "$2/input/repo/install-oce.sh" ] || exit 2
 root=$(cd "$(dirname "$0")/.." && pwd)
+if [ "${OCE_TRUSTED_JOB:-}" = yes ]; then
+  python3 -I "$root/scripts/trusted_control.py" repair
+  python3 -I "$root/scripts/native_agent.py" patch "$2" < "$WORK_DIR/decision"
+  exit
+fi
 gw=$(cat "$OCE_TEST_GW_DIR/name")
 # OpenShell limits routable sandbox names to 19 characters.
 name="nf-$GITHUB_RUN_ID-$OCE_ATTEMPT"
@@ -69,4 +74,8 @@ phase inference
 (ulimit -f 128; sandbox exec --no-login-shell --no-tty --workdir /sandbox/task --timeout 180 "$name" -- \
   python3 -I native_agent.py > "$dir/decision")
 phase decision
+if [ -n "${OCE_DECISION_FILE:-}" ]; then
+  cp "$dir/decision" "$OCE_DECISION_FILE"
+  exit
+fi
 python3 -I "$root/scripts/native_agent.py" patch "$2" < "$dir/decision"

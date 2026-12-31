@@ -21,7 +21,9 @@ jwt="$header.$payload.$sig"
 printf 'header = "Authorization: Bearer %s"\nheader = "Accept: application/vnd.github+json"\n' "$jwt" > "$tmp/auth"
 inst=$(curl -fsS -K "$tmp/auth" "https://api.github.com/repos/$REPOSITORY/installation" | jq -er .id)
 name=${REPOSITORY#*/}
-if [ "${OCE_APP_PROTECTION_READ:-no}" = yes ]; then
+if [ "${OCE_APP_GATE_READ:-no}" = yes ]; then
+  body=$(jq -nc --arg r "$name" '{repositories:[$r], permissions:{issues:"read", pull_requests:"read", metadata:"read"}}')
+elif [ "${OCE_APP_PROTECTION_READ:-no}" = yes ]; then
   body=$(jq -nc --arg r "$name" '{repositories:[$r], permissions:{administration:"read", metadata:"read"}}')
 else
   body=$(jq -nc --arg r "$name" '{repositories:[$r], permissions:{issues:"write", pull_requests:"write", contents:"write", metadata:"read"}}')

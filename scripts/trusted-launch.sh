@@ -3,6 +3,8 @@
 # runs the native compatibility loop. No local fallback on transport failure.
 set -euo pipefail
 umask 077
+# Only the token minting subprocess needs signing credentials.
+export -n OCE_AGENT_APP_KEY OCE_AGENT_APP_ID
 dir=$OCE_GW_DIR
 name="trusted-$GITHUB_RUN_ID"
 gw="oce-test-$ISSUE-$GITHUB_RUN_ID-trusted"
@@ -31,7 +33,7 @@ getent ahostsv4 "x--y.$host" | awk 'NR==1 {print $1}' > "$p/gateway-ip"
 [ -s "$p/gateway-ip" ]
 cp scripts/trusted-job.sh scripts/trusted_control.py "$p/"
 git bundle create "$p/source.bundle" HEAD
-gzip -c "$(command -v openshell)" > "$p/openshell.gz"
+gzip -c "$(command -v gh)" > "$p/gh.gz"
 python3 -I scripts/trusted_control.py stage "$p" > "$dir/policy.yaml"
 phase create
 for i in 1 2 3 4; do
@@ -73,19 +75,35 @@ provider() {
     openshell -g "$test_gw" provider create --name oce-test-kube --type oce-test-kube --credential KUBE_TOKEN
   fi
 }
+transfer() (
+  set -e
+  reply="$dir/$nonce"
+  mkdir "$reply" || exit 1
+  if [ "$op" = refresh ]; then
+    OCE_AGENT_APP_KEY="$OCE_AGENT_APP_KEY" OCE_AGENT_APP_ID="$OCE_AGENT_APP_ID" OCE_APP_GATE_READ=yes \
+      bash scripts/app-token.sh "$reply/gate-token" || exit 1
+  else
+    (ulimit -f 2048; remote 45 cat "/sandbox/trusted/work/$nonce.json") > "$dir/task" || exit 1
+    python3 -I scripts/trusted_control.py dispatch "$op" "$reply" < "$dir/task" || exit 1
+    rm -f "$dir/task"
+  fi
+  box upload --no-git-ignore "$name" "$reply" /sandbox/trusted/work || exit 1
+  rm -rf "$reply"
+)
 answered=
 while kill -0 "$pid" 2>/dev/null; do
   sleep 15
   snapshot live || continue
   nonce=$(cat "$WORK_DIR/request" 2>/dev/null || true)
-  if [[ "$nonce" =~ ^(authorize|provision|revoke)-[0-9a-f]{32}$ && "$nonce" != "$answered" ]]; then
+  if [[ "$nonce" =~ ^(install|repair|refresh|provision|revoke)-[0-9a-f]{32}$ && "$nonce" != "$answered" ]]; then
     answer=deny
     op=${nonce%%-*}
-    if [ "$op" = revoke ]; then
-      if provider revoke > "$dir/provider.log" 2>&1; then answer=ok; fi
-    elif python3 -I scripts/gate.py --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null; then
-      if [ "$op" = authorize ] || provider provision > "$dir/provider.log" 2>&1; then answer=ok; fi
-    fi
+    case "$op" in
+      provision|revoke)
+        if provider "$op" > "$dir/provider.log" 2>&1; then answer=ok; fi ;;
+      install|repair|refresh)
+        if transfer > "$dir/transport.log" 2>&1; then answer=ok; fi ;;
+    esac
     answered=$nonce
     for _ in 1 2 3; do
       if remote 30 touch "/sandbox/trusted/work/$answer-$nonce" > "$dir/answer.log" 2>&1; then break; fi

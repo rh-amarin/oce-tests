@@ -32,9 +32,9 @@ separate OpenShell sandboxes. **A clean run goes from D to B and back to D for t
 
 | Execution environment | Identity and permissions | Actions |
 | --- | --- | --- |
-| GitHub-hosted Ubuntu VM | Per-job `GITHUB_TOKEN` reads repository data and writes issue status. Protected environment credentials give trusted scripts OpenShift and Keycloak access. | Check authorization, launch D, recover cleanup records, verify final deletion and publish results. |
+| GitHub-hosted Ubuntu VM | Per-job `GITHUB_TOKEN` reads repository data and writes issue status. Protected environment credentials give trusted scripts OpenShift and Keycloak access. | Check authorization, launch D, carry OpenShell launch requests for A and B, recover cleanup records, verify final deletion and publish results. |
 | HyperShell control plane | CI Trust exchanges GitHub OIDC for short-lived `oce-fixer` tokens. A separate OCE platform account gets admin access on the test gateway only. | Provision two isolated gateways and let OCE create sandbox C. The shared gateway stays in place. |
-| OpenShell D · trusted scripts | Protected checkout, OpenShift, Keycloak, OCE gateway account and EnMaaS credentials. No GitHub token or model provider. | Run the compatibility loop, prepare each installation, start A and B, validate edits, commit candidates and independently test C. |
+| OpenShell D · trusted scripts | Protected checkout, OpenShift, Keycloak, OCE gateway account and EnMaaS credentials. Read-only GitHub App token. No model provider. | Run the compatibility loop, prepare each installation, request A and B, validate edits, commit candidates and independently test C. |
 | OpenShell B · installer | A scoped Kubernetes service account behind an OpenShell provider. No Secret reads or pod exec. | Check the installer hash and run `install-oce.sh` against the test namespaces. |
 | OpenShell A · repair | A temporary relay token, no automatic providers, and network access only to the repair relay's Responses endpoint. | Send the public candidate installer, failed stage and category to EnMaaS. Propose a single-line edit or stop. |
 | OpenShell C · OCE test agent | OCE's model connection, backed by a static EnMaaS credential source. | Answer two real prompts. The trusted sandbox D decides whether they pass. |
@@ -48,27 +48,43 @@ The [launcher](../scripts/trusted-launch.sh) creates a separate, temporary
 gateway for D. Only the CI owner controls this gateway. OCE has admin rights
 on the other gateway, where B, A and C run. D starts from the pinned image
 with automatic providers disabled. The runner uploads a Git bundle of the
-protected revision, the CLI and an explicit set of credentials over OpenShell.
+protected revision, the GitHub CLI and an explicit set of credentials over OpenShell.
 It keeps GitHub OIDC and reporting tokens on the VM.
 
 The [trusted job](../scripts/trusted-job.sh) checks out the expected SHA,
-checks access to the test gateway and cluster, and runs
+checks cluster access, and runs
 [run-compatibility.sh](../scripts/run-compatibility.sh). D runs ordinary scripts.
 It never sources the proposed installer. B is the only sandbox that executes
 a candidate. D runs the original verification code from the protected checkout.
-D uses the OCE service account to authenticate to the test gateway.
+D passes the OCE account to the installed platform. The runner authenticates
+its OpenShell CLI with CI Trust. In live testing D could reach the cluster but
+its direct sandbox API call to the other gateway failed. The runner therefore
+polls D for fixed launch requests and uses the existing OpenShell clients for
+A and B. It uploads their responses back to D. The runner accepts no arbitrary
+command from D. D chooses each candidate, evaluates the proposal and judges
+the agent reply.
 The CI owner imports the fixed provider profile and mints a two-hour token for
-the restricted installer account after another authorization check. D requests
+the restricted installer account. D requests
 revocation when the attempt finishes. A failed operation blocks publication.
 
-Each authorization request has a new random identifier. The runner repeats the
-GitHub gate and returns a decision for that request only. A timeout stops the
-attempt. During the run the runner collects only selected progress and recovery
+### Who calls GitHub?
+
+Before each install or repair, D calls the GitHub API directly. It checks the
+existing label, its grant event, the writer's current role, issue state and
+closed result PRs. No second human approval is requested. The runner supplies
+a repository-only GitHub App token with read access to issues, pull requests
+and metadata. D requests a replacement before a check if the token is over
+40 minutes old. Only the runner has the signing key and publication tokens.
+An unavailable gate stops the attempt.
+
+### How does evidence return?
+
+During the run the runner collects only selected progress and recovery
 files, including the Keycloak client ID and repair namespace identity. At the end
 it checks the issue, run, prefix, base, candidate, challenge and execution status.
 For an edit it imports Git objects without checking out the candidate and checks
 ancestry and changed paths. The [transfer code](../scripts/trusted_control.py)
-excludes raw logs and token files. A transport failure blocks publication.
+excludes raw logs and credentials from the evidence snapshot. A transport failure blocks publication.
 There is no fallback to running the native test on the VM.
 
 ## Which component holds the EnMaaS key?
@@ -111,7 +127,7 @@ sandbox D. Only a verified step 02 success for the current SHA can enter this
 path. A cannot edit the agent, challenge or verification stages. If the
 evidence does not establish an installer defect, A should stop.
 
-After verified cleanup, D requests fresh authorization from Actions and starts A
+After verified cleanup, D rechecks approval directly on GitHub and starts A
 only if another attempt remains. The [repair agent](../scripts/native_agent.py)
 can suggest one literal replacement. D checks the patch, applies
 it in a separate worktree, checks shell syntax and commits it before testing.

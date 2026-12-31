@@ -82,18 +82,23 @@ while [ ! -e "$OCE_TEST_GW_DIR/ready" ]; do
   sleep 5
 done
 gw=$(cat "$OCE_TEST_GW_DIR/name")
+renew=
+if [ "${OCE_TRUSTED_JOB:-}" != yes ]; then
 phase gateway-login-auth
 python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" >/dev/null
 python3 -I "$ROOT/scripts/hosted/gateway_login.py" --gateway "$gw" --gateway-file "$OCE_TEST_GW_DIR/gateway.json" --loop 120 >/dev/null &
 renew=$!
+fi
 watch_pid=''
 provider_created=no
 profile_created=no
 cleanup_provider() {
   rc=$?
   gateway_cleanup_failed=no
-  kill "$renew" 2>/dev/null || true
-  wait "$renew" 2>/dev/null || true
+  if [ -n "${renew:-}" ]; then
+    kill "$renew" 2>/dev/null || true
+    wait "$renew" 2>/dev/null || true
+  fi
   if [ -n "$watch_pid" ]; then
     if [ -n "${OCE_WATCH_STOP:-}" ]; then touch "$OCE_WATCH_STOP"; fi
     kill -TERM -- "-$watch_pid" 2>/dev/null || true
@@ -142,7 +147,12 @@ rm -f "$ENVOY_READY_FILE" "$OCE_WATCH_STOP"
 command -v setsid >/dev/null || { echo 'setsid is required for watcher cleanup' >&2; exit 1; }
 setsid bash "$ROOT/scripts/sandbox-identity.sh" watch-envoy > "$WORK_DIR/envoy-watch.log" 2>&1 &
 watch_pid=$!
-bash "$ROOT/scripts/sandbox-execute.sh"
+if [ "${OCE_TRUSTED_JOB:-}" = yes ]; then
+  phase sandbox-exec
+  python3 -I "$ROOT/scripts/trusted_control.py" install
+else
+  bash "$ROOT/scripts/sandbox-execute.sh"
+fi
 phase sandbox-envoy-ready
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   [ ! -s "$ENVOY_READY_FILE" ] || break
