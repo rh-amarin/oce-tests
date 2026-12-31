@@ -59,7 +59,7 @@ git -C "$ROOT" archive "$candidate" | tar -xf - -C "$tmp/oce-workspace"
 for f in gateway.json oidc.json callback-ca.pem; do cp "$OCE_INSTALL_INPUT/$f" "$tmp/oce-input/$f"; done
 # Reject any symlink, including ones hidden in the baseline checkout.
 [ -z "$(find "$tmp/oce-workspace" -type l -print -quit)" ] || { echo 'source contains a symlink' >&2; exit 1; }
-installer_sha=$(shasum -a 256 "$tmp/oce-workspace/install-oce.sh" | cut -d ' ' -f 1)
+installer_sha=$(openssl dgst -sha256 -r "$tmp/oce-workspace/install-oce.sh" | cut -d ' ' -f 1)
 image=$(cat "$ROOT/policies/installer-image")
 # A failed or interrupted create may have reached the server; attempt cleanup.
 created=yes
