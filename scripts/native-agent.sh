@@ -6,6 +6,7 @@ umask 077
 root=$(cd "$(dirname "$0")/.." && pwd)
 if [ "${OCE_TRUSTED_JOB:-}" = yes ]; then
   python3 -I "$root/scripts/gateway_job.py" repair
+  python3 -I "$root/scripts/result_metadata.py" turn "$WORK_DIR/decision" >> "$WORK_DIR/usage.jsonl"
   python3 -I "$root/scripts/native_agent.py" patch "$2" < "$WORK_DIR/decision"
   exit
 fi

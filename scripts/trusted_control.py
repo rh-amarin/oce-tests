@@ -15,7 +15,7 @@ LIVE = ('owned-install', 'install-phase', 'rounds.tsv', 'run-dir/keycloak/client
         'relay.json', 'cli-owner.json', 'cli-phase', 'run-dir/agent-diagnostic-phase', 'request', 'native-phase', 'trusted-phase', 'trusted-exit')
 FINAL = LIVE + ('state.json', 'cleanup.json', 'versions.json', 'candidates.tsv',
                 'verification.tsv', 'verification-repaired', 'challenge.sha256',
-                'direct-model-ready', 'fixes.jsonl', 'trusted-execution')
+                'direct-model-ready', 'usage.jsonl', 'fixes.jsonl', 'trusted-execution')
 ENV = ('ISSUE', 'REPOSITORY', 'OCE_TEST_PREFIX', 'GITHUB_RUN_ID', 'OCE_CHANNEL',
        'OCE_COMMIT', 'ENVOY_VERSION', 'OCE_PLANT_BUG', 'OCE_VERIFY_FIXTURE',
        'OCE_SSO_USERS', 'OCE_TEST_API_URL', 'KEYCLOAK_URL', 'KEYCLOAK_REALM',

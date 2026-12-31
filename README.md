@@ -3,6 +3,28 @@
 Scripts and notes for testing OpenClaw Enterprise (OCE) releases on an
 OpenShell gateway run by HyperShell.
 
+## Compatibility results
+
+Open the [results dashboard](results/index.html) by running
+`python3 -m http.server 8000 --bind 127.0.0.1 --directory results` and visiting
+[localhost](http://127.0.0.1:8000/). You can also download the HTML, open it
+directly and select [index.json](results/index.json) when prompted.
+
+The chart and filters show the latest published result per issue. Select a bar
+or issue number to inspect the tested commit, workflow run, retries and repair
+highlights. Validation fixtures and unpublished runs are excluded.
+
+The UTC start and elapsed seconds cover the test and repair step, including
+verification and retries. They exclude queueing, final cleanup and publication.
+For issues 44 through 110, these times come from Actions step metadata and
+retry counts come from issue reports. Retry counts exclude the initial attempt.
+Findings use fixed stage and verification labels. No model replies are published.
+
+Input and output tokens and USD costs are summed only when reported by the
+OCE turns, native repair response or Fullsend repair summary. Partial usage
+covers only available counters. Missing amounts are null, never estimated
+from a rate card. These figures are diagnostic, not a billing statement.
+
 ## What is here
 
 - `install-oce.sh`: installs OCE (standard Kubernetes install) and a PostgreSQL

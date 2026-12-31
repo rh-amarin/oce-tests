@@ -8,7 +8,18 @@
       "openshell_version": "0.1.13-rhaiv.3",
       "base_commit": "b1aa52b67c6c065fef3728d988047cfabc0464e3",
       "tested_commit": "b1aa52b67c6c065fef3728d988047cfabc0464e3",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/51613620962"
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/51613620962",
+      "started_at": "2026-12-24T15:22:37Z",
+      "duration_seconds": 1202,
+      "workflow": "fullsend",
+      "retries": 0,
+      "findings": [],
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cost_usd": null,
+        "scope": "unavailable"
+      }
     },
     "81": {
       "result": "PASS",
@@ -17,7 +28,18 @@
       "openshell_version": "0.1.13-rhaiv.3",
       "base_commit": "667c9226f335dbffe0c69547b7b925a08d023908",
       "tested_commit": "667c9226f335dbffe0c69547b7b925a08d023908",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52259867809"
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52259867809",
+      "started_at": "2026-12-28T08:53:29Z",
+      "duration_seconds": 1124,
+      "workflow": "fullsend",
+      "retries": 0,
+      "findings": [],
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cost_usd": null,
+        "scope": "unavailable"
+      }
     },
     "83": {
       "result": "PASS",
@@ -26,7 +48,18 @@
       "openshell_version": "0.1.14-rhaiv.0",
       "base_commit": "343aeeeda5e05058af81a96df300895777577640",
       "tested_commit": "343aeeeda5e05058af81a96df300895777577640",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52781144363"
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52781144363",
+      "started_at": "2026-12-30T15:42:57Z",
+      "duration_seconds": 1152,
+      "workflow": "fullsend",
+      "retries": 0,
+      "findings": [],
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cost_usd": null,
+        "scope": "unavailable"
+      }
     },
     "85": {
       "result": "PASS",
@@ -35,7 +68,18 @@
       "openshell_version": "0.1.14-rhaiv.0",
       "base_commit": "665a7a0fc5bab4a7e7d1e4f2669752f78e39f3e9",
       "tested_commit": "665a7a0fc5bab4a7e7d1e4f2669752f78e39f3e9",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52807110339"
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52807110339",
+      "started_at": "2026-12-30T17:55:31Z",
+      "duration_seconds": 1108,
+      "workflow": "native",
+      "retries": 0,
+      "findings": [],
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cost_usd": null,
+        "scope": "unavailable"
+      }
     },
     "91": {
       "result": "PASS",
@@ -44,7 +88,18 @@
       "openshell_version": "0.1.14-rhaiv.0",
       "base_commit": "aba138f44254767973b020a96cb8037d26a8881c",
       "tested_commit": "aba138f44254767973b020a96cb8037d26a8881c",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52934394659"
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52934394659",
+      "started_at": "2026-12-31T08:51:27Z",
+      "duration_seconds": 1182,
+      "workflow": "native",
+      "retries": 0,
+      "findings": [],
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cost_usd": null,
+        "scope": "unavailable"
+      }
     },
     "96": {
       "result": "PASS",
@@ -53,7 +108,18 @@
       "openshell_version": "0.1.14-rhaiv.0",
       "base_commit": "d12994509bc09074eb54dc7b8cace14e3000d2b0",
       "tested_commit": "d12994509bc09074eb54dc7b8cace14e3000d2b0",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52941834891"
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52941834891",
+      "started_at": "2026-12-31T10:18:04Z",
+      "duration_seconds": 1072,
+      "workflow": "native",
+      "retries": 0,
+      "findings": [],
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cost_usd": null,
+        "scope": "unavailable"
+      }
     },
     "100": {
       "result": "PASS",
@@ -62,7 +128,18 @@
       "openshell_version": "0.1.14-rhaiv.0",
       "base_commit": "1b42dc1f6d25b415dc7920e9c6550c88ddac6265",
       "tested_commit": "1b42dc1f6d25b415dc7920e9c6550c88ddac6265",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52968582857"
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52968582857",
+      "started_at": "2026-12-31T12:58:12Z",
+      "duration_seconds": 1142,
+      "workflow": "native",
+      "retries": 0,
+      "findings": [],
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cost_usd": null,
+        "scope": "unavailable"
+      }
     },
     "110": {
       "result": "PASS",
@@ -71,7 +148,18 @@
       "openshell_version": "0.1.14-rhaiv.0",
       "base_commit": "389a3d8cc3336377abc1b80a844eced70ab46df7",
       "tested_commit": "389a3d8cc3336377abc1b80a844eced70ab46df7",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52981499621"
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/52981499621",
+      "started_at": "2026-12-31T14:28:00Z",
+      "duration_seconds": 1182,
+      "workflow": "native",
+      "retries": 0,
+      "findings": [],
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cost_usd": null,
+        "scope": "unavailable"
+      }
     }
   }
 }

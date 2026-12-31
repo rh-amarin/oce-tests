@@ -7,7 +7,7 @@ import re
 import sys
 
 
-def infer(host, token, prompt):
+def infer(host, token, prompt, counters):
     if not re.fullmatch(r'oce-relay-[a-f0-9]{16}\.[a-z0-9.-]+', host):
         raise ValueError
     conn = http.client.HTTPSConnection(host, timeout=140)
@@ -16,7 +16,11 @@ def infer(host, token, prompt):
     response = conn.getresponse()
     if response.status != 200:
         raise ValueError
-    parts = [part['text'] for item in json.load(response)['output'] if item['type'] == 'message'
+    body = json.load(response)
+    usage = body.get('usage') or {}
+    counters.update({k: v for k, v in usage.items() if k in ('input_tokens', 'output_tokens', 'cost_usd')
+                     and type(v) in (int, float) and 0 <= v <= 10**10})
+    parts = [part['text'] for item in body['output'] if item['type'] == 'message'
              for part in item['content'] if part['type'] == 'output_text']
     return json.loads(''.join(parts))
 
@@ -80,5 +84,7 @@ if __name__ == '__main__':
     else:
         host = Path('host').read_text().strip()
         token = Path('token').read_text().strip()
-        print(json.dumps(decide(Path('source').read_text(), Path('failure').read_text(),
-                                lambda task: infer(host, token, task))))
+        counters = {}
+        decision = decide(Path('source').read_text(), Path('failure').read_text(),
+                          lambda task: infer(host, token, task, counters))
+        print(json.dumps(dict(decision, usage=counters)))
