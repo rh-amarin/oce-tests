@@ -41,6 +41,21 @@ separate OpenShell sandboxes. **A clean run goes from B to C and skips A.**
 | EnMaaS | Remote model service accessed through the relay. | Generate OCE replies and, only on the repair path, diagnose a failed installation. |
 | GitHub reporting App | A repository-scoped token can write issues, contents and PRs. A separate token reads branch protection. | Report on the issue, publish a verified result and request a protected merge when eligible. |
 
+## Why give each run its own inference proxy?
+
+The goal is to **grant temporary model access without sharing the long-lived
+EnMaaS API key with either agent**. The box called *Relay* in the diagram is
+the [inference proxy](../scripts/oce_inference_proxy.py). It runs as a Python
+pod in a separate OpenShift namespace. It authenticates calls with a temporary
+token, uses the shared key upstream and returns the model response.
+
+The [runner](../scripts/oce_relay.py) gives each proxy a one-hour deadline.
+The proxy allows only the Responses and Chat Completions endpoints, with
+a limit of 100 requests per process and four in flight at once. The repair
+sandbox policy further restricts A to Responses. Removing the proxy ends
+access through that token without rotating the shared key. The installer
+in B needs no model access.
+
 ## When does repair run?
 
 The [controller](../scripts/run-compatibility.sh) requires a confirmed
