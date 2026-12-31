@@ -186,11 +186,13 @@ if STUB_STOP_PHASE=model-source bash "$repo/scripts/run-compatibility.sh"; then 
 jq -e '.result == "INCONCLUSIVE" and .reason == "test setup stopped at model-source/template-create"' "$WORK_DIR/state.json" >/dev/null
 echo 'Compatibility retry checks passed.'
 
-# Exercise the native decision boundary and the shared candidate loop.
+# Exercise failure-only repair and the shared candidate loop.
 cat > "$repo/scripts/native-agent.sh" <<'EOS'
 set -eu
 [ -s "$WORK_DIR/relay.token" ]
 echo "$1" >> "$WORK_DIR/actions"
+jq -e '.result == "FAIL" and .failure_category == "missing-resource"' "$WORK_DIR/agent-result.json" >/dev/null
+jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null
 if [ "$1" = fix ]; then
   printf '{"cause":"script","fresh":false}\n' > "$2/out/result.json"
   printf '%s\n' '--- a/install-oce.sh' '+++ b/install-oce.sh' '@@ -1,2 +1,2 @@' ' #!/usr/bin/env bash' '-echo baseline' '+echo fixed' > "$2/out/patch.diff"
@@ -203,13 +205,14 @@ for scenario in pass repair permission evidence; do
   rc=0
   STUB_NATIVE=$scenario bash "$repo/scripts/run-compatibility.sh" || rc=$?
   [ ! -e "$WORK_DIR/relay.token" ]
+  if [ "$scenario" != repair ]; then [ ! -e "$WORK_DIR/actions" ]; fi
   case "$scenario" in
     pass) [ "$rc" = 0 ]; jq -e '.rounds==1 and .tested_sha==.base_sha' "$WORK_DIR/state.json" >/dev/null ;;
     repair)
       [ "$rc" = 0 ]
-      [ "$(cat "$WORK_DIR/actions")" = $'run\nfix' ]
+      [ "$(cat "$WORK_DIR/actions")" = fix ]
       jq -e '.rounds==2 and .candidate_sha==.tested_sha and .tested_sha!=.base_sha' "$WORK_DIR/state.json" >/dev/null ;;
     evidence) [ "$rc" != 0 ]; jq -e '.result=="INCONCLUSIVE"' "$WORK_DIR/state.json" >/dev/null ;;
-    permission) [ "$rc" != 0 ]; [ "$(cat "$WORK_DIR/actions")" = run ] ;;
+    permission) [ "$rc" != 0 ] ;;
   esac
 done

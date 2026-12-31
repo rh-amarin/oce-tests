@@ -41,7 +41,11 @@ with tempfile.TemporaryDirectory() as temp:
         assert 'postgress' in prompt and 'PRIVATE' not in prompt
         return {'action': 'repair', 'old': 'get svc postgress', 'new': 'get svc postgres'}
 
-    assert agent.decide('', '', lambda _: {'action': 'install'}) == {'action': 'install'}
+    def unexpected_call(_):
+        raise AssertionError('unexpected inference before an eligible installation failure')
+
+    for diagnostic in ('', 'setup failed', failure.replace('missing-resource', 'permission')):
+        assert agent.decide(source, diagnostic, unexpected_call) == {'action': 'stop'}
     for bad in (True, '', 'not in source', 'postgres', None, 'x\ny'):
         response = {'action': 'repair', 'old': bad, 'new': 'replacement'}
         assert agent.decide(source, failure, lambda _: response)['action'] == 'stop'
@@ -73,8 +77,8 @@ with tempfile.TemporaryDirectory() as temp:
 case "$6" in
   create) [ "${#8}" -le 19 ] || exit 1
           [[ "$*" == *--no-auto-providers* ]] && [[ "$*" != *" --provider "* ]] || exit 1 ;;
-  upload) test -s "$9/token" ;;
-  exec) echo '{"action":"install"}' ;;
+  upload) test -s "$9/token" && test -s "$9/source" && test -s "$9/failure" ;;
+  exec) echo '{"action":"repair","old":"get svc postgress","new":"get svc postgres"}' ;;
   delete) touch "$WORK_DIR/deleted" ;;
   *) exit 1 ;;
 esac
@@ -83,5 +87,13 @@ esac
     env = dict(PATH=str(d) + ':' + os.environ['PATH'], WORK_DIR=temp, OCE_TEST_GW_DIR=temp,
                OCE_INFERENCE_PROXY_HOST='oce-relay-0123456789abcdef.example.test',
                GITHUB_RUN_ID='52806060639', OCE_ATTEMPT='1')
-    subprocess.run(['bash', str(d / 'scripts/native-agent.sh'), 'run'], env=env, check=True)
+    launch = ['bash', str(d / 'scripts/native-agent.sh')]
+    assert subprocess.run(launch + ['run'], env=env).returncode == 2
+    assert not (d / 'native-phase').exists()
+    (d / 'input/repo').mkdir(parents=True)
+    (d / 'out').mkdir()
+    (d / 'input/repo/install-oce.sh').write_text(source)
+    (d / 'input/log.txt').write_text(failure)
+    subprocess.run(launch + ['fix', str(d)], env=env, check=True)
+    assert 'get svc postgres ' in (d / 'out/patch.diff').read_text()
     assert (d / 'deleted').exists()

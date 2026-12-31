@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# One short-lived decision sandbox on the per-run gateway, with no providers.
+# One short-lived repair sandbox on the per-run gateway, with no providers.
 set -euo pipefail
 umask 077
+[ "$#" = 2 ] && [ "$1" = fix ] && [ -s "$2/input/log.txt" ] && [ -s "$2/input/repo/install-oce.sh" ] || exit 2
 root=$(cd "$(dirname "$0")/.." && pwd)
 gw=$(cat "$OCE_TEST_GW_DIR/name")
 # OpenShell limits routable sandbox names to 19 characters.
-name="n${1:0:1}-$GITHUB_RUN_ID-$OCE_ATTEMPT"
+name="nf-$GITHUB_RUN_ID-$OCE_ATTEMPT"
 [ "${#name}" -le 19 ] || exit 1
 dir="$WORK_DIR/$name"
 mkdir -p "$dir/task"
@@ -14,12 +15,8 @@ cp "$WORK_DIR/relay.token" "$dir/task/token"
 host=${OCE_INFERENCE_PROXY_HOST:?}
 [[ "$host" =~ ^oce-relay-[a-f0-9]{16}\.[a-z0-9.-]+$ ]] || exit 1
 echo "$host" > "$dir/task/host"
-: > "$dir/task/source"
-: > "$dir/task/failure"
-if [ "$1" = fix ]; then
-  cp "$2/input/repo/install-oce.sh" "$dir/task/source"
-  cp "$2/input/log.txt" "$dir/task/failure"
-fi
+cp "$2/input/repo/install-oce.sh" "$dir/task/source"
+cp "$2/input/log.txt" "$dir/task/failure"
 cat > "$dir/policy.yaml" <<EOF
 version: 1
 filesystem_policy:
@@ -72,8 +69,4 @@ phase inference
 (ulimit -f 128; sandbox exec --no-login-shell --no-tty --workdir /sandbox/task --timeout 180 "$name" -- \
   python3 -I native_agent.py > "$dir/decision")
 phase decision
-if [ "$1" = fix ]; then
-  python3 -I "$root/scripts/native_agent.py" patch "$2" < "$dir/decision"
-else
-  jq -se 'length == 1 and .[0] == {"action":"install"}' "$dir/decision" >/dev/null
-fi
+python3 -I "$root/scripts/native_agent.py" patch "$2" < "$dir/decision"
