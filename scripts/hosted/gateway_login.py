@@ -91,6 +91,13 @@ def broker_token(gateway_id, attempts, delay, timeout):
 
 
 def login(gateway, record_path, attempts=5, delay=5, timeout=600):
+    if os.getenv('OCE_TRUSTED_JOB') == 'yes':
+        # The trusted sandbox already has the OCE account for the test gateway.
+        # GitHub OIDC and CI Trust stay on the runner.
+        subprocess.run([sys.executable, '-I', str(EXCHANGE.parent.parent / 'sa_login.py'),
+                        '--bundle', os.environ['SA_FILE'], '--gateway', gateway],
+                       check=True, timeout=timeout)
+        return
     record = json.loads(Path(record_path).read_text())
     gateway_id, endpoint, oidc = connection(record)
     access = broker_token(gateway_id, attempts, delay, timeout)

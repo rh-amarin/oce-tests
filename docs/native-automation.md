@@ -1,6 +1,6 @@
 # How the native OCE compatibility test runs
 
-The GitHub Actions runner starts the installer directly. On a clean run,
+GitHub Actions starts a trusted OpenShell sandbox (D). Its scripts launch the installer (B) directly. On a clean run,
 **OCE uses its own EnMaaS credential source for model calls**. A separate
 repair agent runs only after an eligible installation or verification failure and safe cleanup.
 
@@ -21,10 +21,10 @@ server version from the temporary HyperShell gateway.
 
 Read from top to bottom. Blue terminals mark scripts, teal arrows show
 service calls and purple boxes mark remote model inference. Solid arrows
-carry requests and dashed arrows carry replies. A, B and C identify
-separate OpenShell sandboxes. **A clean run goes from B to C and skips A.**
+carry requests and dashed arrows carry replies. A, B, C and D identify
+separate OpenShell sandboxes. **A clean run goes from D to B and back to D for testing C and skips A.**
 
-[![Swimlanes showing the GitHub runner launching installer B directly, optional repair in A, and independent verification of OCE agent C](native-swimlanes.svg)](native-swimlanes.svg)
+[![Swimlanes showing the GitHub runner launching trusted sandbox D, which starts installer B, optional repair in A, and independent verification of OCE agent C](native-swimlanes.svg)](native-swimlanes.svg)
 
 [Open the full-size diagram](native-swimlanes.svg)
 
@@ -32,31 +32,58 @@ separate OpenShell sandboxes. **A clean run goes from B to C and skips A.**
 
 | Execution environment | Identity and permissions | Actions |
 | --- | --- | --- |
-| GitHub-hosted Ubuntu VM | Per-job `GITHUB_TOKEN` reads repository data and writes issue status. Protected environment credentials give trusted scripts OpenShift and Keycloak access. | Authorize, prepare resources, select the candidate, verify the result and clean up. |
-| HyperShell control plane | CI Trust exchanges GitHub OIDC for short-lived `oce-fixer` tokens. A separate OCE platform account gets admin access on the temporary gateway. | Provision the run gateway and let OCE create sandbox C. The shared gateway stays in place. |
+| GitHub-hosted Ubuntu VM | Per-job `GITHUB_TOKEN` reads repository data and writes issue status. Protected environment credentials give trusted scripts OpenShift and Keycloak access. | Check authorization, launch D, recover cleanup records, verify final deletion and publish results. |
+| HyperShell control plane | CI Trust exchanges GitHub OIDC for short-lived `oce-fixer` tokens. A separate OCE platform account gets admin access on the test gateway only. | Provision two isolated gateways and let OCE create sandbox C. The shared gateway stays in place. |
+| OpenShell D · trusted scripts | Protected checkout, OpenShift, Keycloak, OCE gateway account and EnMaaS credentials. No GitHub token or model provider. | Run the compatibility loop, prepare each installation, start A and B, validate edits, commit candidates and independently test C. |
 | OpenShell B · installer | A scoped Kubernetes service account behind an OpenShell provider. No Secret reads or pod exec. | Check the installer hash and run `install-oce.sh` against the test namespaces. |
 | OpenShell A · repair | A temporary relay token, no automatic providers, and network access only to the repair relay's Responses endpoint. | Send the public candidate installer, failed stage and category to EnMaaS. Propose a single-line edit or stop. |
-| OpenShell C · OCE test agent | OCE's model connection, backed by a static EnMaaS credential source. | Answer two real prompts. The trusted runner decides whether they pass. |
+| OpenShell C · OCE test agent | OCE's model connection, backed by a static EnMaaS credential source. | Answer two real prompts. The trusted sandbox D decides whether they pass. |
 | IBM Cloud OpenShift | OCE workloads run in test namespaces. Only during repair, a temporary Python proxy pod runs in its own `oce-relay-…` namespace with the upstream EnMaaS key. | Run OCE and forward only repair requests through the proxy. |
 | EnMaaS | OCE connects directly. A connects via the repair proxy. | Generate OCE replies and, only on the repair path, diagnose a failed installation. |
 | GitHub reporting App | A repository-scoped token can write issues, contents and PRs. A separate token reads branch protection. | Report on the issue, publish a verified result and request a protected merge when eligible. |
 
+## Where does the coordination script run?
+
+The [launcher](../scripts/trusted-launch.sh) creates a separate, temporary
+gateway for D. Only the CI owner controls this gateway. OCE has admin rights
+on the other gateway, where B, A and C run. D starts from the pinned image
+with automatic providers disabled. The runner uploads a Git bundle of the
+protected revision, the CLI and an explicit set of credentials over OpenShell.
+It keeps GitHub OIDC and reporting tokens on the VM.
+
+The [trusted job](../scripts/trusted-job.sh) checks out the expected SHA,
+checks access to the test gateway and cluster, and runs
+[run-compatibility.sh](../scripts/run-compatibility.sh). D runs ordinary scripts.
+It never sources the proposed installer. B is the only sandbox that executes
+a candidate. D runs the original verification code from the protected checkout.
+D uses the OCE service account to authenticate to the test gateway.
+
+Each authorization request has a new random identifier. The runner repeats the
+GitHub gate and returns a decision for that request only. A timeout stops the
+attempt. During the run the runner collects only selected progress and recovery
+files, including the Keycloak client ID and repair namespace identity. At the end
+it checks the issue, run, prefix, base, candidate, challenge and execution status.
+For an edit it imports Git objects without checking out the candidate and checks
+ancestry and changed paths. The [transfer code](../scripts/trusted_control.py)
+excludes raw logs and token files. A transport failure blocks publication.
+There is no fallback to running the native test on the VM.
+
 ## Which component holds the EnMaaS key?
 
-**OCE uses the real key.** After installer B exits, the trusted runner checks
+**OCE uses the real key.** After installer B exits, the trusted sandbox D checks
 the running API and worker image pins. It then uses the protected environment's
 `ENMAAS_API_KEY` to create a static credential source through the
 [OCE API](../install-oce.sh). The connection template permits POST requests
 to EnMaaS Responses and Chat Completions. This tests OCE's own model
 integration on every native run, including repaired candidates and validation
-fixtures. The runner never uploads the key to the installer sandbox.
+fixtures. D never forwards the key to the installer sandbox.
 
 **The repair agent gets temporary access.** Only repair sandbox A uses the
 [proxy](../scripts/oce_inference_proxy.py) shown in the Relay lane. The proxy
 holds the upstream key and accepts a temporary token from A. The sandbox
-policy permits only Responses requests. The [runner](../scripts/oce_relay.py)
+policy permits only Responses requests. The [trusted script](../scripts/oce_relay.py)
 sets a one-hour deadline. The proxy limits calls to 100 per process and four
-in flight. The runner tears it down before retesting.
+in flight. D tears it down before retesting.
 
 Deleting the repair proxy invalidates access through its token. It does
 not revoke the real key stored in OCE. If cleanup is uncertain, investigate
@@ -77,17 +104,17 @@ failure goes **04 → 03 → 02 → 04**.
 | Credential errors, image integrity failures, timeouts, missing evidence, network or permission failures | Stop and report. Never infer a script fix from these alone. |
 
 The [step 04 checks](../scripts/native_verification.py) run on the trusted
-runner. Only a verified step 02 success for the current SHA can enter this
+sandbox D. Only a verified step 02 success for the current SHA can enter this
 path. A cannot edit the agent, challenge or verification stages. If the
 evidence does not establish an installer defect, A should stop.
 
-After verified cleanup, the runner rechecks authorization and starts A
+After verified cleanup, D requests fresh authorization from Actions and starts A
 only if another attempt remains. The [repair agent](../scripts/native_agent.py)
-can suggest one literal replacement. The runner checks the patch, applies
+can suggest one literal replacement. D checks the patch, applies
 it in a separate worktree, checks shell syntax and commits it before testing.
 A fresh B runs that exact candidate with pinned OCE images. There are at most
 three installation attempts, with 45 minutes for each sandbox execution,
-eight minutes per repair sandbox and 185 minutes for the controller.
+eight minutes per repair sandbox and 180 minutes for D inside a 185-minute launch step.
 
 ## What counts as a pass?
 
@@ -96,9 +123,8 @@ checks its readiness reply for `OCE_READY`, verifies deployments and sends a
 fresh random challenge. The second reply must match exactly. Despite its
 historical filename, the verifier uses OpenShell directly.
 
-The runner records the challenge hash and the **tested candidate SHA**.
-It revokes temporary access and verifies deletion of the installation,
-relay and run gateway. Uncertain cleanup blocks publication. The issue
+D records the challenge hash and the **tested candidate SHA**.
+Actions deletes the trusted gateway, revokes temporary access and verifies deletion of the installation, relay and test gateway. Uncertain cleanup blocks publication. The issue
 receives a sanitized report even when no PR is eligible.
 
 | Outcome | Publication |
@@ -119,7 +145,7 @@ apply `oce/native`. A local-only candidate uses a mistyped model API path.
 Step 02 must install it successfully. Step 04 reads the deployed installation
 configuration and rejects the mismatch before OCE receives the key.
 
-The runner requires verified cleanup and an agent edit that restores
+D requires verified cleanup and an agent edit that restores
 `install-oce.sh` byte for byte. It commits the edit, runs step 02 again
 in a fresh sandbox, and repeats all step 04 checks. The issue shows both
 candidate SHAs, the failure code and the fresh challenge hash. Validation
@@ -135,6 +161,6 @@ before the direct OCE credential change.
   uses the default latest release. Look for one attempt, a challenge hash and
   no repair phase.
 - [Controlled failure · issue #92](https://github.com/rh-amarin/oce-tests/issues/92)
-  sets **Planted test bug** to `yes`. The runner applies the fixture to a
+  sets **Planted test bug** to `yes`. The former runner implementation applied the fixture to a
   local candidate only. Look for a failed render stage followed by a repaired
   candidate and a fresh challenge. This mode cannot publish a PR.

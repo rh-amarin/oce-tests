@@ -166,7 +166,7 @@ jobs:
           nohup bash scripts/status-comment.sh watch > "$RUNNER_TEMP/status.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/status.pid"
 
-      - name: Stage secrets (files, mode 0600, runner only)
+      - name: Stage protected job credentials (mode 0600)
         env:
           OCE_TEST_API_URL: ${{ secrets.OCE_TEST_API_URL }}
           OCE_TEST_CA: ${{ secrets.OCE_TEST_CA }}
@@ -327,10 +327,26 @@ jobs:
           printf '%s' "${KEYCLOAK_ADMIN_CLIENT_SECRET:-}" > "$SECRETS_DIR/kc-secret"
           export OCE_REDACT_VARS="KEYCLOAK_ADMIN_CLIENT_SECRET"
           rc=0
-          bash scripts/run-compatibility.sh || rc=$?
+          if [ "$OCE_NATIVE" = true ]; then
+            bash scripts/trusted-launch.sh || rc=$?
+          else
+            bash scripts/run-compatibility.sh || rc=$?
+          fi
           result=$(jq -r '.result // "FAIL"' "$WORK_DIR/state.json" 2>/dev/null || echo FAIL)
           echo "result=$result" >> "$GITHUB_OUTPUT"
           [ "$rc" = 0 ] && [ "$result" = PASS ]
+
+      - name: Delete trusted gateway and verify absence
+        if: always() && env.OCE_NATIVE == 'true'
+        id: trusted_cleanup
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          export HYPERSHELL_CONFIG=$OCE_GW_DIR/hsctl-config.yaml
+          mkdir -p "$OCE_GW_DIR"
+          bash scripts/hosted/gateway-down.sh > "$OCE_GW_DIR/delete.log" 2>&1
+          [ ! -e "$OCE_GW_DIR/name" ] || [ -e "$OCE_GW_DIR/deleted" ]
 
       - name: Delete the install
         id: cleanup
@@ -383,17 +399,22 @@ jobs:
         id: native
         env:
           GH_TOKEN: ${{ github.token }}
+          TRUSTED_CLEANUP: ${{ steps.trusted_cleanup.outcome }}
           INSTALL: ${{ steps.install.outcome }}
           CLEANUP: ${{ steps.cleanup.outcome }}
           GATEWAY: ${{ steps.external_gateway.outcome }}
         run: |
           set -euo pipefail
           if [ -e "$WORK_DIR/relay.json" ]; then python3 -I scripts/oce_relay.py stop "$WORK_DIR"; fi
-          if [ "$CLEANUP/$GATEWAY" = success/success ] && [ -e "$OCE_TEST_GW_DIR/deleted" ] &&
+          if [ "$CLEANUP/$GATEWAY/$TRUSTED_CLEANUP" = success/success/success ] && [ -e "$OCE_GW_DIR/deleted" ] && [ -e "$OCE_TEST_GW_DIR/deleted" ] &&
              [ ! -e "$WORK_DIR/relay.token" ] && jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null; then
             touch "$WORK_DIR/native-clean"
           fi
-          [ "$INSTALL" = success ] || exit 0
+          if [ "$INSTALL" != success ] || [ ! -e "$WORK_DIR/trusted-verified" ]; then
+            jq 'if .result=="PASS" then .result="INCONCLUSIVE" | .reason="trusted execution not verified" else . end' "$WORK_DIR/state.json" > "$WORK_DIR/tmp"
+            mv "$WORK_DIR/tmp" "$WORK_DIR/state.json"
+            exit 0
+          fi
           if [ ! -e "$WORK_DIR/native-clean" ]; then
             jq '.result="INCONCLUSIVE" | .reason="cleanup could not be verified"' "$WORK_DIR/state.json" > "$WORK_DIR/tmp"
             mv "$WORK_DIR/tmp" "$WORK_DIR/state.json"

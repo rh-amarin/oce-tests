@@ -4,7 +4,14 @@ set -euo pipefail
 umask 077
 set +x
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-: "${WORK_DIR:?}" "${ISSUE:?}" "${OCE_GW_DIR:?}" "${REPOSITORY:?}" "${GH_TOKEN:?}" "${ENMAAS_API_KEY_FILE:?}"
+: "${WORK_DIR:?}" "${ISSUE:?}" "${OCE_GW_DIR:?}" "${REPOSITORY:?}" "${ENMAAS_API_KEY_FILE:?}"
+authorized() {
+  if [ "${OCE_TRUSTED_JOB:-}" = yes ]; then
+    python3 -I "$ROOT/scripts/trusted_control.py" authorize
+  else
+    python3 -I "$ROOT/scripts/gate.py" --repo "$REPOSITORY" --issue "$ISSUE"
+  fi
+}
 base=$(git -C "$ROOT" rev-parse --verify 'HEAD^{commit}')
 mkdir -p "$WORK_DIR"; chmod 700 "$WORK_DIR"
 candidate=$base
@@ -51,7 +58,7 @@ step=''
 category=''
 agent_diag=null
 for round in 1 2 3; do
-  if ! python3 -I "$ROOT/scripts/gate.py" --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null; then
+  if ! authorized >/dev/null; then
     result=INCONCLUSIVE; reason='issue authorization was removed or cannot be verified'; break
   fi
   result=INCONCLUSIVE
@@ -153,7 +160,7 @@ for round in 1 2 3; do
     actionable=yes
   fi
   [ "$actionable" = yes ] && [ "$round" -lt 3 ] && [ -n "$step" ] && [ "$step" != unknown ] || break
-  if ! python3 -I "$ROOT/scripts/gate.py" --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null; then
+  if ! authorized >/dev/null; then
     result=INCONCLUSIVE; reason='issue authorization was removed or cannot be verified'; break
   fi
   dir="$WORK_DIR/fix/round-$round"

@@ -8,6 +8,11 @@ version=$(jq -er '.version | select(test("^[A-Za-z0-9._+-]{1,80}$"))' "$w/opensh
 printf '### OpenShell compatibility test for #%s\n\n' "$ISSUE"
 jq -r '"**\(.result)** — \(.reason)\n\nAttempts: \(.rounds)/3. Tested commit: `\(if .tested_sha == "" then "unverified" else .tested_sha end)`."' "$state"
 printf '\nOCE `%s` (%s), HyperShell OpenShell `%s`.\n' "$revision" "${OCE_CHANNEL:-latest}" "$version"
+if [ -e "$w/trusted-execution" ]; then echo "Orchestration and verification ran in the trusted OpenShell sandbox."
+elif [ -s "$w/launch-phase" ]; then
+  phase=$(cat "$w/trusted-phase" 2>/dev/null || cat "$w/launch-phase")
+  case "$phase" in gateway|stage|create|policy|upload|execute|evidence|inputs|tools|checkout|test-gateway|cluster|missing-[a-z]*) echo "Trusted sandbox stopped during $phase." ;; esac
+fi
 if [ -e "$w/direct-model-ready" ]; then echo "OCE verified its direct EnMaaS credential source."; fi
 if [ -s "$w/native-phase" ]; then
   phase=$(cat "$w/native-phase")
@@ -27,11 +32,11 @@ if [ -e "$w/verification-repaired" ]; then
   echo "Step 04 → 03 → 02. After verified cleanup, the agent edit restored the original installer byte for byte."
 fi
 if [ -s "$w/challenge.sha256" ] && grep -Eq '^[0-9a-f]{64}$' "$w/challenge.sha256"; then
-  printf '\nRunner verified deployment and exact fresh OCE agent reply. Challenge SHA-256 `%s`.\n' "$(cat "$w/challenge.sha256")"
+  printf '\nTrusted OpenShell sandbox verified deployment and exact fresh OCE agent reply. Challenge SHA-256 `%s`.\n' "$(cat "$w/challenge.sha256")"
 else
   printf '\nIndependent agent challenge unverified.\n'
 fi
-if [ -e "$w/native-clean" ]; then echo "Cleanup verified for install, temporary gateway and any repair relay."
+if [ -e "$w/native-clean" ]; then echo "Cleanup verified for install, both temporary gateways and any repair relay."
 else echo "Cleanup unverified. Automatic merge blocked."; fi
 if [ "${OCE_PLANT_BUG:-}" = yes ]; then echo "Validation only. No PR or merge."; fi
 printf '\n[Actions run](%s)\n' "$RUN_URL"

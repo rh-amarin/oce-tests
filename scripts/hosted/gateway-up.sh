@@ -12,8 +12,9 @@ ROOT=$(cd "$H/../.." && pwd)
 MODE=${OCE_GW_MODE:-fullsend}
 case "$MODE" in
   fullsend) : "${OCE_VERTEX_KEY_FILE:?}" "${ANTHROPIC_VERTEX_PROJECT_ID:?}" ;;
+  trusted) ;;
   external) : "${OCE_SA_FILE:?Set OCE_SA_FILE}" "${OCE_PSA_FILE:?Set OCE_PSA_FILE}" ;;
-  *) echo "gateway-up: OCE_GW_MODE must be fullsend or external" >&2; exit 2 ;;
+  *) echo "gateway-up: OCE_GW_MODE must be fullsend, trusted or external" >&2; exit 2 ;;
 esac
 mkdir -p "$OCE_GW_DIR"
 rm -f "$OCE_GW_DIR/ready" "$OCE_GW_DIR/failed"
@@ -90,6 +91,12 @@ for i in $(seq 1 24); do
   sleep 15
 done
 
+if [ "$MODE" = trusted ]; then
+  # Only the CI owner. No OCE admin grant and no model provider.
+  openshell -g "$name" status >/dev/null || fail "trusted gateway did not become ready"
+  touch "$OCE_GW_DIR/ready"
+  exit 0
+fi
 if [ "$MODE" = external ]; then
   # The credential OCE stores. A service account may not create gateway service
   # accounts, so OCE uses a REST-created PlatformServiceAccount (OCE_PSA_FILE,

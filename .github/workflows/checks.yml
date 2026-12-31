@@ -20,6 +20,7 @@ jobs:
       - name: Tests (T1-T5, no cluster)
         run: |
           python3 -I tests/test-native.py
+          python3 -I tests/test-trusted-control.py
           bash tests/run.sh
           bash tests/test-sandbox-install.sh
           bash tests/test-sandbox-execute.sh
