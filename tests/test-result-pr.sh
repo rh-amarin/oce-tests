@@ -5,7 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 repo=$tmp/repo bare=$tmp/remote.git
 mkdir -p "$repo/scripts" "$tmp/work" "$tmp/bin"
-cp "$ROOT/scripts/open-learning-pr.sh" "$repo/scripts/"
+cp "$ROOT/scripts/result_metadata.py" "$ROOT/scripts/open-learning-pr.sh" "$repo/scripts/"
 printf '#!/bin/sh\necho baseline\n' > "$repo/install-oce.sh"
 chmod +x "$repo/install-oce.sh"
 git init --bare -q "$bare"

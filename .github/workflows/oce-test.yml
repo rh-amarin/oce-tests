@@ -328,12 +328,14 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           printf '%s' "${KEYCLOAK_ADMIN_CLIENT_SECRET:-}" > "$SECRETS_DIR/kc-secret"
           export OCE_REDACT_VARS="KEYCLOAK_ADMIN_CLIENT_SECRET"
+          date +%s > "$WORK_DIR/test-started"
           rc=0
           if [ "$OCE_NATIVE" = true ]; then
             bash scripts/trusted-launch.sh || rc=$?
           else
             bash scripts/run-compatibility.sh || rc=$?
           fi
+          date +%s > "$WORK_DIR/test-ended"
           result=$(jq -r '.result // "FAIL"' "$WORK_DIR/state.json" 2>/dev/null || echo FAIL)
           echo "result=$result" >> "$GITHUB_OUTPUT"
           [ "$rc" = 0 ] && [ "$result" = PASS ]

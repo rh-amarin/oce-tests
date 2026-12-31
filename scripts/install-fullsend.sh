@@ -178,8 +178,15 @@ if [ "${OCE_NATIVE:-}" = true ]; then
   touch "$WORK_DIR/direct-model-ready"
   unset ENMAAS_API_KEY_FILE
 fi
+# Record only numeric counters, including when a turn returns the wrong reply.
+agent_turn() {
+  local rc=0
+  bash "$ROOT/install-oce.sh" "$1" || rc=$?
+  python3 -I "$ROOT/scripts/result_metadata.py" turn "$RUN_DIR/agent-result.json" >> "$WORK_DIR/usage.jsonl"
+  return "$rc"
+}
 phase agent
-bash "$ROOT/install-oce.sh" agent
+agent_turn agent
 # The agent result is not sufficient by itself: check the real deployment state.
 phase verify-deployments
 kubectl --kubeconfig "$KUBECONFIG" -n "$OCE_PREFIX-system" rollout status deploy/openclaw-enterprise-api --timeout=60s >/dev/null
@@ -189,7 +196,7 @@ python3 -I "$ROOT/scripts/oce_verify_deployments.py"
 phase verify-agent
 rm -f "$RUN_DIR/agent-result.json"
 challenge="OCE_READY_$(openssl rand -hex 24)"
-OCE_VERIFY_TOKEN="$challenge" bash "$ROOT/install-oce.sh" chat >/dev/null
+OCE_VERIFY_TOKEN="$challenge" agent_turn chat >/dev/null
 if [ "${OCE_NATIVE:-}" = true ]; then
   jq -e --arg expected "$challenge" '.outcome.status == "ok" and .outcome.terminalReply.text == $expected' "$RUN_DIR/agent-result.json" >/dev/null
   printf '%s' "$challenge" | sha256sum | cut -d' ' -f1 > "$WORK_DIR/challenge.sha256"

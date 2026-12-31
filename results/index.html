@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OCE · Compatibility results</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#15293e;--muted:#586d80;--line:#dce4eb;--green:#006654;--blue:#245aca}
+body{margin:0;background:#f3f6f9;color:var(--ink);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{max-width:1160px;margin:auto;padding:0 28px}
+header{background:#10283e;color:white;border-top:4px solid #35dcc1}
+header>div,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header>div{padding-block:20px}
+nav{font-size:14px}
+a{color:var(--blue);text-decoration:none;font-weight:600}
+a:hover{text-decoration:underline}
+header a{color:#c6e7ff}
+.brand{display:flex;gap:12px;align-items:center;font-size:16px;font-weight:650}
+h1,h2,p{margin:0}
+h1{font-size:clamp(28px,4vw,40px);letter-spacing:-.045em;line-height:1.2}
+h2{font-size:18px;letter-spacing:-.02em}
+.title{margin:32px 0 22px}
+p,small,dt,footer{color:var(--muted)}
+.title p{margin-top:7px}
+section,.stats{background:white;border:1px solid var(--line);border-radius:16px;box-shadow:0 3px 8px #18304a04}
+section{padding:22px;min-width:0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);padding:20px 0}
+.stats div{padding:0 24px;border-left:1px solid var(--line)}
+.stats div:first-child{border:0}
+.stats b{display:block;font-size:28px;letter-spacing:-.04em}
+.stats div:first-child b{color:var(--green)}
+.grid{display:grid;grid-template-columns:1.3fr 1fr;gap:18px;margin:18px 0}
+button,select,input{font:inherit;color:inherit;cursor:pointer;background:white;border:1px solid #cdd8e1;border-radius:8px;padding:7px 11px}
+input{cursor:text;min-width:0;width:210px}
+button:hover,select:hover{border-color:var(--blue)}
+:focus-visible{outline:3px solid #eb9a22;outline-offset:2px}
+#chart{display:flex;gap:4px;margin:20px 0 8px;overflow-x:auto;background:repeating-linear-gradient(0deg,#e9eef3 0 1px,transparent 1px 48px)}
+#chart button{min-width:44px;flex:1;display:flex;flex-direction:column;justify-content:end;align-items:center;border:0;background:none;font-size:12px;height:228px;padding:0}
+#chart button:focus-visible{outline-offset:-3px}
+#chart i{width:64%;max-width:38px;border-radius:6px 6px 0 0;background:#89d9ca;margin-top:6px}
+#chart button[aria-pressed=true] i,#chart button:hover i{background:#007c70}
+#chart span{background:white;padding-top:7px;width:100%;font-weight:600}
+#detail{border-top:4px solid #0a8678;padding-top:18px}
+.pill{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.03em;color:#87500a;background:#fff0d6;padding:3px 10px;border-radius:15px}
+.pass{color:#006452;background:#d9f7ec}
+.fail{color:#a62339;background:#ffeaef}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:17px 0}
+dt,.stats p,small,footer,th{font-size:13px}
+dd{margin:1px 0;font-weight:600;overflow-wrap:anywhere}
+.note{padding:11px 14px;background:#eff6fb;border-radius:10px;font-size:14px;margin-bottom:14px}
+.note p{color:#314d64}
+.scroll{overflow:auto}
+table{width:100%;border-collapse:collapse;white-space:nowrap;margin-top:14px;text-align:left;font-size:14px}
+th,td{padding:11px 12px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:550;background:#f5f8fa}
+tr.active{background:#edfaf6}
+td button{color:var(--blue);font-weight:650;border:0;padding:2px;background:none}
+td button:hover{text-decoration:underline}
+footer{padding:20px 0 40px}
+[hidden]{display:none!important}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr;row-gap:16px}.stats div:nth-child(3){border:0}}
+@media(max-width:550px){main,header>div{padding-inline:14px}section{padding:15px}.stats div{padding:0 13px}.stats b{font-size:23px}nav{gap:9px}input{width:100%}#chart button{min-width:41px}dd{font-size:14px}}
+</style>
+<header><div>
+<div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#4be0c3" stroke-width="2.5" aria-hidden="true"><path d="M16 2 29 9v14l-13 7-13-7V9Z"/><path d="m9 16 5 5 9-10"/></svg>OpenClaw Enterprise</div>
+<nav><a id="raw" href="index.json">Results JSON ↓</a><a href="https://github.com/rh-amarin/oce-tests">GitHub ↗</a></nav>
+</div></header>
+<main>
+<div class="title"><h1>Compatibility results</h1><p>OCE on OpenShell · Latest published test per issue · All times UTC</p></div>
+<p id="message" role="status">Loading results…</p>
+<label hidden id="picker">Open results/index.json <input type="file" id="file" accept=".json"></label>
+<div id="dashboard" hidden>
+<div class="stats" id="stats"></div>
+<div class="grid">
+<section><div class="row"><h2>Test duration</h2><small>Minutes and seconds</small></div>
+<div id="chart" aria-label="Recent tests by issue"></div>
+<small>Up to 10 latest results, oldest first. Select a bar to inspect a test.</small>
+</section>
+<section id="detail" aria-live="polite" tabindex="-1"></section>
+</div>
+<section><div class="row"><h2>Published tests</h2><nav>
+<input id="search" type="search" placeholder="Issue, version or SHA" aria-label="Search results">
+<select id="workflow" aria-label="Workflow"><option value="">All workflows</option><option value="native">Native</option><option value="fullsend">Fullsend</option></select>
+<select id="filter" aria-label="Result"><option value="">All results</option><option>PASS</option><option>FAIL</option><option>INCONCLUSIVE</option><option value="retry">With retries</option></select>
+</nav></div>
+<div class="scroll"><table><thead><tr><th>Issue</th><th>Started (UTC)</th><th>Result</th><th>Workflow</th><th>OCE</th><th>OpenShell</th><th>Duration</th><th>Retries</th><th>Cost (USD)</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="empty" hidden>No matching results.</p>
+</section>
+<footer>Duration covers installation, repairs and verification. Queue time and final cleanup are excluded. * Partial usage covers reported amounts only. Missing values do not imply free inference. Validation fixtures and unpublished runs are excluded.</footer>
+</div>
+</main>
+<script>
+'use strict';
+const embedded = null;
+const repo='https://github.com/rh-amarin/oce-tests';
+const byId=id=>document.getElementById(id);
+const esc=value=>String(value??'—').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const time=s=>Number.isFinite(s)?Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s':'—';
+const date=t=>t.started_at?esc(t.started_at.replace('T',' ').replace('Z','')):'—';
+const count=n=>Number.isFinite(n)?n.toLocaleString('en-US'):'—';
+const cost=u=>Number.isFinite(u?.cost_usd)?'$'+u.cost_usd.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:10})+(u.scope==='partial'?' *':''):'Not reported';
+const short=sha=>esc(sha?.slice(0,8)||'—');
+const flow=t=>({native:'Native',fullsend:'Fullsend'})[t.workflow]||'—';
+const pill=t=>'<span class="pill '+(t.result==='PASS'?'pass':t.result==='FAIL'?'fail':'')+'">'+esc(t.result)+'</span>';
+let tests=[];
+function select(t){
+  const u=t.usage;
+  const tokens=u?.input_tokens!=null||u?.output_tokens!=null?count(u.input_tokens)+' in / '+count(u.output_tokens)+' out':'Not reported';
+  const commit=/^[a-f0-9]{40}$/.test(t.tested_commit)?'<a href="'+repo+'/commit/'+t.tested_commit+'">'+short(t.tested_commit)+' ↗</a>':'—';
+  const run=t.run?.split('/').pop();
+  const facts=[['Started (UTC)',date(t)],['Duration',time(t.duration_seconds)],['Tested commit',commit],['Retries',count(t.retries)],['Tokens',tokens],['Inference cost',cost(u)]];
+  const notes=t.findings?.length?t.findings:[t.result==='PASS'&&t.tested_commit===t.base_commit?'Passed without an installer change.':'See the workflow run for details.'];
+  byId('detail').innerHTML='<div class="row"><h2>Issue #'+t.id+' · '+flow(t)+'</h2>'+pill(t)+'</div><dl>'+
+    facts.map(([key,v])=>'<div><dt>'+key+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>'+
+    (u?.scope==='partial'?'<p><small>* Partial usage. Some counters were unavailable.</small></p>':'')+
+    '<div class="note"><b>Findings</b>'+notes.map(n=>'<p>'+esc(n)+'</p>').join('')+'</div>'+
+    '<nav><a href="'+repo+'/issues/'+t.id+'">Issue #'+t.id+' ↗</a>'+(/^\d+$/.test(run)?'<a href="'+repo+'/actions/runs/'+run+'">Workflow run ↗</a>':'')+'</nav>';
+  document.querySelectorAll('#chart button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===t.id)));
+  document.querySelectorAll('#rows tr').forEach(r=>r.classList.toggle('active',r.dataset.id===t.id));
+}
+function render(){
+  const query=byId('search').value.toLowerCase().trim(), flowFilter=byId('workflow').value, filter=byId('filter').value;
+  const shown=tests.filter(t=>(!flowFilter||t.workflow===flowFilter)&&(!filter||(filter==='retry'?t.retries>0:t.result===filter))&&
+    ['#'+t.id,t.oce_channel,t.oce_revision,t.openshell_version,t.tested_commit].join(' ').toLowerCase().includes(query));
+  const durations=shown.map(t=>t.duration_seconds).filter(Number.isFinite);
+  const average=durations.length?Math.round(durations.reduce((a,b)=>a+b)/durations.length):null;
+  const stats=[['Passed',shown.filter(t=>t.result==='PASS').length+' / '+shown.length],['Average time',time(average)],
+    ['With retries',shown.filter(t=>t.retries>0).length],['OpenShell versions',new Set(shown.map(t=>t.openshell_version).filter(Boolean)).size]];
+  byId('stats').innerHTML=stats.map(([k,v])=>'<div><p>'+k+'</p><b>'+v+'</b></div>').join('');
+  byId('empty').hidden=!!shown.length;
+  document.querySelector('.grid').hidden=!shown.length;
+  const recent=shown.slice(0,10).reverse();
+  const max=Math.max(1,...recent.map(t=>t.duration_seconds||0));
+  byId('chart').innerHTML=recent.map(t=>'<button data-id="'+t.id+'" title="'+date(t)+' · '+time(t.duration_seconds)+'">'+
+    time(t.duration_seconds).replace('m ',':').replace('s','')+'<i style="height:'+Math.round(155*(t.duration_seconds||0)/max)+'px"></i><span>#'+t.id+'</span></button>').join('');
+  byId('chart').scrollLeft=byId('chart').scrollWidth;
+  byId('rows').innerHTML=shown.map(t=>'<tr data-id="'+t.id+'"><td><button data-id="'+t.id+'">#'+t.id+'</button></td>'+
+    [date(t),pill(t),flow(t),esc(t.oce_channel)+' · '+short(t.oce_revision),esc(t.openshell_version),time(t.duration_seconds),count(t.retries),cost(t.usage)].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('');
+  if(shown.length)select(shown[0]);
+}
+function load(data){
+  tests=Object.entries(data.tests).filter(([id])=>/^\d+$/.test(id)).map(([id,t])=>({...t,id})).sort((a,b)=>(b.started_at||'').localeCompare(a.started_at||''));
+  render();
+  byId('dashboard').hidden=false;
+  byId('message').hidden=true;
+  if(embedded||location.protocol==='file:'){
+    byId('raw').href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+    byId('raw').download='index.json';
+  }
+}
+function error(){
+  byId('message').hidden=false;
+  byId('message').textContent='Unable to load the results automatically. Select the JSON file below.';
+  byId('picker').hidden=false;
+}
+document.addEventListener('click',e=>{
+  const button=e.target.closest('button[data-id]');
+  if(!button)return;
+  select(tests.find(t=>t.id===button.dataset.id));
+  if(button.closest('table'))byId('detail').focus();
+});
+for(const id of ['search','workflow','filter'])byId(id).addEventListener('input',render);
+byId('file').onchange=e=>e.target.files[0]?.text().then(JSON.parse).then(load).catch(error);
+if(embedded)load(embedded);
+else fetch('index.json',{cache:'no-store'}).then(r=>r.json()).then(load).catch(error);
+</script>
+</html>

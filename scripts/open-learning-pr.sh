@@ -83,9 +83,10 @@ openshell_version=''
 if [ -s "$W/openshell.json" ] && jq -e '.version | type == "string" and test("^[A-Za-z0-9._+-]{1,80}$")' "$W/openshell.json" >/dev/null; then
   openshell_version=$(jq -r .version "$W/openshell.json")
 fi
-jq --arg issue "$ISSUE" --arg result "$result" --arg channel "$channel" --arg revision "$revision" --arg base "$base" \
+metadata=$(python3 -I "$ROOT/scripts/result_metadata.py" "$W")
+jq --argjson metadata "$metadata" --arg issue "$ISSUE" --arg result "$result" --arg channel "$channel" --arg revision "$revision" --arg base "$base" \
   --arg openshell "$openshell_version" --arg tested "$tested" --arg run "https://github.com/$REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-  '.tests[$issue] = {result:$result,oce_channel:$channel,oce_revision:$revision,openshell_version:$openshell,base_commit:$base,tested_commit:$tested,run:$run}' \
+  '.tests[$issue] = ($metadata + {result:$result,oce_channel:$channel,oce_revision:$revision,openshell_version:$openshell,base_commit:$base,tested_commit:$tested,run:$run})' \
   "$index" > "$W/index.json"
 cp "$W/index.json" "$index"
 git -C "$worktree" add -- results/index.json
