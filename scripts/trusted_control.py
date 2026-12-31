@@ -47,9 +47,9 @@ def policy(credential):
                     'kubectl','helm','python3*','openshell','getent','node')])))
 
 
-def authorize(work):
+def authorize(work, operation='authorize'):
     # A new request for every gate. Never forward a GitHub token to the gateway.
-    nonce = secrets.token_hex(16)
+    nonce = operation + '-' + secrets.token_hex(16)
     request = work / 'request'
     request.write_text(nonce)
     try:
@@ -149,8 +149,8 @@ if __name__ == '__main__':
         root = Path(sys.argv[2])
         (root/'environment').write_text(''.join(f'{k}={os.environ.get(k,"")}\0' for k in ENV))
         print(json.dumps(policy(json.loads((root/'sa.json').read_text())['credential'])))
-    elif mode == 'authorize':
-        sys.exit(0 if authorize(work) else 1)
+    elif mode in ('authorize','provision','revoke'):
+        sys.exit(0 if authorize(work, mode) else 1)
     elif mode == 'snapshot':
         print(json.dumps(snapshot(work,sys.argv[2]=='final')))
     elif mode == 'receive':

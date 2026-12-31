@@ -67,6 +67,13 @@ phase sandbox-create
 if ! openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox create --name "$OCE_EXEC_NAME" --from "$image" \
   --policy "$ROOT/.fullsend/policies/oce-install.yaml" --provider oce-test-kube --no-auto-providers \
   --no-tty --detach -- /bin/sleep 3600 >"$tmp/create.log" 2>&1; then
+  if [ "${OCE_TRUSTED_JOB:-}" = yes ]; then
+    # Retain only fixed categories if an unsuccessful create also fails deletion.
+    if grep -Eiq 'permission|forbidden|unauthorized|denied' "$tmp/create.log"; then echo 'permission denied' >&2
+    elif grep -Eiq 'unavailable|connect|transport|proxy' "$tmp/create.log"; then echo 'cannot reach gateway' >&2
+    elif grep -Eiq 'file|directory|not found' "$tmp/create.log"; then echo 'No such file' >&2
+    elif grep -Eiq 'certificate|TLS' "$tmp/create.log"; then echo 'TLS' >&2; fi
+  fi
   # Only fixed categories leave this private file; never expose raw CLI output.
   if grep -Eiq 'unexpected argument|unknown (flag|option)|unrecognized (argument|option)' "$tmp/create.log"; then phase sandbox-create-cli
   elif grep -Eiq 'permission denied|unauthorized|forbidden|unauthenticated' "$tmp/create.log"; then phase sandbox-create-auth

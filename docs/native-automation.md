@@ -57,6 +57,9 @@ checks access to the test gateway and cluster, and runs
 It never sources the proposed installer. B is the only sandbox that executes
 a candidate. D runs the original verification code from the protected checkout.
 D uses the OCE service account to authenticate to the test gateway.
+The CI owner imports the fixed provider profile and mints a two-hour token for
+the restricted installer account after another authorization check. D requests
+revocation when the attempt finishes. A failed operation blocks publication.
 
 Each authorization request has a new random identifier. The runner repeats the
 GitHub gate and returns a decision for that request only. A timeout stops the
