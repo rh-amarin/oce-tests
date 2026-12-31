@@ -75,7 +75,7 @@ OCE_SANDBOX_MODE=no OCE_NEW_KEYCLOAK_ONLY=yes bash "$ROOT/install-oce.sh" keyclo
 install -m 600 "$RUN_DIR/keycloak/oidc.json" "$WORK_DIR/input/oidc.json"
 gw_host=$(jq -er '.credential.gateway_endpoint | sub("^https://"; "") | split(":")[0]' "$SA_DESCRIPTOR")
 export OCE_GATEWAY_IP
-OCE_GATEWAY_IP=$(getent ahostsv4 "x--y.$gw_host" | awk 'NR==1 {print $1}')
+if [ "${OCE_TRUSTED_JOB:-}" != yes ]; then OCE_GATEWAY_IP=$(getent ahostsv4 "x--y.$gw_host" | awk 'NR==1 {print $1}'); fi
 [ -n "$OCE_GATEWAY_IP" ] || { echo 'gateway wildcard DNS did not resolve' >&2; exit 1; }
 while [ ! -e "$OCE_TEST_GW_DIR/ready" ]; do
   [ ! -e "$OCE_TEST_GW_DIR/failed" ] || { echo 'test gateway failed' >&2; exit 1; }
