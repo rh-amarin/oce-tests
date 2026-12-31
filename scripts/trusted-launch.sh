@@ -8,6 +8,28 @@ name="trusted-$GITHUB_RUN_ID"
 gw="oce-test-$ISSUE-$GITHUB_RUN_ID-trusted"
 mkdir -p "$dir"
 phase() { echo "$1" > "$WORK_DIR/launch-phase"; echo "Trusted OpenShell launch - $1"; }
+# One-time recovery for the failed clean run in #100. Never select by prefix.
+if [ "$ISSUE" = 100 ]; then
+  phase recovery
+  (
+    export OCE_GW_DIR="$dir/previous" HYPERSHELL_CONFIG="$dir/previous.yaml"
+    mkdir "$OCE_GW_DIR"
+    BROKER_AUDIENCE=hypershell-api bash scripts/hosted/ci-broker-exchange.sh "$dir/previous-token"
+    hsctl login --url "$HYPERSHELL_API_URL" --token-file "$dir/previous-token"
+    rm -f "$dir/previous-token"
+    previous=oce-test-100-52959203733-external
+    printf '%s\n' "$previous" > "$OCE_GW_DIR/name"
+    hsctl list gateways -o json | jq -er --arg n "$previous" 'select((.metadata.continue // "")=="") |
+      [.items[] | select(.name==$n)] | if length==0 then "absent" elif length==1 then .[0].id else error("duplicate") end' > "$OCE_GW_DIR/id"
+    [ "$(cat "$OCE_GW_DIR/id")" != absent ] || exit 0
+    [ "$(sha256sum "$OCE_GW_DIR/id" | cut -d ' ' -f1)" = "351630f817c0184320201d46df24a86d5dc69f2495546099dfadae2873b75b2e" ]
+    [ -z "$(kubectl get namespace fs52959203733-system fs52959203733-db fs52959203733-bridge --ignore-not-found -o name || echo uncertain)" ]
+    [ -z "$(kubectl get namespace -l oce-test-install=fs52959203733 -o name || echo uncertain)" ]
+    bash scripts/hosted/gateway-down.sh
+    test -e "$OCE_GW_DIR/deleted"
+  ) > "$dir/recovery.log" 2>&1
+  echo "Previous test gateway absence verified"
+fi
 phase gateway
 export HYPERSHELL_CONFIG=$dir/hsctl-config.yaml
 OCE_GW_MODE=trusted OCE_GW_NAME=$gw bash scripts/hosted/gateway-up.sh > "$dir/up.log" 2>&1

@@ -49,6 +49,10 @@ now() { date +%s; }
 # send TERM to the whole group, then KILL. Exit 124 on timeout.
 with_timeout() {
   local secs=$1; shift
+  if [ "${OCE_TRUSTED_JOB:-}" = yes ]; then
+    timeout -k 10 "$secs" "$@"
+    return
+  fi
   perl -e '
     my $secs = shift @ARGV;
     my $pid = fork();
@@ -232,7 +236,7 @@ cmd_cleanup() {
       # OCE labels each tenant namespace with a stable identifier derived from
       # this installation's private Gateway. The uninstaller deletes tenants
       # asynchronously, so their absence is part of the clean-result gate.
-      route_label=$(printf '%s' "$PREFIX-system/oce-agent-gateways" | shasum -a 256 | cut -c1-12) || rc=1
+      route_label=$(printf '%s' "$PREFIX-system/oce-agent-gateways" | openssl dgst -sha256 -r | cut -c1-12) || rc=1
       case "$route_label" in ''|*[!0-9a-f]*) rc=1 ;; esac
       [ "${#route_label}" = 12 ] || rc=1
       # Namespace deletion is asynchronous. Do not retry or publish a clean

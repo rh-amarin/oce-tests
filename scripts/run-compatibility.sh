@@ -143,7 +143,7 @@ for round in 1 2 3; do
   # Remove only the installation this attempt created. An uncertain cleanup
   # prevents a retry and preserves the candidate for the issue report.
   if ! bash "$ROOT/scripts/run-oce-test.sh" cleanup >/dev/null 2>&1 || ! jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null; then
-    result=INCONCLUSIVE; reason='test cleanup is uncertain'; break
+    result=INCONCLUSIVE; reason="$reason. Test cleanup is uncertain"; break
   fi
   rm -f "$WORK_DIR/owned-install"
   if [ -e "$WORK_DIR/gateway-provider-cleanup-failed" ]; then
