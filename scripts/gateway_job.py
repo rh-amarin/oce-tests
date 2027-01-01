@@ -16,7 +16,7 @@ import sa_login
 ROOT = Path(__file__).resolve().parent.parent
 CLI = 'quay.io/opendatahub/odh-openshell-cli@sha256:25156f8cd553185f9b39f0f3a648bb729dfd2858d6ea636575cf43dd1a539dc9'
 ENV = ('GITHUB_RUN_ID', 'OCE_ATTEMPT', 'OCE_CANDIDATE_SHA', 'OCE_TEST_API_URL',
-       'OCE_GATEWAY_IP', 'OCE_TEST_PREFIX', 'OCE_CHANNEL', 'OCE_COMMIT', 'OCE_CONTROLLER_IMAGE',
+       'OCE_GATEWAY_IP', 'OCE_TEST_PREFIX', 'OCE_CHANNEL', 'OCE_COMMIT', 'OCE_CUSTOM_BUILD', 'OCE_CONTROLLER_IMAGE',
        'OCE_RUNTIME_IMAGE', 'OCE_EXCLUDED_CIDRS', 'ENVOY_VERSION', 'KEYCLOAK_URL', 'KEYCLOAK_REALM',
        'OCE_PLANT_BUG')
 
@@ -66,6 +66,12 @@ def inputs(work, op, gw):
     if op == 'install':
         for name in ('gateway.json','oidc.json','callback-ca.pem'):
             files[name] = (work/'input'/name).read_bytes()
+        if env['OCE_CUSTOM_BUILD'] == 'yes':
+            for name in ('custom-images.json','custom-controller.inspect.json','custom-runtime.inspect.json'):
+                path = work/'input'/name
+                if not path.is_file() or path.is_symlink() or path.stat().st_size >= 4096:
+                    raise ValueError('invalid custom image metadata')
+                files[name] = path.read_bytes()
         files['installer'] = (work/'installer-token').read_bytes()
     else:
         env['OCE_INFERENCE_PROXY_HOST'] = os.environ['OCE_INFERENCE_PROXY_HOST']

@@ -32,6 +32,15 @@ contexts:
     user: fs-installer
 current-context: oce-test
 YAML
+if [ "${OCE_CUSTOM_BUILD:-no}" = yes ]; then
+  for f in custom-images.json custom-controller.inspect.json custom-runtime.inspect.json; do
+    [ -f "/tmp/oce-input/$f" ] && [ ! -L "/tmp/oce-input/$f" ]
+  done
+  mkdir -p /tmp/oce-custom-bin
+  cp scripts/custom-skopeo.sh /tmp/oce-custom-bin/skopeo
+  chmod 700 /tmp/oce-custom-bin/skopeo
+  export OCE_CUSTOM_INSPECT_DIR=/tmp/oce-input PATH="/tmp/oce-custom-bin:$PATH"
+fi
 printf 'OCE_SANDBOX: ready\n'
 started=$(date +%s)
 rc=0

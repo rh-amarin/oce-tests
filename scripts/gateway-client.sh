@@ -22,6 +22,11 @@ if [ "$1" = install ]; then
   for input in gateway.json oidc.json callback-ca.pem; do
     cat "/task/$input" > "$OCE_INSTALL_INPUT/$input"
   done
+  if [ "${OCE_CUSTOM_BUILD:-no}" = yes ]; then
+    for input in custom-images.json custom-controller.inspect.json custom-runtime.inspect.json; do
+      cat "/task/$input" > "$OCE_INSTALL_INPUT/$input"
+    done
+  fi
   export OCE_PREFIX=$OCE_TEST_PREFIX OCE_EXEC_GATEWAY=$gw OCE_EXEC_NAME="oce-a-$GITHUB_RUN_ID-$OCE_ATTEMPT"
   clean=true
   echo gateway-login-profile > "$WORK_DIR/install-phase"

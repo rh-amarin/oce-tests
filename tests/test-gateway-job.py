@@ -69,6 +69,47 @@ with tempfile.TemporaryDirectory() as tmp:
     assert sorted(x.name for x in inputs)==sorted(public)
     assert all(not x.is_symlink() and x.read_text()==x.name for x in inputs)
 
+# Custom image metadata is carried only for an explicitly opted-in install.
+with tempfile.TemporaryDirectory() as tmp:
+    path=Path(tmp)
+    (path/'data').mkdir()
+    public=['gateway.json','oidc.json','callback-ca.pem']
+    custom=['custom-images.json','custom-controller.inspect.json','custom-runtime.inspect.json']
+    for name in public+custom:
+        (path/'data'/name).write_text(name)
+        (path/name).symlink_to('data/'+name)
+    client=(root/'scripts/gateway-client.sh').read_text()
+    stage=client[client.index('  export OCE_INSTALL_INPUT='):client.index('  export OCE_PREFIX=')]
+    subprocess.run(['bash','-eu','-c',stage.replace('/task/','$WORK_DIR/')],
+                   env=dict(os.environ,WORK_DIR=tmp,OCE_CUSTOM_BUILD='yes'),check=True)
+    inputs=list((path/'input').iterdir())
+    assert sorted(x.name for x in inputs)==sorted(public+custom)
+    assert all(not x.is_symlink() and x.read_text()==x.name for x in inputs)
+
+# The D-to-CLI Job transfer includes only the three public inspection files
+# when the issue explicitly opts in, and never includes registry credentials.
+with tempfile.TemporaryDirectory() as tmp:
+    import base64
+    path=Path(tmp)
+    (path/'input').mkdir()
+    names=['gateway.json','oidc.json','callback-ca.pem','custom-images.json',
+           'custom-controller.inspect.json','custom-runtime.inspect.json']
+    for name in names:
+        (path/'input'/name).write_text(name)
+    (path/'installer-token').write_text('installer-token')
+    with patch.dict(os.environ, {'OCE_CUSTOM_BUILD':'yes','OCE_CANDIDATE_SHA':'a'*40}), \
+         patch.object(job.subprocess, 'check_output', return_value='a'*40), \
+         patch.object(job, 'pack', return_value=b'pack'):
+        data=job.inputs(path,'install','gateway')
+    for name in names:
+        assert base64.b64decode(data[name]).decode()==name
+    assert 'quay-password' not in data and 'quay-username' not in data
+    with patch.dict(os.environ, {'OCE_CUSTOM_BUILD':'no','OCE_CANDIDATE_SHA':'a'*40}), \
+         patch.object(job.subprocess, 'check_output', return_value='a'*40), \
+         patch.object(job, 'pack', return_value=b'pack'):
+        data=job.inputs(path,'install','gateway')
+    assert not any(name in data for name in names[3:])
+
 # Exercise the launcher from a reconstructed checkout on a minimal CLI image.
 with tempfile.TemporaryDirectory() as tmp:
     target=Path(tmp)/'repo'
