@@ -89,6 +89,28 @@ def failure_category(log):
     return 'job-failed'
 
 
+def registry_preflight():
+    """Check the coordinator's public Quay path before starting a large build."""
+    phase('registry-preflight')
+    image = (ROOT / 'policies/installer-image').read_text().strip()
+    if not re.fullmatch(r'quay[.]io/amarin/hypershell-oce@sha256:[0-9a-f]{64}', image):
+        raise ValueError('unexpected preflight image')
+    result = subprocess.run(['skopeo', 'inspect', '--override-os', 'linux', '--override-arch', 'amd64',
+                             '--no-tags', 'docker://' + image], stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE, text=True, timeout=60, check=False)
+    if result.returncode:
+        text = result.stderr.lower()
+        if 'permission denied' in text or 'operation not permitted' in text:
+            phase('registry-network-denied')
+        elif 'certificate' in text or 'x509' in text:
+            phase('registry-tls')
+        elif 'unauthorized' in text or 'denied' in text:
+            phase('registry-authorization')
+        elif 'timeout' in text or 'timed out' in text or 'network is unreachable' in text:
+            phase('registry-network')
+        raise RuntimeError('registry preflight failed')
+
+
 def wait_for_owner_ack(nonce):
     ack = Path(os.environ['WORK_DIR']) / ('custom-build-owner-ack-' + nonce)
     deadline = time.monotonic() + 180
@@ -107,6 +129,7 @@ def build():
     user, password = Path('/sandbox/trusted/quay-username'), Path('/sandbox/trusted/quay-password')
     if not user.is_file() or not password.is_file() or not user.stat().st_size or not password.stat().st_size:
         raise RuntimeError('Quay credentials unavailable')
+    registry_preflight()
     nonce = secrets.token_hex(16)
     marker = Path(os.environ['WORK_DIR']) / 'custom-build-owner.json'
     marker.write_text(json.dumps({'run': run, 'issue': issue, 'nonce': nonce}))

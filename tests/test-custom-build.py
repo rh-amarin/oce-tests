@@ -95,7 +95,7 @@ def complete(*args, **kwargs):
         current = json.loads((real_path(tmp.name)/'custom-build-owner.json').read_text())
         return SimpleNamespace(returncode=0, stdout=json.dumps({'metadata':{'labels':{'oce-test-run':run,'oce-test-issue':issue,'oce-test-owner':current['nonce']}}}))
     return SimpleNamespace(returncode=0, stdout='')
-with patch.object(build, 'Path', side_effect=paths), patch.object(build, 'kubectl', side_effect=complete), patch.object(build, 'wait_for_owner_ack') as ack:
+with patch.object(build, 'Path', side_effect=paths), patch.object(build, 'kubectl', side_effect=complete), patch.object(build, 'wait_for_owner_ack') as ack, patch.object(build, 'registry_preflight'):
     build.build()
     ack.assert_called_once()
 result = json.loads((real_path(tmp.name)/'custom-images.json').read_text())
@@ -103,3 +103,13 @@ assert result['revision'] == 'a'*40 and result['controller'].endswith('b'*64) an
 assert any(a[0][0] == 'delete' and a[0][2] == namespace for a in calls)
 assert 'private-value' not in repr(calls)
 print('Custom build lifecycle passed.')
+
+# Coordinator registry denial is reported as a fixed category, not raw stderr.
+with patch.object(build.subprocess, 'run', return_value=SimpleNamespace(returncode=1, stderr='permission denied private-value')):
+    try:
+        build.registry_preflight()
+        raise AssertionError('registry denial accepted')
+    except RuntimeError:
+        pass
+assert (real_path(tmp.name)/'custom-build-phase').read_text() == 'registry-network-denied'
+print('Registry preflight diagnostic passed.')
