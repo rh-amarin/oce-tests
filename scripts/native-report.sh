@@ -7,6 +7,7 @@ revision=$(jq -er '.oce.revision | select(test("^[a-f0-9]{40}$"))' "$w/versions.
 version=$(jq -er '.version | select(test("^[A-Za-z0-9._+-]{1,80}$"))' "$w/openshell.json" 2>/dev/null || echo unresolved)
 printf '### OpenShell compatibility test for #%s\n\n' "$ISSUE"
 jq -r '"**\(.result)** — \(.reason)\n\nAttempts: \(.rounds)/3. Tested commit: `\(if .tested_sha == "" then "unverified" else .tested_sha end)`."' "$state"
+if [[ ${OCE_COMMIT:-} =~ ^[0-9a-f]{7,40}$ ]]; then printf '\nRequested OCE commit: `%s`.\n' "$OCE_COMMIT"; fi
 printf '\nOCE `%s` (%s), HyperShell OpenShell `%s`.\n' "$revision" "${OCE_CHANNEL:-latest}" "$version"
 if [ -e "$w/trusted-execution" ]; then echo "The trusted OpenShell sandbox started the compatibility loop."
 elif [ -s "$w/launch-phase" ]; then

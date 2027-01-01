@@ -87,7 +87,8 @@ def snapshot(work, final):
             log = work / ('attempt-%d.log' % state['rounds'])
             if log.is_file():
                 text = log.read_text(errors='replace')[-8192:]
-                for pattern,code in [('command not found|No such file','tool or file missing'),
+                for pattern,code in [('[Mm]anifest unknown|[Mm]anifest [Nn]ot [Ff]ound', 'image manifest not found'),
+                        ('command not found|No such file','tool or file missing'),
                         ('[Ff]orbidden|[Pp]ermission denied|[Uu]nauthorized','permission'),
                         ('[Tt]imed out|[Tt]imeout','timeout'),('certificate|TLS','TLS'),
                         ('failed to connect|[Cc]onnection refused|cannot reach','network'),
