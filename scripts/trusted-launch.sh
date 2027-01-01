@@ -98,6 +98,12 @@ rc=$(cat "$WORK_DIR/trusted-exit")
 phase evidence
 snapshot live || true
 snapshot final || { sleep 5; snapshot final; }
+# A completed snapshot from the current trusted execution can report a failed
+# test, but never establishes the stronger evidence required for a PASS.
+if [ "$(cat "$WORK_DIR/trusted-execution" 2>/dev/null)" = "$GITHUB_RUN_ID" ] &&
+   jq -e '.result == "FAIL" or .result == "INCONCLUSIVE"' "$WORK_DIR/state.json" >/dev/null; then
+  touch "$WORK_DIR/trusted-result-received"
+fi
 [ "$rc" = 0 ] && [ "$(cat "$WORK_DIR/trusted-phase")" = complete ] || exit 1
 touch "$WORK_DIR/trusted-verified"
 phase complete
