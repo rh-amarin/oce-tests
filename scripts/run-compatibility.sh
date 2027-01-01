@@ -112,9 +112,15 @@ for round in 1 2 3; do
     reason='test outcome could not be verified'
     phase=$(cat "$WORK_DIR/install-phase" 2>/dev/null || true)
     case "$phase" in
-      preflight|seed|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|gateway-login-auth|gateway-login-profile|gateway-login-provider|sandbox|sandbox-source|sandbox-create|sandbox-create-cli|sandbox-create-auth|sandbox-create-image|sandbox-create-policy|sandbox-create-timeout|sandbox-create-conflict|sandbox-create-provider|sandbox-create-unknown|sandbox-upload-source|sandbox-upload-input|sandbox-exec|sandbox-exec-credential|sandbox-exec-environment|sandbox-exec-entry|sandbox-exec-cli|sandbox-exec-auth|sandbox-exec-timeout|sandbox-exec-workspace|sandbox-exec-source|sandbox-exec-hash-tool|sandbox-exec-hash-mismatch|sandbox-exec-verify|sandbox-exec-setup|sandbox-exec-preflight|sandbox-exec-installer|sandbox-result|sandbox-cleanup|sandbox-cleanup-delete|sandbox-cleanup-unverified|sandbox-envoy-ready|post-sandbox|model-source|agent|verify|verify-deployments|verify-model|verify-model-mismatch|verify-agent)
+      preflight|seed|custom-build|images|helpers|identity|chart-scope|identity-verify|keycloak|gateway-login|gateway-login-auth|gateway-login-profile|gateway-login-provider|sandbox|sandbox-source|sandbox-create|sandbox-create-cli|sandbox-create-auth|sandbox-create-image|sandbox-create-policy|sandbox-create-timeout|sandbox-create-conflict|sandbox-create-provider|sandbox-create-unknown|sandbox-upload-source|sandbox-upload-input|sandbox-exec|sandbox-exec-credential|sandbox-exec-environment|sandbox-exec-entry|sandbox-exec-cli|sandbox-exec-auth|sandbox-exec-timeout|sandbox-exec-workspace|sandbox-exec-source|sandbox-exec-hash-tool|sandbox-exec-hash-mismatch|sandbox-exec-verify|sandbox-exec-setup|sandbox-exec-preflight|sandbox-exec-installer|sandbox-result|sandbox-cleanup|sandbox-cleanup-delete|sandbox-cleanup-unverified|sandbox-envoy-ready|post-sandbox|model-source|agent|verify|verify-deployments|verify-model|verify-model-mismatch|verify-agent)
         reason="test setup or verification stopped at $phase" ;;
     esac
+    if [ "$phase" = custom-build ]; then
+      subphase=$(cat "$WORK_DIR/custom-build-phase" 2>/dev/null || true)
+      case "$subphase" in namespace|setup|build|digest|storage|memory|tls|registry-authorization|network|job-failed|timeout|cleanup)
+        reason="custom image build stopped at $subphase" ;;
+      esac
+    fi
     if [ "$phase" = model-source ]; then
       subphase=$(cat "$WORK_DIR/run-dir/model-source-phase" 2>/dev/null || true)
       case "$subphase" in preflight|operator-session|namespace|endpoint|template-helper|template-create|source-create|source-verify)

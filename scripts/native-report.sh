@@ -9,6 +9,14 @@ printf '### OpenShell compatibility test for #%s\n\n' "$ISSUE"
 jq -r '"**\(.result)** — \(.reason)\n\nAttempts: \(.rounds)/3. Tested commit: `\(if .tested_sha == "" then "unverified" else .tested_sha end)`."' "$state"
 if [[ ${OCE_COMMIT:-} =~ ^[0-9a-f]{7,40}$ ]]; then printf '\nRequested OCE commit: `%s`.\n' "$OCE_COMMIT"; fi
 printf '\nOCE `%s` (%s), HyperShell OpenShell `%s`.\n' "$revision" "${OCE_CHANNEL:-latest}" "$version"
+if [ "${OCE_CUSTOM_BUILD:-no}" = yes ] && [ ! -s "$w/custom-images.json" ]; then
+  echo "A custom image build was requested but did not produce both verified images."
+fi
+if [ -s "$w/custom-images.json" ] && jq -e '.source == "custom" and (.controller | test("^quay[.]io/amarin/oce-tests@sha256:[a-f0-9]{64}$")) and (.runtime | test("^quay[.]io/amarin/oce-tests@sha256:[a-f0-9]{64}$"))' "$w/custom-images.json" >/dev/null; then
+  echo "Custom images were built on the test cluster from the requested commit and published to Quay."
+  jq -r '"Controller: `\(.controller)`; runtime: `\(.runtime)`."' "$w/custom-images.json"
+  echo "Build recipe: pinned CA bundle, HTTPS Debian mirrors and explicit Node heap limit."
+fi
 if [ -e "$w/trusted-execution" ]; then echo "The trusted OpenShell sandbox started the compatibility loop."
 elif [ -s "$w/launch-phase" ]; then
   phase=$(cat "$w/trusted-phase" 2>/dev/null || cat "$w/launch-phase")

@@ -69,6 +69,16 @@ def metadata(work):
     native = os.getenv('OCE_NATIVE') == 'true'
     retries = max(0, state['rounds']-1) if state.get('rounds') in (1, 2, 3) else None
     result_findings = findings(work, retries or 0)
+    images_text = read(work/'custom-images.json')
+    if images_text:
+        try:
+            images = json.loads(images_text)
+            valid_digest = r'quay[.]io/amarin/oce-tests@sha256:[0-9a-f]{64}'
+            if (images.get('source') == 'custom' and re.fullmatch(r'[0-9a-f]{40}', images.get('revision', ''))
+                    and all(re.fullmatch(valid_digest, images.get(key, '')) for key in ('controller', 'runtime'))):
+                result_findings.append('Custom images were built on the test cluster and published to Quay.')
+        except (ValueError, AttributeError, TypeError):
+            pass
     if state.get('reason', '').endswith('(image manifest not found)'):
         result_findings.append('Image resolution failed: the requested image manifest was not found.')
     return dict(started_at=datetime.fromtimestamp(int(start), timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') if start else None,
