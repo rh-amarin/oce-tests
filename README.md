@@ -111,7 +111,8 @@ for its issue; open a new issue for another test.
 
 For the native workflow, set **Build custom OCE images** to `yes` and supply
 an OCE commit. The trusted coordinator starts a temporary privileged build Job
-on `oce-test`, pushes both images to Quay, and tests their verified digests.
+on `oce-test` and pushes both images to Quay. A separate unprivileged cluster
+Job inspects their digests and revision before the installer tests them.
 The issue and result PR identify the images and source revision. The Job uses
 HTTPS Debian mirrors, a pinned CA bundle and an explicit Node heap limit. It
 removes its namespace and registry credential after the build; uncertain
