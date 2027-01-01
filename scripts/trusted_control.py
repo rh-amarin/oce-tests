@@ -11,13 +11,13 @@ from urllib.parse import urlsplit
 import secrets
 
 # No environment dump, raw logs, sandbox output, credential directories or hooks.
-LIVE = ('owned-install', 'install-phase', 'rounds.tsv', 'run-dir/keycloak/client.json',
+LIVE = ('owned-install', 'install-phase', 'rounds.tsv', 'custom-build-owner.json', 'run-dir/keycloak/client.json',
         'relay.json', 'cli-owner.json', 'cli-phase', 'run-dir/agent-diagnostic-phase', 'request', 'native-phase', 'trusted-phase', 'trusted-exit')
 FINAL = LIVE + ('state.json', 'cleanup.json', 'versions.json', 'candidates.tsv',
                 'verification.tsv', 'verification-repaired', 'challenge.sha256',
-                'direct-model-ready', 'usage.jsonl', 'fixes.jsonl', 'trusted-execution')
+                'direct-model-ready', 'usage.jsonl', 'fixes.jsonl', 'trusted-execution', 'custom-images.json')
 ENV = ('ISSUE', 'REPOSITORY', 'OCE_TEST_PREFIX', 'GITHUB_RUN_ID', 'OCE_CHANNEL',
-       'OCE_COMMIT', 'ENVOY_VERSION', 'OCE_PLANT_BUG', 'OCE_VERIFY_FIXTURE',
+       'OCE_COMMIT', 'OCE_CUSTOM_BUILD', 'ENVOY_VERSION', 'OCE_PLANT_BUG', 'OCE_VERIFY_FIXTURE',
        'OCE_SSO_USERS', 'OCE_TEST_API_URL', 'KEYCLOAK_URL', 'KEYCLOAK_REALM',
        'KEYCLOAK_ADMIN_CLIENT_ID', 'KEYCLOAK_ADMIN_CLIENT_SECRET')
 
@@ -25,7 +25,7 @@ ENV = ('ISSUE', 'REPOSITORY', 'OCE_TEST_PREFIX', 'GITHUB_RUN_ID', 'OCE_CHANNEL',
 def policy(token_endpoint):
     endpoints = []
     for address in [token_endpoint,os.environ['OCE_TEST_API_URL'], os.environ['KEYCLOAK_URL'],
-                    'https://github.com', 'https://api.github.com', 'https://ghcr.io',
+                    'https://github.com', 'https://api.github.com', 'https://ghcr.io', 'https://quay.io',
                     'https://pkg-containers.githubusercontent.com',
                     'https://api.enmaas.devshift.net']:
         url = urlsplit(address)
@@ -130,6 +130,22 @@ def receive(work, data, final):
                 files = subprocess.check_output(['git','diff','--no-renames','--name-only',base,sha],text=True)
                 if files != 'install-oce.sh\n' and not (os.getenv('OCE_PLANT_BUG')=='yes' and not files):
                     raise ValueError
+    if 'custom-build-owner.json' in data:
+        owner = json.loads(data['custom-build-owner.json'])
+        if (os.environ.get('OCE_CUSTOM_BUILD') != 'yes' or owner.get('run') != os.environ['GITHUB_RUN_ID']
+                or owner.get('issue') != os.environ['ISSUE']
+                or not re.fullmatch('[a-f0-9]{32}', owner.get('nonce', ''))):
+            raise ValueError('invalid builder cleanup ownership')
+    if final and 'custom-images.json' in data:
+        images = json.loads(data['custom-images.json'])
+        requested = os.environ.get('OCE_COMMIT', '')
+        if (os.environ.get('OCE_CUSTOM_BUILD') != 'yes' or images.get('source') != 'custom'
+                or not re.fullmatch('[a-f0-9]{7,40}', requested)
+                or not re.fullmatch('[a-f0-9]{40}', images.get('revision', ''))
+                or not images['revision'].startswith(requested)
+                or any(not re.fullmatch(r'quay[.]io/amarin/oce-tests@sha256:[a-f0-9]{64}', images.get(k, ''))
+                       for k in ('controller', 'runtime'))):
+            raise ValueError('invalid custom image evidence')
     # Recovery metadata must never redirect privileged cleanup to a different host.
     key = 'run-dir/keycloak/client.json'
     if key in data:

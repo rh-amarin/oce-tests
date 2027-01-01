@@ -70,6 +70,12 @@ with tempfile.TemporaryDirectory() as tmp:
     reject(dict(data,**{'trusted-execution':'456'}))
     reject(dict(data,**{'state.json':json.dumps(dict(state,tested_sha=base))}))
     reject(dict(data,**{'challenge.sha256':''}))
+    images = dict(source='custom',revision='a'*40,controller='quay.io/amarin/oce-tests@sha256:'+'b'*64,runtime='quay.io/amarin/oce-tests@sha256:'+'c'*64)
+    custom = dict(data, **{'custom-images.json': json.dumps(images)})
+    reject(custom.copy())  # Opt-in and requested revision are required.
+    with patch.dict(os.environ, {'OCE_CUSTOM_BUILD':'yes', 'OCE_COMMIT':'a'*40}):
+        reject(dict(custom, **{'custom-images.json':json.dumps(dict(images,controller='quay.io/other/image@sha256:'+'b'*64))}))
+        control.receive(local, custom.copy(), True)
     control.receive(local,data.copy(),True)
     assert git('show',sha+':install-oce.sh') == 'v2' and git('rev-parse','HEAD') == base
     def answer(value):

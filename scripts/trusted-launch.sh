@@ -26,6 +26,11 @@ p=$dir/trusted
 mkdir "$p"
 cp "$SA_FILE" "$p/sa.json"
 cp "$ENMAAS_API_KEY_FILE" "$p/enmaas"
+if [ "${OCE_CUSTOM_BUILD:-no}" = yes ]; then
+  [ -s "$SECRETS_DIR/quay-username" ] && [ -s "$SECRETS_DIR/quay-password" ]
+  cp "$SECRETS_DIR/quay-username" "$p/quay-username"
+  cp "$SECRETS_DIR/quay-password" "$p/quay-password"
+fi
 cp "$SECRETS_DIR/oce-test-token" "$p/"
 sed 's|^    tokenFile: .*|    tokenFile: /sandbox/trusted/oce-test-token|' "$KUBECONFIG" > "$p/kubeconfig"
 host=$(jq -er '.credential.gateway_endpoint | sub("^https://"; "") | split(":")[0]' "$SA_FILE")
@@ -72,6 +77,7 @@ supply_read_token() (
   rm -rf "$reply"
 )
 answered=
+builder_ack=
 failures=0
 started=$SECONDS
 while (( SECONDS - started < 10950 )); do
@@ -82,6 +88,14 @@ while (( SECONDS - started < 10950 )); do
     continue
   fi
   failures=0
+  if [ -s "$WORK_DIR/custom-build-owner.json" ]; then
+    build_nonce=$(jq -r '.nonce // ""' "$WORK_DIR/custom-build-owner.json")
+    if [[ "$build_nonce" =~ ^[0-9a-f]{32}$ && "$build_nonce" != "$builder_ack" ]]; then
+      if remote 30 touch "/sandbox/trusted/work/custom-build-owner-ack-$build_nonce" > "$dir/build-owner-ack.log" 2>&1; then
+        builder_ack=$build_nonce
+      fi
+    fi
+  fi
   [ ! -s "$WORK_DIR/trusted-exit" ] || break
   if [ ! -s "$WORK_DIR/trusted-phase" ] && (( SECONDS - started > 240 )); then phase startup; exit 1; fi
   nonce=$(cat "$WORK_DIR/request" 2>/dev/null || true)

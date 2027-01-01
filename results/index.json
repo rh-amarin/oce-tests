@@ -182,13 +182,11 @@
       "run": "https://github.com/rh-amarin/oce-tests/actions/runs/53014093563"
     },
     "118": {
-      "started_at": "2027-01-01T11:43:44Z",
-      "duration_seconds": 113,
+      "started_at": "2027-01-01T18:19:46Z",
+      "duration_seconds": 125,
       "workflow": "native",
       "retries": 0,
-      "findings": [
-        "Image resolution failed: the requested image manifest was not found."
-      ],
+      "findings": [],
       "usage": {
         "input_tokens": null,
         "output_tokens": null,
@@ -199,9 +197,9 @@
       "oce_channel": "latest",
       "oce_revision": "",
       "openshell_version": "0.1.14-rhaiv.0",
-      "base_commit": "77162df8e2b4a0e618add9d2ce44d239bffb418c",
+      "base_commit": "99c540a0a7d05600335711168b18572bd3a03407",
       "tested_commit": "",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/53133504691"
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/53179389720"
     }
   }
 }

@@ -19,6 +19,12 @@ body:
     attributes:
       label: OCE commit
       description: Test one OCE commit (7-40 hex characters). Leave empty to use the channel.
+  - type: dropdown
+    id: custom_build
+    attributes:
+      label: Build custom OCE images
+      description: Build both images from the specified OCE commit on the test cluster and publish them to Quay. No uses upstream images.
+      options: ["no", "yes"]
   - type: input
     id: envoy
     attributes:

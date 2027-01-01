@@ -14,6 +14,7 @@ import sys
 FIELDS = {
     'oce image channel': ('OCE_CHANNEL', r'[a-z0-9][a-z0-9._-]{0,31}', 'latest'),
     'oce commit': ('OCE_COMMIT', r'[0-9a-f]{7,40}', ''),
+    'build custom oce images': ('OCE_CUSTOM_BUILD', r'yes|no', 'no'),
     'envoy version': ('ENVOY_VERSION', r'latest|v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}', ''),
     'sso users': ('OCE_SSO_USERS', None, ''),
     # Test of the fixer itself: apply tests/fixtures/planted-bug.patch first.
@@ -44,7 +45,7 @@ def parse(body):
     for heading, (var, pattern, default) in FIELDS.items():
         raw = found.get(heading, '')
         value = '' if raw.lower() in EMPTY else raw
-        if var in ('OCE_PLANT_BUG', 'OCE_KEEP'):
+        if var in ('OCE_PLANT_BUG', 'OCE_KEEP', 'OCE_CUSTOM_BUILD'):
             value = value.lower()
         if var == 'OCE_SSO_USERS':
             users = value.replace(',', ' ').split()
@@ -61,6 +62,8 @@ def parse(body):
         settings[var] = value or default
     if settings.get('OCE_COMMIT') and settings.get('OCE_CHANNEL') not in ('', 'latest'):
         errors.append('give either an OCE commit or a channel, not both')
+    if settings.get('OCE_CUSTOM_BUILD') == 'yes' and not settings.get('OCE_COMMIT'):
+        errors.append('custom image builds require an OCE commit')
     if settings.get('OCE_PLANT_BUG') == 'verification':
         # Reuse every publication and merge veto for validation runs.
         settings['OCE_PLANT_BUG'] = 'yes'

@@ -200,11 +200,27 @@ jobs:
           set -euo pipefail
           gh api "repos/$REPOSITORY/issues/$ISSUE" --jq .body > "$RUNNER_TEMP/body.md"
           python3 -I scripts/parse-issue.py "$RUNNER_TEMP/body.md" > "$RUNNER_TEMP/inputs.env"
+          if grep -qx 'OCE_CUSTOM_BUILD=yes' "$RUNNER_TEMP/inputs.env" && [ "$OCE_NATIVE" != true ]; then
+            echo '::error::Custom image builds require the native workflow.'; exit 1
+          fi
           if [ "$OCE_NATIVE" = true ]; then
             python3 -I scripts/gate.py --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null
             echo OCE_KEEP=no >> "$RUNNER_TEMP/inputs.env"
           fi
           cat "$RUNNER_TEMP/inputs.env" >> "$GITHUB_ENV"
+
+      - name: Stage custom image registry credentials
+        if: env.OCE_NATIVE == 'true' && env.OCE_CUSTOM_BUILD == 'yes'
+        env:
+          QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+          QUAY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${QUAY_USERNAME:?}" "${QUAY_PASSWORD:?}"
+          printf '%s' "$QUAY_USERNAME" > "$SECRETS_DIR/quay-username"
+          printf '%s' "$QUAY_PASSWORD" > "$SECRETS_DIR/quay-password"
+          echo "OCE_REDACT_FILES=$OCE_REDACT_FILES:$SECRETS_DIR/quay-username:$SECRETS_DIR/quay-password" >> "$GITHUB_ENV"
 
       - name: Check runner tools
         run: |
@@ -409,6 +425,7 @@ jobs:
           GATEWAY: ${{ steps.external_gateway.outcome }}
         run: |
           set -euo pipefail
+          if [ "${OCE_CUSTOM_BUILD:-no}" = yes ]; then python3 -I scripts/custom-build.py cleanup; fi
           if [ -e "$WORK_DIR/cli-owner.json" ]; then python3 -I scripts/gateway_job.py cleanup; fi
           if [ -e "$WORK_DIR/relay.json" ]; then python3 -I scripts/oce_relay.py stop "$WORK_DIR"; fi
           if [ "$CLEANUP/$GATEWAY/$TRUSTED_CLEANUP" = success/success/success ] && [ -e "$OCE_GW_DIR/deleted" ] && [ -e "$OCE_TEST_GW_DIR/deleted" ] &&

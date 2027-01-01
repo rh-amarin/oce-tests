@@ -41,6 +41,18 @@ RUNNER_ENMAAS_KEY_FILE=$ENMAAS_API_KEY_FILE
 RUNNER_SA_FILE=$SA_FILE
 phase seed
 bash "$ROOT/scripts/seed-sandbox-secrets.sh"
+# Custom builds are explicit, native-only and reusable across repair attempts.
+if [ "${OCE_CUSTOM_BUILD:-no}" = yes ]; then
+  [ "${OCE_TRUSTED_JOB:-}" = yes ] && [ "${OCE_NATIVE:-}" = true ] && [ "${OCE_PLANT_BUG:-no}" != yes ] || exit 1
+  phase custom-build
+  if [ ! -s "$WORK_DIR/custom-images.json" ]; then
+    python3 -I "$ROOT/scripts/custom-build.py" build
+  fi
+  OCE_CONTROLLER_IMAGE=$(jq -er '.controller | select(test("^quay[.]io/amarin/oce-tests@sha256:[0-9a-f]{64}$"))' "$WORK_DIR/custom-images.json")
+  OCE_RUNTIME_IMAGE=$(jq -er '.runtime | select(test("^quay[.]io/amarin/oce-tests@sha256:[0-9a-f]{64}$"))' "$WORK_DIR/custom-images.json")
+  jq -e --arg sha "$OCE_COMMIT" '.source == "custom" and .revision == $sha' "$WORK_DIR/custom-images.json" >/dev/null
+  export OCE_CONTROLLER_IMAGE OCE_RUNTIME_IMAGE
+fi
 # Resolve the OCE source on the runner (the cluster-wide objects of the chart come from it).
 phase images
 OCE_SANDBOX_MODE=no OCE_SOURCE_FROM_GITHUB=yes OCE_SKIP_OCC_BUILD=yes bash "$ROOT/install-oce.sh" images

@@ -107,6 +107,18 @@ and cleanup before merging. See [the workflow diagram](docs/fullsend-wiring.md)
 and [credential setup](docs/setup-credentials.md). A merged result PR is final
 for its issue; open a new issue for another test.
 
+### Opt-in custom image builds
+
+For the native workflow, set **Build custom OCE images** to `yes` and supply
+an OCE commit. The trusted coordinator starts a temporary privileged build Job
+on `oce-test`, pushes both images to Quay, and tests their verified digests.
+The issue and result PR identify the images and source revision. The Job uses
+HTTPS Debian mirrors, a pinned CA bundle and an explicit Node heap limit. It
+removes its namespace and registry credential after the build; uncertain
+cleanup blocks publication. `no` (the default) uses upstream images and never
+falls back to a build. The Job requires the `QUAY_USERNAME` and `QUAY_PASSWORD`
+secrets in the protected `oce-test` environment.
+
 ### Native OpenShell agent
 
 Open the same issue form and have a human writer add **`oce/native`** alone.
