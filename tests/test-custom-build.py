@@ -20,7 +20,7 @@ assert namespace == 'oce-build-12345'
 job = build.job_spec(issue, run, namespace, 'a'*40)
 pod = job['spec']['template']['spec']
 assert pod['automountServiceAccountToken'] is False
-assert pod['serviceAccountName'] == 'builder'
+assert pod['serviceAccountName'] == 'oce-custom-builder'
 assert pod['containers'][0]['securityContext']['privileged'] is True
 assert pod['containers'][0]['image'] == build.IMAGE
 assert job['spec']['activeDeadlineSeconds'] == 7200
