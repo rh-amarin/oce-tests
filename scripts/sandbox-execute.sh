@@ -57,6 +57,12 @@ git -C "$ROOT" archive "$candidate" | tar -xf - -C "$tmp/oce-workspace"
 # Directory uploads preserve the source basename. Stage only the three
 # approved inputs so their destination is exactly /tmp/oce-input.
 for f in gateway.json oidc.json callback-ca.pem; do cp "$OCE_INSTALL_INPUT/$f" "$tmp/oce-input/$f"; done
+if [ "${OCE_CUSTOM_BUILD:-no}" = yes ]; then
+  for f in custom-images.json custom-controller.inspect.json custom-runtime.inspect.json; do
+    [ -f "$OCE_INSTALL_INPUT/$f" ] && [ ! -L "$OCE_INSTALL_INPUT/$f" ]
+    cp "$OCE_INSTALL_INPUT/$f" "$tmp/oce-input/$f"
+  done
+fi
 # Reject any symlink, including ones hidden in the baseline checkout.
 [ -z "$(find "$tmp/oce-workspace" -type l -print -quit)" ] || { echo 'source contains a symlink' >&2; exit 1; }
 installer_sha=$(openssl dgst -sha256 -r "$tmp/oce-workspace/install-oce.sh" | cut -d ' ' -f 1)
@@ -83,7 +89,7 @@ openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox upload --no-git-ign
 phase sandbox-upload-input
 openshell -g "$OCE_EXEC_GATEWAY" --workspace default sandbox upload --no-git-ignore "$OCE_EXEC_NAME" "$tmp/oce-input" /tmp >/dev/null
 args=()
-for key in OCE_TEST_API_URL OCE_PREFIX OCE_GATEWAY_IP OCE_CHANNEL OCE_COMMIT OCE_CONTROLLER_IMAGE OCE_RUNTIME_IMAGE OCE_INFERENCE_PROXY_HOST OCE_EXCLUDED_CIDRS ENVOY_VERSION KEYCLOAK_URL KEYCLOAK_REALM; do
+for key in OCE_TEST_API_URL OCE_PREFIX OCE_GATEWAY_IP OCE_CHANNEL OCE_COMMIT OCE_CUSTOM_BUILD OCE_CONTROLLER_IMAGE OCE_RUNTIME_IMAGE OCE_INFERENCE_PROXY_HOST OCE_EXCLUDED_CIDRS ENVOY_VERSION KEYCLOAK_URL KEYCLOAK_REALM; do
   value=${!key:-}
   [ -z "$value" ] || args+=(--env "$key=$value")
 done

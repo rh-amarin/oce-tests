@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run an explicitly requested OCE image build and reconcile its resources."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -89,28 +90,6 @@ def failure_category(log):
     return 'job-failed'
 
 
-def registry_preflight():
-    """Check the coordinator's public Quay path before starting a large build."""
-    phase('registry-preflight')
-    image = (ROOT / 'policies/installer-image').read_text().strip()
-    if not re.fullmatch(r'quay[.]io/amarin/hypershell-oce@sha256:[0-9a-f]{64}', image):
-        raise ValueError('unexpected preflight image')
-    result = subprocess.run(['skopeo', 'inspect', '--override-os', 'linux', '--override-arch', 'amd64',
-                             '--no-tags', 'docker://' + image], stdout=subprocess.DEVNULL,
-                            stderr=subprocess.PIPE, text=True, timeout=60, check=False)
-    if result.returncode:
-        text = result.stderr.lower()
-        if 'permission denied' in text or 'operation not permitted' in text:
-            phase('registry-network-denied')
-        elif 'certificate' in text or 'x509' in text:
-            phase('registry-tls')
-        elif 'unauthorized' in text or 'denied' in text:
-            phase('registry-authorization')
-        elif 'timeout' in text or 'timed out' in text or 'network is unreachable' in text:
-            phase('registry-network')
-        raise RuntimeError('registry preflight failed')
-
-
 def wait_for_owner_ack(nonce):
     ack = Path(os.environ['WORK_DIR']) / ('custom-build-owner-ack-' + nonce)
     deadline = time.monotonic() + 180
@@ -121,6 +100,38 @@ def wait_for_owner_ack(nonce):
     raise RuntimeError('builder cleanup ownership was not acknowledged')
 
 
+def inspect_spec(namespace, images):
+    image = (ROOT / 'policies/installer-image').read_text().strip()
+    if not re.fullmatch(r'quay[.]io/amarin/hypershell-oce@sha256:[0-9a-f]{64}', image):
+        raise ValueError('unexpected inspector image')
+    return {'apiVersion': 'batch/v1', 'kind': 'Job', 'metadata': {'name': 'inspector', 'namespace': namespace},
+            'spec': {'backoffLimit': 0, 'activeDeadlineSeconds': 300, 'template': {'spec': {
+                'automountServiceAccountToken': False, 'restartPolicy': 'Never',
+                'containers': [{'name': 'inspector', 'image': image, 'command': ['/bin/sh', '/probe/inspect.sh'],
+                    'env': [{'name': 'CONTROLLER_IMAGE', 'value': images['controller']},
+                            {'name': 'RUNTIME_IMAGE', 'value': images['runtime']}],
+                    'resources': {'requests': {'cpu': '50m', 'memory': '128Mi'},
+                                  'limits': {'cpu': '500m', 'memory': '512Mi'}},
+                    'securityContext': {'allowPrivilegeEscalation': False, 'capabilities': {'drop': ['ALL']}},
+                    'volumeMounts': [{'name': 'script', 'mountPath': '/probe', 'readOnly': True}]}],
+                'volumes': [{'name': 'script', 'configMap': {'name': 'inspect-script', 'defaultMode': 365}}]}}}}
+
+
+def wait_job(namespace, name, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        status = json.loads(kubectl('-n', namespace, 'get', 'job', name, '-o', 'json').stdout).get('status', {})
+        if status.get('succeeded', 0) > 0:
+            return
+        if status.get('failed', 0) > 0:
+            logs = kubectl('-n', namespace, 'logs', 'job/' + name, '--tail=1000', check=False).stdout
+            phase(failure_category(logs))
+            raise RuntimeError('custom image job failed')
+        time.sleep(15)
+    phase('timeout')
+    raise RuntimeError('custom image job timed out')
+
+
 def build():
     issue, run, namespace = identity()
     sha = os.environ['OCE_COMMIT']
@@ -129,7 +140,6 @@ def build():
     user, password = Path('/sandbox/trusted/quay-username'), Path('/sandbox/trusted/quay-password')
     if not user.is_file() or not password.is_file() or not user.stat().st_size or not password.stat().st_size:
         raise RuntimeError('Quay credentials unavailable')
-    registry_preflight()
     nonce = secrets.token_hex(16)
     marker = Path(os.environ['WORK_DIR']) / 'custom-build-owner.json'
     marker.write_text(json.dumps({'run': run, 'issue': issue, 'nonce': nonce}))
@@ -155,19 +165,7 @@ def build():
         phase('job-create')
         kubectl('create', '-f', '-', data=json.dumps(job_spec(issue, run, namespace, sha)))
         phase('build')
-        deadline = time.monotonic() + 7200
-        while time.monotonic() < deadline:
-            status = json.loads(kubectl('-n', namespace, 'get', 'job', 'builder', '-o', 'json').stdout).get('status', {})
-            if status.get('succeeded', 0) > 0:
-                break
-            if status.get('failed', 0) > 0:
-                logs = kubectl('-n', namespace, 'logs', 'job/builder', '--tail=1000', check=False).stdout
-                phase(failure_category(logs))
-                raise RuntimeError('custom image build failed')
-            time.sleep(15)
-        else:
-            phase('timeout')
-            raise RuntimeError('custom image build timed out')
+        wait_job(namespace, 'builder', 7200)
         phase('digest')
         logs = kubectl('-n', namespace, 'logs', 'job/builder', timeout=60).stdout
         digests = {}
@@ -176,6 +174,23 @@ def build():
             if len(matches) != 1:
                 raise RuntimeError('builder did not provide verified image digests')
             digests[part.lower()] = REPO + '@' + matches[0]
+        phase('inspection')
+        kubectl('-n', namespace, 'create', 'configmap', 'inspect-script',
+                f'--from-file=inspect.sh={ROOT / "scripts/custom-inspect-container.sh"}')
+        kubectl('create', '-f', '-', data=json.dumps(inspect_spec(namespace, digests)))
+        wait_job(namespace, 'inspector', 300)
+        inspection_logs = kubectl('-n', namespace, 'logs', 'job/inspector', timeout=60).stdout
+        for part in ('CONTROLLER', 'RUNTIME'):
+            matches = re.findall(r'^OCE_INSPECT_' + part + r'=([A-Za-z0-9+/=]+)$', inspection_logs, re.M)
+            if len(matches) != 1 or len(matches[0]) > 4096:
+                raise RuntimeError('inspector did not return valid metadata')
+            raw = base64.b64decode(matches[0], validate=True)
+            item = json.loads(raw)
+            expected = digests[part.lower()].split('@', 1)[1]
+            if (item.get('Digest') != expected or item.get('Labels', {}).get('org.opencontainers.image.revision') != sha
+                    or not isinstance(item.get('Created'), str) or len(item['Created']) > 100):
+                raise RuntimeError('inspected image does not match requested revision and digest')
+            (Path(os.environ['WORK_DIR']) / ('custom-' + part.lower() + '.inspect.json')).write_text(json.dumps(item))
         result = {'source': 'custom', 'revision': sha, **digests}
         (Path(os.environ['WORK_DIR']) / 'custom-images.json').write_text(json.dumps(result))
     finally:
@@ -189,7 +204,7 @@ def build():
 if __name__ == '__main__':
     try:
         {'build': build, 'cleanup': cleanup}[sys.argv[1]]()
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError, RuntimeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, RuntimeError) as exc:
         # Avoid echoing raw kubectl output or credential material into reports.
         print('custom image build or cleanup did not complete', file=sys.stderr)
         sys.exit(1)

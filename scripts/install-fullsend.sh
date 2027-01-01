@@ -55,7 +55,18 @@ if [ "${OCE_CUSTOM_BUILD:-no}" = yes ]; then
 fi
 # Resolve the OCE source on the runner (the cluster-wide objects of the chart come from it).
 phase images
-OCE_SANDBOX_MODE=no OCE_SOURCE_FROM_GITHUB=yes OCE_SKIP_OCC_BUILD=yes bash "$ROOT/install-oce.sh" images
+image_path=$PATH
+if [ "${OCE_CUSTOM_BUILD:-no}" = yes ]; then
+  mkdir -p "$WORK_DIR/custom-bin"
+  cp "$ROOT/scripts/custom-skopeo.sh" "$WORK_DIR/custom-bin/skopeo"
+  chmod 700 "$WORK_DIR/custom-bin/skopeo"
+  image_path="$WORK_DIR/custom-bin:$PATH"
+  for file in custom-images.json custom-controller.inspect.json custom-runtime.inspect.json; do
+    [ -f "$WORK_DIR/$file" ] && [ ! -L "$WORK_DIR/$file" ]
+    cp "$WORK_DIR/$file" "$WORK_DIR/input/$file"
+  done
+fi
+OCE_CUSTOM_INSPECT_DIR="$WORK_DIR" PATH="$image_path" OCE_SANDBOX_MODE=no OCE_SOURCE_FROM_GITHUB=yes OCE_SKIP_OCC_BUILD=yes bash "$ROOT/install-oce.sh" images
 cp "$RUN_DIR/versions.json" "$WORK_DIR/versions.json"
 # Resolve image tags once on the trusted runner; every attempt receives the same pins.
 export OCE_CONTROLLER_IMAGE OCE_RUNTIME_IMAGE
