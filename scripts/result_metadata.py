@@ -68,10 +68,13 @@ def metadata(work):
     start, end = [read(work/name) for name in ('test-started', 'test-ended')]
     native = os.getenv('OCE_NATIVE') == 'true'
     retries = max(0, state['rounds']-1) if state.get('rounds') in (1, 2, 3) else None
+    result_findings = findings(work, retries or 0)
+    if state.get('reason', '').endswith('(image manifest not found)'):
+        result_findings.append('Image resolution failed: the requested image manifest was not found.')
     return dict(started_at=datetime.fromtimestamp(int(start), timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') if start else None,
                 duration_seconds=int(end)-int(start) if start and end else None,
                 workflow='native' if native else 'fullsend', retries=retries,
-                findings=findings(work, retries or 0), usage=usage(work, retries or 0, native))
+                findings=result_findings, usage=usage(work, retries or 0, native))
 
 
 if __name__ == '__main__':
