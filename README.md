@@ -5,8 +5,9 @@ OpenShell gateway run by HyperShell.
 
 ## Compatibility results
 
-Open the [results dashboard](results/index.html) by running
-`python3 -m http.server 8000 --bind 127.0.0.1 --directory results` and visiting
+Open the [live results dashboard](https://rh-amarin.github.io/oce-tests/).
+It updates when results are merged into main. To run it locally, use
+`python3 -m http.server 8000 --bind 127.0.0.1 --directory results` and visit
 [localhost](http://127.0.0.1:8000/). You can also download the HTML, open it
 directly and select [index.json](results/index.json) when prompted.
 
