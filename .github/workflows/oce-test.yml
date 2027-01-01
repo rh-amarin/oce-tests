@@ -415,7 +415,7 @@ jobs:
              [ ! -e "$WORK_DIR/relay.token" ] && jq -e '.gone == true' "$WORK_DIR/cleanup.json" >/dev/null; then
             touch "$WORK_DIR/native-clean"
           fi
-          if [ ! -e "$WORK_DIR/trusted-verified" ]; then
+          if [ ! -e "$WORK_DIR/trusted-verified" ] && [ ! -e "$WORK_DIR/trusted-result-received" ]; then
             jq 'if .result=="PASS" then .result="INCONCLUSIVE" | .reason="trusted execution not verified" else . end' "$WORK_DIR/state.json" > "$WORK_DIR/tmp"
             mv "$WORK_DIR/tmp" "$WORK_DIR/state.json"
             exit 0
@@ -426,7 +426,7 @@ jobs:
             exit 1
           fi
           if [ "$(jq -r .result "$WORK_DIR/state.json")" = PASS ]; then
-            [ "$INSTALL" = success ]
+            [ "$INSTALL" = success ] && [ -e "$WORK_DIR/trusted-verified" ]
             grep -Eq '^[0-9a-f]{64}$' "$WORK_DIR/challenge.sha256"
           fi
           python3 -I scripts/gate.py --repo "$REPOSITORY" --issue "$ISSUE" >/dev/null

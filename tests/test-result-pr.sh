@@ -58,7 +58,7 @@ grep -q "$candidate" "$tmp/work/proposed-url"
 # A native inconclusive result with verified cleanup opens a draft without a challenge.
 export ISSUE=9 GITHUB_RUN_ID=101 OCE_NATIVE=true RUN_URL=https://github.com/example/test/actions/runs/101
 jq -n --arg base "$base" '{result:"INCONCLUSIVE",reason:"test setup stopped at images (image manifest not found)",rounds:1,base_sha:$base,candidate_sha:$base,tested_sha:""}' > "$tmp/work/state.json"
-touch "$tmp/work/native-clean" "$tmp/work/trusted-verified"
+touch "$tmp/work/native-clean" "$tmp/work/trusted-result-received"
 rm -f "$tmp/work/challenge.sha256" "$tmp/work/proposed-url"
 bash "$repo/scripts/open-learning-pr.sh" "$tmp/work" > /dev/null
 head=$(git --git-dir "$bare" rev-parse refs/heads/oce-agent/issue-9)

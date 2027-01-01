@@ -24,9 +24,12 @@ if [ "$result" = PASS ] && { [ "$tested" != "$candidate" ] || ! jq -e '.gone == 
   mv "$W/state.tmp" "$W/state.json"
 fi
 if [ "${OCE_NATIVE:-}" = true ]; then
-  [ "${OCE_PLANT_BUG:-}" != yes ] && [ -e "$W/native-clean" ] && [ -e "$W/trusted-verified" ] || exit 1
+  [ "${OCE_PLANT_BUG:-}" != yes ] && [ -e "$W/native-clean" ] || exit 1
   if [ "$result" = PASS ]; then
+    [ -e "$W/trusted-verified" ] || exit 1
     grep -Eq '^[0-9a-f]{64}$' "$W/challenge.sha256" || exit 1
+  else
+    [ -e "$W/trusted-result-received" ] || exit 1
   fi
 fi
 if [ "$result" = PASS ]; then parent=$candidate; else parent=$base; fi
