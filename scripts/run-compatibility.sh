@@ -117,7 +117,7 @@ for round in 1 2 3; do
     esac
     if [ "$phase" = custom-build ]; then
       subphase=$(cat "$WORK_DIR/custom-build-phase" 2>/dev/null || true)
-      case "$subphase" in namespace|service-account|role-binding|config-map|registry-secret|job-create|build|digest|storage|memory|tls|registry-authorization|network|job-failed|timeout|cleanup)
+      case "$subphase" in registry-preflight|registry-network-denied|registry-tls|registry-network|namespace|service-account|role-binding|config-map|registry-secret|job-create|build|digest|storage|memory|tls|registry-authorization|network|job-failed|timeout|cleanup)
         reason="custom image build stopped at $subphase" ;;
       esac
     fi
