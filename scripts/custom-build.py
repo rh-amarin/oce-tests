@@ -54,7 +54,7 @@ def cleanup():
 def job_spec(issue, run, namespace, sha):
     return {'apiVersion': 'batch/v1', 'kind': 'Job', 'metadata': {'name': 'builder', 'namespace': namespace},
             'spec': {'backoffLimit': 0, 'activeDeadlineSeconds': 7200,
-                     'template': {'spec': {'serviceAccountName': 'builder', 'automountServiceAccountToken': False,
+                     'template': {'spec': {'serviceAccountName': 'oce-custom-builder', 'automountServiceAccountToken': False,
                        'restartPolicy': 'Never', 'containers': [{'name': 'builder', 'image': IMAGE,
                          'command': ['/bin/sh', '/probe/build.sh'],
                          'env': [{'name': 'SOURCE_SHA', 'value': sha}, {'name': 'ISSUE', 'value': issue},
@@ -119,13 +119,17 @@ def build():
     # Never adopt an existing namespace, even if it happens to have our labels.
     kubectl('create', '-f', '-', data=json.dumps(ns))
     try:
-        phase('setup')
-        kubectl('-n', namespace, 'create', 'serviceaccount', 'builder')
+        phase('service-account')
+        kubectl('-n', namespace, 'create', 'serviceaccount', 'oce-custom-builder')
+        phase('role-binding')
         kubectl('-n', namespace, 'create', 'rolebinding', 'builder-privileged',
-                '--clusterrole=system:openshift:scc:privileged', f'--serviceaccount={namespace}:builder')
+                '--clusterrole=system:openshift:scc:privileged', f'--serviceaccount={namespace}:oce-custom-builder')
+        phase('config-map')
         kubectl('-n', namespace, 'create', 'configmap', 'build-script', f'--from-file=build.sh={ROOT / "scripts/custom-build-container.sh"}')
+        phase('registry-secret')
         kubectl('-n', namespace, 'create', 'secret', 'generic', 'registry',
                 f'--from-file=username={user}', f'--from-file=password={password}')
+        phase('job-create')
         kubectl('create', '-f', '-', data=json.dumps(job_spec(issue, run, namespace, sha)))
         phase('build')
         deadline = time.monotonic() + 7200

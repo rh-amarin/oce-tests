@@ -182,11 +182,13 @@
       "run": "https://github.com/rh-amarin/oce-tests/actions/runs/53014093563"
     },
     "118": {
-      "started_at": "2027-01-01T18:19:46Z",
-      "duration_seconds": 125,
+      "started_at": "2027-01-01T18:28:12Z",
+      "duration_seconds": 1840,
       "workflow": "native",
       "retries": 0,
-      "findings": [],
+      "findings": [
+        "Custom images were built on the test cluster and published to Quay."
+      ],
       "usage": {
         "input_tokens": null,
         "output_tokens": null,
@@ -197,9 +199,9 @@
       "oce_channel": "latest",
       "oce_revision": "",
       "openshell_version": "0.1.14-rhaiv.0",
-      "base_commit": "99c540a0a7d05600335711168b18572bd3a03407",
+      "base_commit": "1637540a4afdd3c6f9084f1ca125ad506d1f6119",
       "tested_commit": "",
-      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/53179389720"
+      "run": "https://github.com/rh-amarin/oce-tests/actions/runs/53180424861"
     }
   }
 }
