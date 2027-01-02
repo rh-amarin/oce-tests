@@ -83,7 +83,7 @@ footer{padding:20px 0 40px}
 <select id="workflow" aria-label="Workflow"><option value="">All workflows</option><option value="native">Native</option><option value="fullsend">Fullsend</option></select>
 <select id="filter" aria-label="Result"><option value="">All results</option><option>PASS</option><option>FAIL</option><option>INCONCLUSIVE</option><option value="retry">With retries</option></select>
 </nav></div>
-<div class="scroll"><table><thead><tr><th>Issue</th><th>Started (UTC)</th><th>Result</th><th>Workflow</th><th>OCE</th><th>OpenShell</th><th>Duration</th><th>Retries</th><th>Cost (USD)</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="scroll"><table><thead><tr><th>Issue</th><th>Started (UTC)</th><th>Result</th><th>Workflow</th><th>OCE</th><th>Images</th><th>OpenShell</th><th>Duration</th><th>Retries</th><th>Cost (USD)</th></tr></thead><tbody id="rows"></tbody></table></div>
 <p id="empty" hidden>No matching results.</p>
 </section>
 <footer>Duration covers installation, repairs and verification. Queue time and final cleanup are excluded. * Partial usage covers reported amounts only. Missing values do not imply free inference. Validation fixtures and unpublished runs are excluded.</footer>
@@ -101,6 +101,7 @@ const count=n=>Number.isFinite(n)?n.toLocaleString('en-US'):'—';
 const cost=u=>Number.isFinite(u?.cost_usd)?'$'+u.cost_usd.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:10})+(u.scope==='partial'?' *':''):'Not reported';
 const short=sha=>esc(sha?.slice(0,8)||'—');
 const flow=t=>({native:'Native',fullsend:'Fullsend'})[t.workflow]||'—';
+const images=t=>t.image_build==='custom'?'Custom build':t.image_build==='prebuilt'?'Prebuilt':'Not recorded';
 const pill=t=>'<span class="pill '+(t.result==='PASS'?'pass':t.result==='FAIL'?'fail':'')+'">'+esc(t.result)+'</span>';
 let tests=[];
 function select(t){
@@ -108,7 +109,7 @@ function select(t){
   const tokens=u?.input_tokens!=null||u?.output_tokens!=null?count(u.input_tokens)+' in / '+count(u.output_tokens)+' out':'Not reported';
   const commit=/^[a-f0-9]{40}$/.test(t.tested_commit)?'<a href="'+repo+'/commit/'+t.tested_commit+'">'+short(t.tested_commit)+' ↗</a>':'—';
   const run=t.run?.split('/').pop();
-  const facts=[['Started (UTC)',date(t)],['Duration',time(t.duration_seconds)],['Tested commit',commit],['Retries',count(t.retries)],['Tokens',tokens],['Inference cost',cost(u)]];
+  const facts=[['Started (UTC)',date(t)],['Duration',time(t.duration_seconds)],['Tested commit',commit],['Images',images(t)],['Retries',count(t.retries)],['Tokens',tokens],['Inference cost',cost(u)]];
   const notes=t.findings?.length?t.findings:[t.result==='PASS'&&t.tested_commit===t.base_commit?'Passed without an installer change.':'See the workflow run for details.'];
   byId('detail').innerHTML='<div class="row"><h2>Issue #'+t.id+' · '+flow(t)+'</h2>'+pill(t)+'</div><dl>'+
     facts.map(([key,v])=>'<div><dt>'+key+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>'+
@@ -135,7 +136,7 @@ function render(){
     time(t.duration_seconds).replace('m ',':').replace('s','')+'<i style="height:'+Math.round(155*(t.duration_seconds||0)/max)+'px"></i><span>#'+t.id+'</span></button>').join('');
   byId('chart').scrollLeft=byId('chart').scrollWidth;
   byId('rows').innerHTML=shown.map(t=>'<tr data-id="'+t.id+'"><td><button data-id="'+t.id+'">#'+t.id+'</button></td>'+
-    [date(t),pill(t),flow(t),esc(t.oce_channel)+' · '+short(t.oce_revision),esc(t.openshell_version),time(t.duration_seconds),count(t.retries),cost(t.usage)].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('');
+    [date(t),pill(t),flow(t),esc(t.oce_channel)+' · '+short(t.oce_revision),images(t),esc(t.openshell_version),time(t.duration_seconds),count(t.retries),cost(t.usage)].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('');
   if(shown.length)select(shown[0]);
 }
 function load(data){

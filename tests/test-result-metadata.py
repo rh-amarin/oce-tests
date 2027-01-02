@@ -14,6 +14,7 @@ with tempfile.TemporaryDirectory() as d:
     (w/'state.json').write_text('{"rounds":1}')
     result = metadata(w)
     assert result['retries'] == 0 and result['findings'] == []
+    assert result['image_build'] is None
     assert result['usage']['scope'] == 'unavailable' and result['usage']['cost_usd'] is None
     (w/'test-started').write_text('1767225600')
     (w/'test-ended').write_text('1767225666')
@@ -31,6 +32,19 @@ with tempfile.TemporaryDirectory() as d:
     assert result['usage'] == dict(input_tokens=20, output_tokens=12, cost_usd=0.08, scope='complete')
     (w/'usage.jsonl').write_text('{}\n{"input_tokens":11}\n')
     assert metadata(w)['usage']['scope'] == 'partial'
+    os.environ['OCE_CUSTOM_BUILD'] = 'yes'
+    image = 'quay.io/amarin/oce-tests@sha256:' + 'a'*64
+    (w/'custom-images.json').write_text(json.dumps({'source':'custom', 'revision':'b'*40,
+                                                   'controller':image, 'runtime':image}))
+    assert metadata(w)['image_build'] == 'custom'
+    (w/'custom-images.json').write_text('{"source":"custom","controller":"invalid"}')
+    assert metadata(w)['image_build'] is None
+    (w/'custom-images.json').unlink()
+    os.environ['OCE_CUSTOM_BUILD'] = 'no'
+    (w/'versions.json').write_text(json.dumps({'oce':{'controller':image, 'runtime':image}}))
+    assert metadata(w)['image_build'] == 'prebuilt'
+    (w/'versions.json').write_text('{"oce":{"controller":"invalid"}}')
+    assert metadata(w)['image_build'] is None
     os.environ['OCE_NATIVE'] = 'false'
     (w/'fix/round-1/out').mkdir(parents=True)
     (w/'fix/round-1/out/run.json').write_text('{"cost":"$0.40"}')

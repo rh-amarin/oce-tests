@@ -14,6 +14,8 @@ directly and select [index.json](results/index.json) when prompted.
 The chart and filters show the latest published result per issue. Select a bar
 or issue number to inspect the tested commit, workflow run, retries and repair
 highlights. Validation fixtures and unpublished runs are excluded.
+The Images column identifies custom builds and prebuilt images when recorded;
+older results without that information are marked “Not recorded.”
 
 The UTC start and elapsed seconds cover the test and repair step, including
 verification and retries. They exclude queueing, final cleanup and publication.
