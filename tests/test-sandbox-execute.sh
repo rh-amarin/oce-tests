@@ -60,6 +60,13 @@ done
 export EXEC_FAILURE='OCE_SANDBOX: entered\nOCE_SANDBOX: verified\nOCE_SANDBOX: ready\nOCE_DIAGNOSTIC: permission\nOCE installation: FAIL (failed step: render)'
 if bash "$repo/scripts/sandbox-execute.sh" > "$tmp/out" 2>&1; then echo 'failed installer accepted' >&2; exit 1; fi
 jq -e '.result == "FAIL" and .failed_step == "render" and .failure_category == "permission"' "$OCE_INSTALL_OUTPUT" >/dev/null
+export EXEC_FAILURE='OCE_SANDBOX: entered\nOCE_SANDBOX: verified\nOCE_SANDBOX: ready\nOCE_DIAGNOSTIC: permission\nOCE_INSTALL_DETAIL: helm-install kubernetes-rbac create secrets\nOCE installation: FAIL (failed step: install)'
+if bash "$repo/scripts/sandbox-execute.sh" > "$tmp/out" 2>&1; then echo 'failed installer accepted' >&2; exit 1; fi
+jq -e '.install_detail == "helm-install kubernetes-rbac create secrets"' "$OCE_INSTALL_OUTPUT" >/dev/null
+export EXEC_FAILURE='OCE_SANDBOX: entered\nOCE_SANDBOX: verified\nOCE_SANDBOX: ready\nOCE_DIAGNOSTIC: permission\nOCE_INSTALL_DETAIL: helm-install kubernetes-rbac create secret-token\nOCE installation: FAIL (failed step: install)'
+if bash "$repo/scripts/sandbox-execute.sh" > "$tmp/out" 2>&1; then echo 'failed installer accepted' >&2; exit 1; fi
+jq -e 'has("install_detail") | not' "$OCE_INSTALL_OUTPUT" >/dev/null
+! grep -q 'secret-token' "$OCE_INSTALL_OUTPUT"
 unset EXEC_FAILURE
 export DELETE_FAILURE=yes
 if bash "$repo/scripts/sandbox-execute.sh" > "$tmp/out" 2>&1; then echo 'failed sandbox deletion accepted' >&2; exit 1; fi

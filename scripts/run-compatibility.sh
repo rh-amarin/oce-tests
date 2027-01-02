@@ -57,6 +57,7 @@ result=INCONCLUSIVE
 reason='test did not complete'
 step=''
 category=''
+install_detail=''
 agent_diag=null
 for round in 1 2 3; do
   if ! authorized >/dev/null; then
@@ -93,6 +94,8 @@ for round in 1 2 3; do
   case "$step" in ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;; *) step=unknown ;; esac
   category=$(jq -r '.failure_category // ""' "$WORK_DIR/agent-result.json" 2>/dev/null || true)
   case "$category" in ''|permission|missing-resource|template|timeout|network|unknown) ;; *) category=unknown ;; esac
+  install_detail=$(jq -r '.install_detail // ""' "$WORK_DIR/agent-result.json" 2>/dev/null || true)
+  if ! [[ "$install_detail" =~ ^(unknown|preflight|startup-secret|dns-policy|dns-service|dns-vip-policy|helm-setup|bootstrap-secret|helm-install|api-rollout)\ (unknown|security-context|kubernetes-rbac|permission-denied|forbidden|unauthorized)\ (unknown|get|list|watch|create|update|patch|delete)\ (unknown|secrets|configmaps|pods|deployments|services|serviceaccounts|networkpolicies|roles|rolebindings|clusterroles|clusterrolebindings|securitycontextconstraints|jobs|persistentvolumeclaims|events)$ ]]; then install_detail=''; fi
   if [ "$native" = true ]; then
     printf '%s\t%s\n' "$round" "$candidate" >> "$WORK_DIR/candidates.tsv"
   fi
@@ -263,6 +266,6 @@ for round in 1 2 3; do
   rm -rf "$WORK_DIR/run-dir"
 done
 jq -n --arg result "$result" --arg reason "$reason" --arg issue "$ISSUE" --arg prefix "${OCE_TEST_PREFIX:-fs$ISSUE}" \
-  --arg base "$base" --arg candidate "$candidate" --arg tested "$tested_sha" --arg failed "$step" --arg category "$category" --argjson diag "$agent_diag" --argjson rounds "$round" --argjson seconds "$(($(date +%s)-started))" \
-  '{result:$result,reason:$reason,issue:$issue,prefix:$prefix,base_sha:$base,candidate_sha:$candidate,tested_sha:$tested,failed_step:$failed,failure_category:$category,rounds:$rounds,max_rounds:3,seconds:$seconds} + (if $diag == null then {} else {agent_diagnostics:$diag} end)' > "$WORK_DIR/state.json"
+  --arg base "$base" --arg candidate "$candidate" --arg tested "$tested_sha" --arg failed "$step" --arg category "$category" --arg detail "$install_detail" --argjson diag "$agent_diag" --argjson rounds "$round" --argjson seconds "$(($(date +%s)-started))" \
+  '{result:$result,reason:$reason,issue:$issue,prefix:$prefix,base_sha:$base,candidate_sha:$candidate,tested_sha:$tested,failed_step:$failed,failure_category:$category,rounds:$rounds,max_rounds:3,seconds:$seconds} + (if $diag == null then {} else {agent_diagnostics:$diag} end) + (if $failed == "install" and $detail != "" then {install_detail:$detail} else {} end)' > "$WORK_DIR/state.json"
 [ "$result" = PASS ]

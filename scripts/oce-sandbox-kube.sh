@@ -34,8 +34,10 @@ sandbox_helm_install() {
   mkdir -p -m 700 "$RUN_DIR/install-receipt"
   printf '{"attempt":"%s","driver":"configmap"}\n' "$attempt" > "$RUN_DIR/install-receipt/sandbox-install.json"
   # create (never replace): the chart's initialization hook requires a fresh installation.
+  install_phase bootstrap-secret
   k -n "$NS" create secret generic "$secret" --from-file="$pwkey=$cred/initial-admin-password" \
     --from-file="$keykey=$cred/initial-admin-service-key" >/dev/null
+  install_phase helm-install
   helm --kubeconfig "$KUBECONFIG" --kube-context "$(k config current-context)" -n "$NS" install "$RELEASE" \
     "$RUN_DIR/oce-src/deploy/helm/openclaw-enterprise" --values "$RUN_DIR/values.json" \
     --set-string "installation.attemptId=$attempt" ${flags[@]+"${flags[@]}"} --wait --timeout 10m
