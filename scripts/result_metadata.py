@@ -69,6 +69,7 @@ def metadata(work):
     native = os.getenv('OCE_NATIVE') == 'true'
     retries = max(0, state['rounds']-1) if state.get('rounds') in (1, 2, 3) else None
     result_findings = findings(work, retries or 0)
+    image_build = None
     images_text = read(work/'custom-images.json')
     if images_text:
         try:
@@ -77,6 +78,14 @@ def metadata(work):
             if (images.get('source') == 'custom' and re.fullmatch(r'[0-9a-f]{40}', images.get('revision', ''))
                     and all(re.fullmatch(valid_digest, images.get(key, '')) for key in ('controller', 'runtime'))):
                 result_findings.append('Custom images were built on the test cluster and published to Quay.')
+                image_build = 'custom'
+        except (ValueError, AttributeError, TypeError):
+            pass
+    elif os.getenv('OCE_CUSTOM_BUILD') == 'no':
+        try:
+            oce = json.loads(read(work/'versions.json')).get('oce', {})
+            if all(re.search(r'@sha256:[a-f0-9]{64}$', oce.get(key, '')) for key in ('controller', 'runtime')):
+                image_build = 'prebuilt'
         except (ValueError, AttributeError, TypeError):
             pass
     if state.get('reason', '').endswith('(image manifest not found)'):
@@ -84,7 +93,7 @@ def metadata(work):
     return dict(started_at=datetime.fromtimestamp(int(start), timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') if start else None,
                 duration_seconds=int(end)-int(start) if start and end else None,
                 workflow='native' if native else 'fullsend', retries=retries,
-                findings=result_findings, usage=usage(work, retries or 0, native))
+                findings=result_findings, image_build=image_build, usage=usage(work, retries or 0, native))
 
 
 if __name__ == '__main__':
