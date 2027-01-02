@@ -88,6 +88,11 @@ if [ "${STUB_STOP_PHASE:-}" = gateway-cleanup ]; then
   exit 1
 fi
 if [ -n "${STUB_NATIVE:-}" ] && [ "$STUB_NATIVE" != evidence ]; then printf '%064d\n' 0 > "$WORK_DIR/challenge.sha256"; fi
+if [ "${STUB_NATIVE:-}" = install-detail ]; then
+  jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"FAIL",failed_step:"install",failure_category:"permission",install_detail:"helm-install kubernetes-rbac create secrets",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
+  : > "$WORK_DIR/owned-install"
+  exit 1
+fi
 if [ "${STUB_NATIVE:-}" = repair ] && [ "$OCE_ATTEMPT" = 1 ]; then
   jq -n --arg candidate "$OCE_CANDIDATE_SHA" '{result:"FAIL",failed_step:"render",failure_category:"missing-resource",candidate_sha:$candidate}' > "$WORK_DIR/agent-result.json"
   : > "$WORK_DIR/owned-install"
@@ -208,7 +213,7 @@ if [ "$1" = fix ]; then
 fi
 EOS
 export OCE_NATIVE=true GITHUB_RUN_ID=99 OCE_INFERENCE_PROXY_HOST=stale.invalid
-for scenario in pass repair permission evidence; do
+for scenario in pass repair permission evidence install-detail; do
   WORK_DIR="$tmp/native-$scenario"
   mkdir "$WORK_DIR"
   rc=0
@@ -227,6 +232,11 @@ for scenario in pass repair permission evidence; do
       jq -e '.rounds==2 and .candidate_sha==.tested_sha and .tested_sha!=.base_sha' "$WORK_DIR/state.json" >/dev/null ;;
     evidence) [ "$rc" != 0 ]; jq -e '.result=="INCONCLUSIVE"' "$WORK_DIR/state.json" >/dev/null ;;
     permission) [ "$rc" != 0 ] ;;
+    install-detail)
+      [ "$rc" != 0 ]
+      jq -e '.install_detail == "helm-install kubernetes-rbac create secrets"' "$WORK_DIR/state.json" >/dev/null
+      ISSUE=118 RUN_URL=https://example.invalid/run bash "$ROOT/scripts/native-report.sh" "$WORK_DIR" > "$tmp/native-report"
+      grep -q 'phase `helm-install`; reason `kubernetes-rbac`; verb `create`; resource `secrets`' "$tmp/native-report" ;;
   esac
 done
 

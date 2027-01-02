@@ -32,6 +32,7 @@ if [ -s "$w/native-phase" ]; then
   case "$phase" in login|create|name-limit|policy|authorization|image|provider|upload|inference|decision|deletion) echo "Last repair agent phase: $phase." ;; esac
 fi
 jq -r 'select(.failure_category != null and .failure_category != "") | "Failure category: \(.failure_category)."' "$state"
+jq -r 'select(.install_detail? | type == "string" and test("^(unknown|preflight|startup-secret|dns-policy|dns-service|dns-vip-policy|helm-setup|bootstrap-secret|helm-install|api-rollout) (unknown|security-context|kubernetes-rbac|permission-denied|forbidden|unauthorized) (unknown|get|list|watch|create|update|patch|delete) (unknown|secrets|configmaps|pods|deployments|services|serviceaccounts|networkpolicies|roles|rolebindings|clusterroles|clusterrolebindings|securitycontextconstraints|jobs|persistentvolumeclaims|events)$")) | (.install_detail | split(" ")) | "Install diagnostic: phase `\(.[0])`; reason `\(.[1])`; verb `\(.[2])`; resource `\(.[3])`."' "$state"
 if [ -s "$w/rounds.tsv" ]; then
   awk -F '\t' '
     FILENAME==ARGV[1] {sha[$1]=$2; next}

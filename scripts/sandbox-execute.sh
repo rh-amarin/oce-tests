@@ -122,6 +122,7 @@ if [ "$rc" = 0 ]; then phase sandbox-result; fi
 step=$(sed -nE 's/^OCE installation: FAIL \(failed step: ([a-z0-9-]+)\)$/\1/p' "$tmp/output" | tail -n 1)
 case "$step" in ''|images|postgres|keycloak|callback-prepare|render|install|worker|tenant|model|callback|console|bridge|harness|agent|agent-routes|oidc|oidc-users) ;; *) step=unknown ;; esac
 category=$(sed -nE 's/^OCE_DIAGNOSTIC: (permission|missing-resource|template|timeout|network|unknown)$/\1/p' "$tmp/output" | tail -n 1)
+detail=$(sed -nE 's/^OCE_INSTALL_DETAIL: ((unknown|preflight|startup-secret|dns-policy|dns-service|dns-vip-policy|helm-setup|bootstrap-secret|helm-install|api-rollout) (unknown|security-context|kubernetes-rbac|permission-denied|forbidden|unauthorized) (unknown|get|list|watch|create|update|patch|delete) (unknown|secrets|configmaps|pods|deployments|services|serviceaccounts|networkpolicies|roles|rolebindings|clusterroles|clusterrolebindings|securitycontextconstraints|jobs|persistentvolumeclaims|events))$/\1/p' "$tmp/output" | tail -n 1)
 result=INCONCLUSIVE
 if [ "$rc" = 0 ]; then
   result=PASS
@@ -129,7 +130,7 @@ elif [ -n "$step" ] && [ "$step" != unknown ]; then
   # The fixed entrypoint emitted its final failure marker.
   result=FAIL
 fi
-jq -n --arg result "$result" --arg step "$step" --arg candidate "$candidate" --argjson rc "$rc" --arg category "$category" \
-  '{result:$result,exit_code:$rc,failed_step:$step,candidate_sha:$candidate,failure_category:$category}' > "$OCE_INSTALL_OUTPUT"
+jq -n --arg result "$result" --arg step "$step" --arg candidate "$candidate" --argjson rc "$rc" --arg category "$category" --arg detail "$detail" \
+  '{result:$result,exit_code:$rc,failed_step:$step,candidate_sha:$candidate,failure_category:$category} + (if $step == "install" and $detail != "" then {install_detail:$detail} else {} end)' > "$OCE_INSTALL_OUTPUT"
 if [ "$result" = PASS ]; then phase sandbox-cleanup; fi
 [ "$result" = PASS ]
