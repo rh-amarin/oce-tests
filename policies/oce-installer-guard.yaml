@@ -17,6 +17,7 @@
 #        (the chart's API and worker ServiceAccounts can read OCE's own Secrets),
 #    unless it has the exact shape of OCE's own Deployments:
 #      - every container image is a digest-pinned OCE controller or runtime image,
+#        or exactly one of the trusted runner's two per-run Quay image annotations,
 #      - no `command`, and `args` is exactly the API or worker entry point,
 #      - no env var that changes how the program loads code (NODE_*, LD_*),
 #      - volumes are Secrets or emptyDirs, mounted under /etc/openclaw or /run/openclaw,
@@ -90,7 +91,14 @@ spec:
   - name: ociShape
     expression: >-
       variables.containers.all(c,
-        c.image.matches('^ghcr[.]io/openclaw/openclaw-enterprise-(controller|runtime)@sha256:[0-9a-f]{64}$') &&
+        (c.image.matches('^ghcr[.]io/openclaw/openclaw-enterprise-(controller|runtime)@sha256:[0-9a-f]{64}$') ||
+          (request.namespace == request.userInfo.username.split(':')[2] &&
+           c.image.matches('^quay[.]io/amarin/oce-tests@sha256:[0-9a-f]{64}$') &&
+           has(namespaceObject.metadata.annotations) &&
+           ((('oce-tests.rh-amarin.io/controller-image' in namespaceObject.metadata.annotations) &&
+              c.image == namespaceObject.metadata.annotations['oce-tests.rh-amarin.io/controller-image']) ||
+            (('oce-tests.rh-amarin.io/runtime-image' in namespaceObject.metadata.annotations) &&
+              c.image == namespaceObject.metadata.annotations['oce-tests.rh-amarin.io/runtime-image'])))) &&
         !has(c.command) &&
         (!has(c.args) || c.args == ['apps/controller/src/server.mjs'] || c.args == ['apps/controller/src/worker.mjs']) &&
         (!has(c.env) || c.env.all(e, !e.name.startsWith('NODE_') || e.name in ['NODE_ENV', 'NODE_EXTRA_CA_CERTS'])) &&

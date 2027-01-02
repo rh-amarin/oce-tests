@@ -59,6 +59,8 @@ check "guard: applies only to installer ServiceAccounts" \
   jqq -e 'all(.[]|select(.kind=="ValidatingAdmissionPolicy"); .spec.matchConditions|length==1 and (.[0].expression|contains("^system:serviceaccount:fs[0-9]+-system:fs[0-9]+-installer$")))' "$TMP/guard.json" 
 check "guard: covers Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, ReplicationController, Job, CronJob" \
   jqq -e '[.[]|select(.metadata.name=="oce-installer-secret-guard" and .kind=="ValidatingAdmissionPolicy")|.spec.matchConstraints.resourceRules[].resources[]]|sort==["cronjobs","daemonsets","deployments","jobs","pods","replicasets","replicationcontrollers","statefulsets"]' "$TMP/guard.json"
+check "guard: Quay images require exact trusted namespace annotations" \
+  jqq -e '[.[]|select(.metadata.name=="oce-installer-secret-guard" and .kind=="ValidatingAdmissionPolicy")|.spec.variables[]|select(.name=="ociShape")|.expression][0] | contains("request.namespace == request.userInfo.username.split") and contains("quay[.]io/amarin/oce-tests@sha256:") and contains("controller-image") and contains("runtime-image") and contains("c.image == namespaceObject.metadata.annotations")' "$TMP/guard.json"
 seeded_in_policy=$(jq -r '.[]|select(.metadata.name=="oce-installer-secret-guard" and .kind=="ValidatingAdmissionPolicy")|.spec.variables[]|select(.name=="seeded")|.expression' "$TMP/guard.json" | tr -d "[]',")
 seeded_in_script=$(grep '^SEEDED_SECRETS=' "$ID" | sed 's/^SEEDED_SECRETS="//; s/"$//')
 check "guard: seeded Secret list matches sandbox-identity.sh" [ "$(printf '%s\n' $seeded_in_policy | sort | tr '\n' ' ')" = "$(printf '%s\n' $seeded_in_script | sort | tr '\n' ' ')" ]
@@ -113,6 +115,11 @@ check "prepare: does not modify node labels" sh -c "! grep -q 'label node/' '$ST
 check "prepare: creates the three namespaces" sh -c "[ \$(grep -c 'create namespace fs7-' '$STUB_LOG') = 3 ]"
 check "prepare: SCC binding is limited to this run's namespaces" sh -c "grep -q 'create rolebinding oce-nonroot-v2' '$STUB_LOG' && ! grep -q 'system:serviceaccounts:envoy-gateway-system' '$STUB_LOG'"
 check "prepare: DNS policy selects only this run's proxy" grep -q 'gateway.envoyproxy.io/owning-gateway-namespace: fs7-system' "$STUB_CAPTURE"
+digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+OCE_CUSTOM_BUILD=yes OCE_CONTROLLER_IMAGE="quay.io/amarin/oce-tests@sha256:$digest" OCE_RUNTIME_IMAGE="quay.io/amarin/oce-tests@sha256:$digest" run_id prepare; rc=$?
+check "prepare: binds custom images to the run namespace" sh -c "[ '$rc' = 0 ] && grep -q 'annotate namespace fs7-system oce-tests.rh-amarin.io/controller-image=quay.io/amarin/oce-tests@sha256:' '$STUB_LOG'"
+OCE_CUSTOM_BUILD=yes OCE_CONTROLLER_IMAGE='quay.io/other/image:latest' OCE_RUNTIME_IMAGE="quay.io/amarin/oce-tests@sha256:$digest" run_id prepare; rc=$?
+check "prepare: refuses an unpinned or unapproved image before writes" sh -c "[ '$rc' != 0 ] && ! grep -E 'apply|create namespace|annotate namespace' '$STUB_LOG'"
 ENVOY_READY_FILE=$S/envoy-ready OCE_ENVOY_WATCH_ATTEMPTS=1 run_id watch-envoy; rc=$?
 check "watch: binds the exact controller-owned proxy account" sh -c "[ '$rc' = 0 ] && grep -q -- '--serviceaccount=envoy-gateway-system:envoy-fs7-proxy-123' '$STUB_LOG' && [ \"\$(cat '$S/envoy-ready')\" = envoy-fs7-proxy-123 ]"
 rm -f "$S/envoy-ready"

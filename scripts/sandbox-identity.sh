@@ -127,6 +127,10 @@ apply() { k apply --server-side --force-conflicts -f - >/dev/null; }
 
 cmd_prepare() {
   require_admin
+  if [ "${OCE_CUSTOM_BUILD:-no}" = yes ]; then
+    [[ "${OCE_CONTROLLER_IMAGE:-}" =~ ^quay\.io/amarin/oce-tests@sha256:[0-9a-f]{64}$ ]] || die "invalid custom controller image"
+    [[ "${OCE_RUNTIME_IMAGE:-}" =~ ^quay\.io/amarin/oce-tests@sha256:[0-9a-f]{64}$ ]] || die "invalid custom runtime image"
+  fi
   local v minor
   v=$(k version -o json | jq -r '.serverVersion.minor' | tr -dc 0-9)
   minor=${v:-0}
@@ -141,6 +145,12 @@ cmd_prepare() {
   for n in "$NS" "$DB_NS" "$BRIDGE_NS"; do
     k create namespace "$n" --dry-run=client -o yaml | k label --local -f - "oce-test-install=$P" -o yaml | apply
   done
+  # Only the trusted runner can set these namespace annotations. The installer
+  # has no namespace write access, so it cannot substitute a different image.
+  if [ "${OCE_CUSTOM_BUILD:-no}" = yes ]; then
+    k annotate namespace "$NS" "oce-tests.rh-amarin.io/controller-image=$OCE_CONTROLLER_IMAGE" \
+      "oce-tests.rh-amarin.io/runtime-image=$OCE_RUNTIME_IMAGE" --overwrite >/dev/null
+  fi
   say "SCC access (nonroot-v2) for the OCE, database, bridge and Envoy pods"
   k -n "$NS" create rolebinding oce-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
     --group="system:serviceaccounts:$NS" --dry-run=client -o yaml | apply

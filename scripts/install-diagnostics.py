@@ -16,7 +16,9 @@ def extract(phase, log):
     phase = phase.strip() if phase.strip() in PHASES else 'unknown'
     text = log[-2_000_000:]
     reason = 'unknown'
-    if re.search(r'unable to validate against any security context constraint', text, re.I):
+    if re.search(r'oce-installer-secret-guard|must use only digest-pinned OCE images', text, re.I):
+        reason = 'secret-guard'
+    elif re.search(r'unable to validate against any security context constraint', text, re.I):
         reason = 'security-context'
     elif re.search(r'cannot (?:get|list|watch|create|update|patch|delete) resource', text, re.I):
         reason = 'kubernetes-rbac'
