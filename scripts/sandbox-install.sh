@@ -69,6 +69,10 @@ if [ "$result" = FAIL ] && [ -n "$step" ] && [ "$step" != unknown ] && [ -f "$RU
   elif grep -Eiq 'connection refused|connection reset|no such host|network is unreachable' "$log"; then category=network
   else category=unknown; fi
   printf 'OCE_DIAGNOSTIC: %s\n' "$category"
+  if [ "$step" = install ]; then
+    detail=$(python3 -I scripts/install-diagnostics.py "$RUN_DIR/install-detail-phase" "$log")
+    printf 'OCE_INSTALL_DETAIL: %s\n' "$detail"
+  fi
 fi
 printf 'OCE installation: %s%s\n' "$result" "${step:+ (failed step: $step)}"
 [ "$rc" -eq 0 ]

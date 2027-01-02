@@ -528,6 +528,8 @@ except (ValueError, TypeError):
 
 # ---- install -----------------------------------------------------------------
 stage_install() {
+  install_phase() { printf '%s\n' "$1" > "$RUN_DIR/install-detail-phase"; }
+  install_phase preflight
   preflight
   [ -s "$RUN_DIR/values.json" ] || die "run the render stage first"
   [ "${CONFIRM:-}" = "yes" ] || die "set CONFIRM=yes after reviewing $RUN_DIR/installation.json and values.json"
@@ -539,12 +541,14 @@ stage_install() {
     k -n "$NS" create rolebinding oce-nonroot-v2 --clusterrole=system:openshift:scc:nonroot-v2 \
       --group="system:serviceaccounts:$NS" --dry-run=client -o yaml | k apply -f - >/dev/null
   fi
+  install_phase startup-secret
   k -n "$NS" create secret generic occ-installation-startup \
     --from-file=installation.yaml="$RUN_DIR/installation.json" --dry-run=client -o yaml | apply_secret
   # OpenShift: DNS pods live in openshift-dns (port 5353 on the pod). OCE's own policies name kube-system only.
   # Needed in the OCE namespace and for the Envoy proxy pods OCE creates in envoy-gateway-system.
   local dns_namespaces="$NS envoy-gateway-system"
   ! sandbox || dns_namespaces=$NS   # sandbox: the runner made the shared envoy-gateway-system policy
+  install_phase dns-policy
   for dns_ns in $dns_namespaces; do
     k -n "$dns_ns" apply -f - <<YAML >/dev/null
 apiVersion: networking.k8s.io/v1
@@ -559,9 +563,11 @@ spec:
 YAML
   done
   # OCE guide: let the initialization hook reach the DNS Service VIP (OpenShift: openshift-dns/dns-default).
+  install_phase dns-service
   local dns_ip
   dns_ip=$(k -n openshift-dns get svc dns-default -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
   [ -n "$dns_ip" ] || dns_ip=$(k -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}')
+  install_phase dns-vip-policy
   jq -n --arg ns "$NS" --arg ip "$dns_ip" '{
     apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",
     metadata:{namespace:$ns,name:"oce-initialization-dns-vip"},
@@ -571,7 +577,9 @@ YAML
   if sandbox; then
     # occ cannot run here: it refuses a Helm release store other than Secrets and reads Secrets.
     source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/oce-sandbox-kube.sh"
+    install_phase helm-setup
     sandbox_helm_install
+    install_phase api-rollout
     k -n "$NS" rollout status deploy/openclaw-enterprise-api --timeout=5m
   else
     # The occ CLI generates the bootstrap credentials and Secret itself (no PVC helper in this OCE revision).
