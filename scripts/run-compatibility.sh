@@ -95,7 +95,7 @@ for round in 1 2 3; do
   category=$(jq -r '.failure_category // ""' "$WORK_DIR/agent-result.json" 2>/dev/null || true)
   case "$category" in ''|permission|missing-resource|template|timeout|network|unknown) ;; *) category=unknown ;; esac
   install_detail=$(jq -r '.install_detail // ""' "$WORK_DIR/agent-result.json" 2>/dev/null || true)
-  if ! [[ "$install_detail" =~ ^(unknown|preflight|startup-secret|dns-policy|dns-service|dns-vip-policy|helm-setup|bootstrap-secret|helm-install|api-rollout)\ (unknown|security-context|kubernetes-rbac|permission-denied|forbidden|unauthorized)\ (unknown|get|list|watch|create|update|patch|delete)\ (unknown|secrets|configmaps|pods|deployments|services|serviceaccounts|networkpolicies|roles|rolebindings|clusterroles|clusterrolebindings|securitycontextconstraints|jobs|persistentvolumeclaims|events)$ ]]; then install_detail=''; fi
+  if ! [[ "$install_detail" =~ ^(unknown|preflight|startup-secret|dns-policy|dns-service|dns-vip-policy|helm-setup|bootstrap-secret|helm-install|api-rollout)\ (unknown|secret-guard|security-context|kubernetes-rbac|permission-denied|forbidden|unauthorized)\ (unknown|get|list|watch|create|update|patch|delete)\ (unknown|secrets|configmaps|pods|deployments|services|serviceaccounts|networkpolicies|roles|rolebindings|clusterroles|clusterrolebindings|securitycontextconstraints|jobs|persistentvolumeclaims|events)$ ]]; then install_detail=''; fi
   if [ "$native" = true ]; then
     printf '%s\t%s\n' "$round" "$candidate" >> "$WORK_DIR/candidates.tsv"
   fi
